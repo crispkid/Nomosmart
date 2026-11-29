@@ -6,7 +6,7 @@ CHG-363 / PROTAUTH-001..012. Select OIDC **or** LDAP/Windows AD for ordinary sig
 
 Prepare a read-only directory account, user/group search bases, public CA certificates, stable source UUID, and the immutable ID of the first administrator group. LDAP uses entryUUID; AD uses objectGUID. Do not match identities by email, names or DN. OIDC binds `(source, issuer, sub)` to an existing synchronized user through a configured common stable claim or explicit administrator binding. Employee IDs require an explicit unique, immutable, non-reused policy.
 
-Examples under deploy/docker: auth-bootstrap.example.json, auth-bootstrap.ad.example.json and auth-bootstrap.oidc.example.json. Replace all example identifiers and endpoints. Source UUID/schema remain stable after initialization. **Real AD validation remains pending; the AD example is not acceptance evidence.**
+Examples under deploy/docker: auth-bootstrap.example.json, auth-bootstrap.ad.example.json and auth-bootstrap.oidc.example.json. Replace all example identifiers and endpoints. Source UUID/schema remain stable after initialization.
 
 Register Authorization Code + PKCE S256 and this exact callback in your OIDC service:
 
@@ -31,7 +31,7 @@ Normal deployment bootstrap reads the complete example wrapper (`configuration` 
 
 ## Deployment and upgrade
 
-For Compose, use deploy/docker/nomosmart.env.example, private runtime Secret files, HTTPS, a non-secret bootstrap JSON and mounted public CA directory. Allow only approved auth endpoints through AUTH_ENDPOINT_ALLOWED_HOSTS/CIDRS. Pause old identity producers/workers before the coordinated frontend/backend/worker upgrade. Migrate the database to the release's target as described in [UPGRADING.md](../UPGRADING.md). Run deployment-bootstrap ensure, keep onboarding restricted to administrator source IPs, then sign in as a real synchronized administrator. OIDC administrators must also complete fresh authentication. Run deployment-finalize, switch to operational, and verify readiness. Emergency access does not qualify normal-administrator onboarding.
+For Compose, use deploy/docker/nomosmart.env.example, private runtime Secret files, HTTPS, a non-secret bootstrap JSON and mounted public CA directory. Allow only approved auth endpoints through AUTH_ENDPOINT_ALLOWED_HOSTS/CIDRS. Pause old identity producers/workers before the coordinated frontend/backend/worker upgrade. Migrate the database to the release's target as described in [UPGRADING.md](../UPGRADING.md). Run deployment-bootstrap ensure, keep onboarding restricted to administrator source IPs, then sign in as a real synchronized administrator. OIDC administrators must also complete fresh authentication. Run deployment-finalize, switch to operational, and verify readiness. Emergency access cannot replace the normal-administrator sign-in.
 
 User UUIDs, local roles and history are preserved. keycloak_user_id becomes nullable historical data. Initialization never guesses legacy directory links. The initialize command accepts explicit --migration-bindings of user_id to directory_object_id when verified migration input is available. See CLI --help for required arguments. Compose and Helm no longer include any bundled or optional identity-provider workload, theme, ingress, product credential, database provisioning, network policy or capacity entry. Operators manage the external OIDC service separately.
 
@@ -39,7 +39,7 @@ For Helm, use the existing installer commands with --protocol-config and the tar
 
 Set authentication.bootstrapConfiguration to the whole example JSON object. Configure endpoint allowlists, caSecretName and encryptionKeyId in values. Bootstrap alone receives DIRECTORY_BIND_PASSWORD and, when required, OIDC_CLIENT_SECRET from the runtime Secret. Ordinary services consume encrypted database credentials. Production values must reference external Secrets; do not commit credential values.
 
-For restricted local test networking, operators may explicitly set `podDnsOverTcp: true` (default false). This changes resolver options only for application Pods, without changing cluster DNS. Validate actual networking and capacity separately; this run used maintenance rollouts with brief interruptions and does not qualify zero downtime or HA.
+For restricted local test networking, operators may explicitly set `podDnsOverTcp: true` (default false). This changes resolver options only for application Pods, without changing cluster DNS. Validate actual networking and capacity separately.
 
 ## Existing deployments
 
@@ -71,7 +71,7 @@ Deployment operators may run `python -m app.deployment.protocol_bootstrap emerge
 
 restore-last-known-good validates available keys, the real directory and required OIDC metadata, restores the previous verified configuration and revokes sessions/unlocks. It is configuration recovery, not database restore. Rolling back old software requires compatible settings/schema and a coordinated deployment.
 
-Monitor last successful directory sync, failed runs, auth/emergency audit and alerts. Exclude callback query strings, credentials, tokens and session cookies from ingress logs. Never weaken TLS validation, AD signing or channel-binding policy. Current results and remaining release gates are in AUTHENTICATION-STATUS.md.
+Monitor last successful directory sync, failed runs, auth/emergency audit and alerts. Exclude callback query strings, credentials, tokens and session cookies from ingress logs. Never weaken TLS validation, AD signing or channel-binding policy.
 
 ## Effective roles and AD maintenance
 

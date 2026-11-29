@@ -24,12 +24,5 @@ ZIP ordering/timestamps/modes/compression are fixed. Normal `uv sync --frozen
 --no-dev --no-editable` installs the locked local wheel; do not use PYTHONPATH to
 shadow AnyIO. Other61third-party lock entries/62versions remain unchanged.
 
-Local verification: original6 + strict lifecycle4 + real uvloop4 passed twice in
-non-root Linux containers; source-bound API/S3/PG/OIDC/natural expiry also passed.
-See `docs/CHG-304-R5-LIFECYCLE-PDF-REPAIR-RESULT.md` for limits and full evidence.
-PyPI audit cannot identify this local version: its assessment remains UNKNOWN.
-Upstream4.14.2 and53otherinstalled packages had no reported known vulnerabilities
-at the recorded check; that is not a guarantee of safety for this downstream build.
 Maintain/review these two hunks until an official compatible release can replace
-them under a separately approved dependency update. No image/deploy acceptance
-or complete80%coverage is claimed by this artifact.
+them under a separately approved dependency update.

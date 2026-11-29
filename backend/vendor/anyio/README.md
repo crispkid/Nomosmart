@@ -28,8 +28,6 @@ repository remains on official4.14.2; there is no vendor COPY in the Dockerfile.
 Any later adoption requires a separately approved, fully tested lifecycle repair.
 Do not hand-patch site-packages or override imports with a wheel PYTHONPATH.
 
-Security scanners may not identify a local version. UNKNOWN is not a clean scan;
-compare upstream4.14.2 advisories and this exact diff explicitly. NomoSmart owns
-ongoing patch maintenance; remove it only after an independently verified upstream
+NomoSmart owns ongoing patch maintenance; remove it only after an independently verified upstream
 equivalent and the unchanged raw-fd2/TLS/group-denial/lifecycle regressions pass.
 This change alone does not approve a release or deployment.

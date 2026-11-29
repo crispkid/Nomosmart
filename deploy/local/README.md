@@ -8,7 +8,7 @@ Compose and Helm include no identity-provider software. A local application stil
 
 - The protocol installer accepts `external-services`, an existing runtime Secret and a target bound to an installation UUID. Start from the [target TOML](../installer/nomosmart-install.protocol.example.toml) and [values JSON](../installer/protocol-values.example.json).
 - Direct Helm can render bundled datastores, but the operator must manage its bootstrap/onboarding/finalization stages. See [Helm operations](../README.md#helm-installation).
-- `values-docker-desktop.yaml` retains the legacy `localDevelopment`/`factory_acceptance` profile. Its successful rendering is not current protocol-installer compatibility or a production qualification. Do not pass that profile unchanged to the protocol installer, which selects normal onboarding.
+- `values-docker-desktop.yaml` retains the legacy `localDevelopment`/`factory_acceptance` profile. Do not pass that profile unchanged to the protocol installer, which selects normal onboarding.
 - The current one-click wrapper uses `--protocol-config` and external-services; it stops at normal-administrator sign-in. Legacy `prepare-helm.py`, factory and authentication-contract-1 examples remain historical and are excluded from the current payload. The tunnel example has datastore forwarding only; no IdP software or fixed identity proxy is provisioned.
 
 ## Prepare the target
@@ -25,7 +25,7 @@ An optional `podDnsOverTcp: true` changes only application Pod resolver options.
 
 Follow plan → install/resume → real synchronized administrator sign-in → finalize → verify. OIDC administrators complete fresh authentication before finalization. Inspect status after an interruption before sending another write. Treat exit10/action-required as the sign-in checkpoint.
 
-Check actual HTTPS, readiness dependencies, normal permissions and a real directory sync. Render/lint success alone does not qualify installation, identity or HA. Source changes do not update existing workloads until the operator applies them.
+Check actual HTTPS, readiness dependencies, normal permissions and a real directory sync. Source changes do not update existing workloads until the operator applies them.
 
 For cleanup, use exact ownership/UID/resource inventories. Preserve external services, retained PVCs and other namespaces; no blanket prune or arbitrary host-path deletion. Application rollback is not SQL/data rollback.
 
@@ -34,4 +34,3 @@ For cleanup, use exact ownership/UID/resource inventories. Preserve external ser
 - Current authentication/runtime evidence and open gaps
 - Current configuration checks
 - Archived local instructions
-- 2026-10-01 historical validation: original results only, not acceptance of current source

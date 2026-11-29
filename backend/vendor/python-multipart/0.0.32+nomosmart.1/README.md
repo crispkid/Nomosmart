@@ -42,10 +42,8 @@ installation and the existing Dockerfile install it through the package manager.
 
 Regression tests are `tests/test_chg305_r23_r1_multipart_boundary.py`, the
 unchanged `test_boundary_like_bytes_remain_content` assertion, and existing
-multipart/DOCX tests. Integration, memory and release gates remain separate;
-parser regression success alone is not deployment approval.
+multipart/DOCX tests.
 
 Owner: NomoSmart Backend maintainers. Review future upstream fixes before
-replacing this fork. Scanners may not recognize the local version: report that
-as UNKNOWN, not vulnerability-free. Provenance hashes establish integrity,
-not an upstream signature or a security guarantee.
+replacing this fork. Provenance hashes establish integrity, not an upstream
+signature.

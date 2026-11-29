@@ -10,7 +10,7 @@ CHG-363／PROTAUTH-001..012。一般登入選 **OIDC** 或 **LDAP／Windows AD**
 - OIDC 模式另需 issuer、client ID、明確的用戶端驗證方式，以及可驗證的 auth_time／重新登入能力。需要密鑰時，由受限 Secret 提供。
 - OIDC claim 必須能對上目錄固定 ID；或由管理員明確綁定 issuer＋sub 到已同步的人員。員工編號只有在企業保證唯一、不重用時才能作共同欄位。
 
-一般 LDAP、AD、OIDC 範例分別在 deploy/docker/auth-bootstrap.example.json、auth-bootstrap.ad.example.json、auth-bootstrap.oidc.example.json。它們只有示範值；替換來源 UUID、主機、DN、CA reference 和管理群組 ID。既有來源 UUID／類型在初始化後不能任意更換。AD 範例是配置說明，**本次尚無真 AD 環境，不能視為已通過 AD 驗收**。
+一般 LDAP、AD、OIDC 範例分別在 deploy/docker/auth-bootstrap.example.json、auth-bootstrap.ad.example.json、auth-bootstrap.oidc.example.json。它們只有示範值；替換來源 UUID、主機、DN、CA reference 和管理群組 ID。既有來源 UUID／類型在初始化後不能任意更換。
 
 ## 設定檔與欄位位置
 
@@ -43,7 +43,7 @@ https://YOUR_APP_ORIGIN/api/backend/auth/oidc/callback
 2. 執行既有 migration 服務，升到該版的移轉目標（見 [UPGRADING.zh-TW.md](../UPGRADING.zh-TW.md)）。先停止舊版登入／同步 producer 和 worker，再協調升級前後端與 worker。
 3. 執行 deployment-bootstrap（ensure）。它會真讀目錄、同步並綁首位管理群組；onboarding 入口必須限制管理員來源 IP。
 4. 讓同步後的一般管理員從網頁登入。OIDC 管理員另須完成「驗證身分並編輯」。
-5. 執行 deployment-finalize，再把部署階段改為 operational，驗證 readiness。Emergency 不能代替一般管理員登入驗收。
+5. 執行 deployment-finalize，再把部署階段改為 operational，驗證 readiness。Emergency 不能代替一般管理員登入。
 
 原資料庫中的 user UUID、角色及歷史保留。舊 keycloak_user_id 作 nullable 歷史欄位，沒有真目錄證據不會猜測移轉配對。需要移轉既有人員時，使用 initialize 的 --migration-bindings 明列內部 user_id、directory_object_id。詳細格式與指令以 CLI --help 及程式輸入驗證為準。不要把原始部署密碼貼到對話或寫入 Git。
 
@@ -57,7 +57,7 @@ Compose與Helm已移除整個Keycloak部署組件，包含選用profile、Theme�
 
 authentication.bootstrapConfiguration 使用範例 JSON 的整個物件；endpointAllowedHosts／Cidrs、caSecretName、encryptionKeyId 等由 values 提供。runtime Secret 應包含既有應用 Secret，以及初次 bootstrap 的 DIRECTORY_BIND_PASSWORD、必要時 OIDC_CLIENT_SECRET。這兩個連線密碼只在 bootstrap job 讀取，日常服務改從加密資料庫讀取。Helm 的 Secret values 只允許範例或空值；正式環境用 existingSecret／外部秘密系統。
 
-本機或受限測試網路若需要 Pod 透過 TCP 查詢 DNS，可明確設定 `podDnsOverTcp: true`（預設 false）。這只調整應用 Pod 的解析選項，不變更叢集 DNS。仍須驗證實際 DNS／網路及部署容量；本次使用有短暫中斷的維護式更新，不代表已通過零停機或 HA 驗收。
+本機或受限測試網路若需要 Pod 透過 TCP 查詢 DNS，可明確設定 `podDnsOverTcp: true`（預設 false）。這只調整應用 Pod 的解析選項，不變更叢集 DNS。仍須驗證實際 DNS／網路及部署容量。
 
 ## 升級既有部署
 
@@ -98,14 +98,12 @@ Docker設定產生器不再建立Keycloak憑證或推測企業issuer。準備真
 
 `restore-last-known-good` 會驗證先前設定的金鑰、真目錄和必要 metadata，再撤銷 session／unlock 並復原設定。這是設定復原，不是資料庫備份還原；回退舊應用版本需要相容 schema／設定與協調部署，不能只換舊 image。
 
-## 維運與驗收界線
+## 維運注意事項
 
 注意最後成功同步時間、失敗 run、auth/emergency audit 與告警。Ingress／反向代理不可記錄 callback query、密碼、token 或 session cookie。必須保留 CA／hostname 驗證，不降低 AD 的 LDAP signing／channel binding 政策。
-
-本次測試、缺口與原失敗見 docs/AUTHENTICATION-STATUS.zh-TW.md。真 AD、完整覆蓋率與實際部署驗收未完成時，不能標為可正式發布。
 
 ## 角色顯示與AD維運補充
 
 系統使用者列表顯示API回傳的有效系統角色，同一角色合併人工／同步來源。Knowledge Owner旗標與Project Owner關係另列，不當成角色清單；沒有系統管理讀權限的回應不包含全域角色資訊。
 
-AD維護後可由AD主機使用`backend/scripts/ad_readiness.ps1`，指定Domain、ExpectedHost及ExpectedNamingContext，先確認NTDS／Netlogon／DNS、DC discovery與RootDSE同步。選擇提供具受限ACL的CredentialFile時，再指定SentinelDn／ExpectedGuid，工具才會做一次嚴格LDAPS及身分讀回。密碼不放命令列；認證拒絕不自動重試。工具實測及範圍見AD就緒結果。
+AD維護後可由AD主機使用`backend/scripts/ad_readiness.ps1`，指定Domain、ExpectedHost及ExpectedNamingContext，先確認NTDS／Netlogon／DNS、DC discovery與RootDSE同步。選擇提供具受限ACL的CredentialFile時，再指定SentinelDn／ExpectedGuid，工具才會做一次嚴格LDAPS及身分讀回。密碼不放命令列；認證拒絕不自動重試。
