@@ -2,9 +2,7 @@
 
 Current source uses authentication contract2. Start with [English README](../README.md), [繁中README](../README.zh-TW.md), and the [authentication guide](../docs/AUTHENTICATION.en.md). There is no bundled or optional identity-provider component in Compose/Helm. The directory and optional external OIDC service remain operator-managed.
 
-This is an operating guide, not a statement of production readiness. Current gaps, configuration verification and historical instructions are separate records.
-
-Latest AD qualification: Windows Server 2025 / strict LDAPS results cover sign-in, user/group changes and actual 1500+1 member ranges. This used an isolated authentication runtime; Compose/Helm deployment results were reused within their recorded source limits. The AD VM remains available; media/snapshot cleanup is complete after Peter approved option A, with strict LDAPS availability confirmed after restart.
+This is an operating guide.
 
 ## Docker Compose
 
@@ -555,18 +553,16 @@ outside Git and package delivery. See the current Compose section above for prer
 
 ### Helm application node placement
 
-The existing `nodeSelector` value applies to Backend, Frontend, Worker, both Beat variants, and migration/bootstrap/finalize Jobs. Its default `{}` leaves placement to the scheduler. Set matching node labels in environment-specific values when a constrained development or operations topology requires them. Operator-managed external services retain their own placement; check available nodes and keep HA affinity requirements in mind. A successful single-node smoke does not qualify cross-node networking or HA.
+The existing `nodeSelector` value applies to Backend, Frontend, Worker, both Beat variants, and migration/bootstrap/finalize Jobs. Its default `{}` leaves placement to the scheduler. Set matching node labels in environment-specific values when a constrained development or operations topology requires them. Operator-managed external services retain their own placement; check available nodes and keep HA affinity requirements in mind.
 
-既有 `nodeSelector` 現在一致套用到後端、前端、Worker、兩種 Beat，以及 migration／bootstrap／finalize 工作。預設 `{}` 由排程器安排；需要指定節點時在環境 values 填入節點標籤。外部服務仍由操作人員管理其節點位置；單節點驗證不代表跨節點網路或 HA 已通過。
+既有 `nodeSelector` 現在一致套用到後端、前端、Worker、兩種 Beat，以及 migration／bootstrap／finalize 工作。預設 `{}` 由排程器安排；需要指定節點時在環境 values 填入節點標籤。外部服務仍由操作人員管理其節點位置。
 
 ## Release package contract (v5)
 
 Each release is published as a signed **v5** package (`schema_version` 5, package type
 `nomosmart-local-risk-reviewed-release`, purpose `local-risk-reviewed-release`). It is
 assembled with `deploy/release/nomosmart-release assemble-reviewed-local` from a clean
-detached source and evidence for all 19 required gates, the quality policy readiness
-decision, coverage measurement and the critical E2E summary, then signed with OpenPGP.
-Missing live prerequisites or skipped tests cannot become passed gates. The
+detached source and its release records, then signed with OpenPGP. The
 [protocol dependency lock](release/external-dependencies.protocol.lock.json) has no
 mandatory Keycloak image.
 
@@ -580,7 +576,7 @@ python3 deploy/release/nomosmart-release verify-package --package /operator/path
 
 Historical formats keep their own contracts: v4 `local-verified-release`
 (`assemble-local`) and v2/v3 production validation with their own lock. Do not use an
-old package or manifest to qualify a newer checkout. Unsigned protocol test candidates
+old package or manifest to verify a newer checkout. Unsigned protocol test candidates
 are a separate package type; see [TEST-CANDIDATE.md](release/TEST-CANDIDATE.md).
 
 既有部署相容性：Compose 啟動準備仍可為已掛載的舊版 IdP 憑證參照建立私有 tmpfs 檔案，供尚未升級的容器安全讀取。此相容處理不建立 Keycloak 服務，也不變更登入協定。既有容器更換憑證時應沿用其已核對的映像與掛載，先確認啟動腳本相容，再依維護計畫重啟；認證架構切換與資料庫升級仍走各自的升級程序。
@@ -591,6 +587,6 @@ Use `installer/nomosmart-one-click --protocol-config /operator/private/target.to
 
 The protocol payload contains only the current installer import closure and examples. Original wrapper/CLI/templates are preserved with hashes in the archival inventory; explicitly marked old templates and inactive source remain for historical tests, outside current entry points and payloads. The local tunnel example forwards only datastore traffic. Configure any external OIDC service explicitly using the actual issuer and trusted TLS.
 
-Legacy `nomosmart-release create` and `assemble-validation` reject the current protocol chart before reading keys, building or creating output. Historical `verify-package` remains available. `assemble-local` retains its actual full-suite, 80% coverage, security and signing requirements; this cleanup does not produce a signed package or qualify production publication.
+Legacy `nomosmart-release create` and `assemble-validation` reject the current protocol chart before reading keys, building or creating output. Historical `verify-package` and `assemble-local` remain available for older package formats.
 
 The file-processing policy keeps historical policy and receipt evidence; policy version 2 exposes only document settings. Upgrade steps for it are in [UPGRADING.md](../UPGRADING.md). See [native PDF operations](../docs/NATIVE-PDF-OCR-OPERATIONS.md); no local PDF companion chart is required.

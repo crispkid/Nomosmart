@@ -14,10 +14,9 @@
 > `verify-package --purpose local-risk-reviewed-release` 驗證；該驗證會拒絕測試候選，
 > `assemble-reviewed-local` 也不會把測試候選升級為正式包。
 
-Schema 5 is local test material. It is never a release, a trusted signature, or a
-replacement for full tests, security review, separate 80% coverage, or schema 4.
+Schema 5 is local test material. It is never a release or a trusted signature.
 Existing `verify-package` purposes reject it. SHA256 verifies content only;
-`authenticity=not_verified` and all release qualification flags remain false.
+`authenticity=not_verified`.
 
 Schema 5 僅供已核准的本機隔離驗證；不能作正式發布包。既有正式驗證入口
 一律拒絕。校驗正確不代表可信簽章，未完成門檻仍列在 `pending_requirements`。

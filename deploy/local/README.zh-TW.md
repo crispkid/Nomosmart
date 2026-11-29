@@ -8,7 +8,7 @@ Compose及Helm已移除內建認證服務。本機仍需真實的PostgreSQL、Re
 
 - 協定安裝工具使用`external-services`、既有runtime Secret及綁定installation UUID的目標設定。由[目標TOML](../installer/nomosmart-install.protocol.example.toml)與[values JSON](../installer/protocol-values.example.json)開始。
 - 直接使用Helm可部署內建資料服務，但operator須依序完成bootstrap、正常管理員登入及finalize。詳見[Helm操作](../README.md#helm-installation)。
-- `values-docker-desktop.yaml`仍保留舊`localDevelopment`／`factory_acceptance`模式。渲染通過不代表能原樣交給採正常onboarding的協定安裝工具，也不代表正式環境或HA資格。
+- `values-docker-desktop.yaml`仍保留舊`localDevelopment`／`factory_acceptance`模式。不要原樣交給採正常onboarding的協定安裝工具。
 - 目前一鍵入口只用`--protocol-config`及external-services，仍停在一般管理員登入檢查點。舊`prepare-helm.py`、factory及認證契約1範例保留為歷史並排除新版套件。tunnel範例只保留資料服務轉送，不佈建IdP或固定認證代理。
 
 ## 準備與驗證
@@ -27,4 +27,4 @@ Compose及Helm已移除內建認證服務。本機仍需真實的PostgreSQL、Re
 
 ## 證據與歷史
 
-現行驗證與缺口、設定檢查、舊本機說明。2026-10-01驗證僅保留當時結果，不當成目前來源已通過。
+設定檢查、舊本機說明。
