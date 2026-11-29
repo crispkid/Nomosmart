@@ -12,6 +12,19 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.5.1]
+
+Database migration target: **070** (unchanged). The release date is listed on the GitHub Release.
+
+### Changed
+
+- Release packages use a new signed format that contains only the files needed to install
+  and run NomoSmart. Verify a 0.5.1 package with `--purpose signed-release`; packages up to
+  and including 0.5.0 keep using `--purpose local-risk-reviewed-release`.
+- The protocol installer accepts `purpose = "signed-release"` in its release settings.
+- README and documentation: the 0.5.0 feature list and screenshots, and the package
+  verification command for both package formats.
+
 ## [0.5.0] - 2026-11-29
 
 Database migration target: **070**.
