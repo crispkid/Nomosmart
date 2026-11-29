@@ -12,9 +12,9 @@ image digests, acceptance results and known limitations.
 
 ## [Unreleased]
 
-## [0.5.0]
+## [0.5.0] - 2026-11-29
 
-Database migration target: **070**. The release date is on the GitHub Release.
+Database migration target: **070**.
 
 ### Added
 
