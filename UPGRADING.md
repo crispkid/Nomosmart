@@ -45,6 +45,7 @@ a newer format. Recover with retained snapshots and compatible versions.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.5.1 | 070 | `135363118` | none |
 | 0.5.0 | 070 | `135363118` | V070 |
 | 0.4.2 | 069 | `-1562058873` | V069 |
 | 0.4.1 | 068 | `-1307752697` | V068 |
@@ -60,6 +61,18 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.5.1 (from 0.5.0)
+
+- No database migration. The migration target stays 070, so `MIGRATION_REQUIRED_VERSION`
+  and `MIGRATION_REQUIRED_CHECKSUM` do not change.
+- Verify the package with `--purpose signed-release`. The package no longer contains an
+  `evidence/` directory; its `release-manifest.json` lists the runtime files, images and
+  signer.
+- If you use the protocol installer, set `purpose = "signed-release"` in its release
+  settings.
+- Update the image tags to 0.5.1 and restart Frontend, Backend, Worker and Beat; existing
+  data, sessions and API keys stay usable.
 
 ### Upgrading to 0.5.0 (from 0.4.2)
 
