@@ -128,7 +128,7 @@ Start from the [target TOML](deploy/installer/nomosmart-install.protocol.example
 
 - What changed in each version: [CHANGELOG.md](CHANGELOG.md)
 - How to upgrade, including database migration targets: [UPGRADING.md](UPGRADING.md)
-- Packages, image digests, acceptance results and known limitations: [GitHub Releases](https://github.com/crispkid/Nomosmart/releases)
+- Packages, image digests and known limitations: [GitHub Releases](https://github.com/crispkid/Nomosmart/releases)
 
 ## Security
 

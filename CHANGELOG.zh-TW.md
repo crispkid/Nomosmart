@@ -7,7 +7,7 @@
 [語意化版本](https://semver.org/lang/zh-TW/)。日期為台北時間的發佈日。
 
 版本之間怎麼升級（含資料庫移轉目標）請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md)。
-每一版的 GitHub Release 另外列出安裝包、映像摘要、驗收結果與已知限制。
+每一版的 GitHub Release 另外列出安裝包、映像摘要與已知限制。
 
 ## [未發佈]
 

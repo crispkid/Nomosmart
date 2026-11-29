@@ -8,7 +8,7 @@ All notable changes to NomoSmart are listed here, newest first. The format follo
 
 How to upgrade between versions, including database migration targets, is in
 [UPGRADING.md](UPGRADING.md). Each version's GitHub Release also lists its package,
-image digests, acceptance results and known limitations.
+image digests and known limitations.
 
 ## [Unreleased]
 

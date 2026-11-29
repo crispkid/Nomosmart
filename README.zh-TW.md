@@ -128,7 +128,7 @@ docker compose --env-file deploy/docker/nomosmart.env up -d
 
 - 每一版改了什麼：[CHANGELOG.zh-TW.md](CHANGELOG.zh-TW.md)
 - 怎麼升級（含資料庫移轉目標）：[UPGRADING.zh-TW.md](UPGRADING.zh-TW.md)
-- 安裝包、映像摘要、驗收結果與已知限制：[GitHub Releases](https://github.com/crispkid/Nomosmart/releases)
+- 安裝包、映像摘要與已知限制：[GitHub Releases](https://github.com/crispkid/Nomosmart/releases)
 
 ## 資安回報
 
