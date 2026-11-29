@@ -1,0 +1,198 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nomosmart.io/schemas/release-manifest-v6.json",
+  "title": "NomoSmart Signed Release Manifest",
+  "type": "object",
+  "properties": {
+    "schema_version": {
+      "const": 6
+    },
+    "package_type": {
+      "const": "nomosmart-signed-release"
+    },
+    "release_id": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+    },
+    "purpose": {
+      "const": "signed-release"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "source": {
+      "type": "object",
+      "properties": {
+        "git_sha": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "tree_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "clean": {
+          "const": true
+        },
+        "detached": {
+          "const": true
+        }
+      },
+      "required": [
+        "git_sha",
+        "tree_sha256",
+        "clean",
+        "detached"
+      ],
+      "additionalProperties": false
+    },
+    "compatibility": {
+      "type": "object",
+      "properties": {
+        "application": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "api": {
+          "const": "v1"
+        },
+        "chart_version": {
+          "type": "string",
+          "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"
+        },
+        "chart_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "application",
+        "api",
+        "chart_version",
+        "chart_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "application_images": {
+      "type": "object",
+      "properties": {
+        "frontend": {
+          "type": "string",
+          "pattern": "^ghcr\\.io/crispkid/nomosmart/frontend:[0-9]+\\.[0-9]+\\.[0-9]+@sha256:[0-9a-f]{64}$"
+        },
+        "backend": {
+          "type": "string",
+          "pattern": "^ghcr\\.io/crispkid/nomosmart/backend:[0-9]+\\.[0-9]+\\.[0-9]+@sha256:[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "frontend",
+        "backend"
+      ],
+      "additionalProperties": false
+    },
+    "external_dependencies": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\\\u0000-\\u001f]+$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "migration_contract": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\\\u0000-\\u001f]+$"
+        },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      },
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "additionalProperties": false
+    },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string",
+            "pattern": "^(?!/)(?!.*(?:^|/)\\.{1,2}(?:/|$))(?!.*//)[^\\\\\\u0000-\\u001f]+$",
+            "not": {
+              "pattern": "^evidence/"
+            }
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "size": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "required": [
+          "path",
+          "sha256",
+          "size"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "auth_contract_revision": {
+      "const": 2
+    },
+    "signing": {
+      "type": "object",
+      "properties": {
+        "type": {
+          "const": "openpgp-detached"
+        },
+        "fingerprint": {
+          "type": "string",
+          "pattern": "^(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{64})$"
+        }
+      },
+      "required": [
+        "type",
+        "fingerprint"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "schema_version",
+    "package_type",
+    "release_id",
+    "purpose",
+    "created_at",
+    "source",
+    "compatibility",
+    "application_images",
+    "external_dependencies",
+    "migration_contract",
+    "files",
+    "auth_contract_revision",
+    "signing"
+  ],
+  "additionalProperties": false
+}

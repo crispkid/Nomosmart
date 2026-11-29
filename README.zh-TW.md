@@ -75,9 +75,11 @@ Backend 負責登入、授權、設定與工作派送；Worker 執行匯入與�
   ```sh
   python3 deploy/release/nomosmart-release verify-package \
     --package . \
-    --purpose local-risk-reviewed-release \
+    --purpose signed-release \
     --trusted-fingerprint "$NOMOSMART_TRUSTED_FINGERPRINT"
   ```
+
+  0.5.0（含）以前的安裝包請用 `--purpose local-risk-reviewed-release`；安裝包的 `release-manifest.json` 會寫明它的 purpose。
 
 ## 用 Docker Compose 快速開始
 

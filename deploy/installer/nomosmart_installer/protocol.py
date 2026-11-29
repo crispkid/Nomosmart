@@ -37,7 +37,7 @@ class ProtocolRelease:
     @classmethod
     def load(cls, raw: dict, root: Path):
         if (not isinstance(raw, dict) or set(raw) != {"package_dir", "trusted_signer_fingerprint", "purpose", "isolated_environment_acknowledged"}
-                or raw["purpose"] not in {"local-verified-release", "local-risk-reviewed-release"} or raw["isolated_environment_acknowledged"] is not True):
+                or raw["purpose"] not in {"local-verified-release", "local-risk-reviewed-release", "signed-release"} or raw["isolated_environment_acknowledged"] is not True):
             raise ValueError("local release requires explicit isolated scope and signer trust")
         fingerprint = re.sub(r"\s+", "", raw["trusted_signer_fingerprint"]).upper()
         if not re.fullmatch(r"(?:[0-9A-F]{40}|[0-9A-F]{64})", fingerprint):
@@ -153,8 +153,8 @@ class ProtocolInstaller:
             marker = self.target.chart.parents[2] / "release-manifest.json"
             if marker.exists() or marker.is_symlink():
                 try:
-                    if json.loads(regular_bytes(marker)).get("schema_version") == 5:
-                        raise PreconditionError("Schema5 package requires an explicit signed release or test-candidate scope")
+                    if json.loads(regular_bytes(marker)).get("schema_version") in {5, 6}:
+                        raise PreconditionError("Schema5/6 package requires an explicit signed release or test-candidate scope")
                 except (ValueError, OSError) as exc:
                     raise PreconditionError("Package identity is invalid") from exc
             return {"status": "engineering-source", "production_ready": False}

@@ -42,7 +42,7 @@ class InstallerReleaseVerifier:
             }
         if (
             release.package_dir is None
-            or (release.purpose in {"production", "local-verified-release", "local-risk-reviewed-release"} and not release.trusted_signer_fingerprint)
+            or (release.purpose in {"production", "local-verified-release", "local-risk-reviewed-release", "signed-release"} and not release.trusted_signer_fingerprint)
         ):
             raise PreconditionError(
                 "Release package trust configuration is incomplete"

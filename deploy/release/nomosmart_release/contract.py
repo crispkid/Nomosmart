@@ -360,7 +360,7 @@ def verify_release_package(
     gpg_binary: str = "gpg",
     purpose: str = "production",
 ) -> dict[str, Any]:
-    if purpose not in {"production", "installation-validation", "local-verified-release", "local-risk-reviewed-release"}:
+    if purpose not in {"production", "installation-validation", "local-verified-release", "local-risk-reviewed-release", "signed-release"}:
         raise ReleaseContractError("release verification purpose is invalid")
     if package_root.is_symlink():
         raise ReleaseContractError("release package root must not be a symlink")
@@ -385,7 +385,10 @@ def verify_release_package(
             raise ReleaseContractError("signer trust configuration does not apply to this package type")
         control_files = INTEGRITY_CONTROL_FILES
     else:
-        if purpose == "local-risk-reviewed-release":
+        if purpose == "signed-release":
+            from .contract_v6 import validate_manifest as validate_signed_manifest
+            validate_signed_manifest(manifest)
+        elif purpose == "local-risk-reviewed-release":
             from .contract_v5 import validate_manifest as validate_reviewed_manifest
             validate_reviewed_manifest(manifest)
         elif purpose == "local-verified-release":
@@ -416,6 +419,9 @@ def verify_release_package(
     if purpose == "installation-validation":
         from .contract_v3 import verify_payload
         runtime_images, platform_images = verify_payload(root, manifest)
+    elif purpose == "signed-release":
+        from .contract_v6 import verify_payload
+        runtime_images, platform_images = verify_payload(root, manifest)
     elif purpose == "local-risk-reviewed-release":
         from .contract_v5 import verify_payload
         runtime_images, platform_images = verify_payload(root, manifest)
@@ -440,10 +446,13 @@ def verify_release_package(
         "image_digests": dict(runtime_images),
         "platform_image_digests": dict(platform_images),
         "purpose": purpose,
-        "production_ready": manifest["production_ready"],
     }
+    # CHG-503 PKG503-001: signed releases carry no platform-qualification fields.
+    if purpose != "signed-release":
+        result["production_ready"] = manifest["production_ready"]
     if purpose in {"local-verified-release", "local-risk-reviewed-release"}:
         result["production_platform_qualified"] = False
+    if purpose in {"local-verified-release", "local-risk-reviewed-release", "signed-release"}:
         result["auth_contract_revision"] = 2
     if signer is not None:
         result["signer_fingerprint"] = signer
@@ -470,7 +479,7 @@ def _verify_inventory(
             )
         payload_paths.add(relative)
         expected_rows.append(f"{actual}  {relative}")
-    for name, row in manifest["gates"].items():
+    for name, row in manifest.get("gates", {}).items():
         evidence_path = _bounded_file(root, str(row["path"]))
         if sha256_file(evidence_path) != row["evidence_sha256"]:
             raise ReleaseContractError(

@@ -557,24 +557,30 @@ The existing `nodeSelector` value applies to Backend, Frontend, Worker, both Bea
 
 既有 `nodeSelector` 現在一致套用到後端、前端、Worker、兩種 Beat，以及 migration／bootstrap／finalize 工作。預設 `{}` 由排程器安排；需要指定節點時在環境 values 填入節點標籤。外部服務仍由操作人員管理其節點位置。
 
-## Release package contract (v5)
+## Release package contract (v6)
 
-Each release is published as a signed **v5** package (`schema_version` 5, package type
-`nomosmart-local-risk-reviewed-release`, purpose `local-risk-reviewed-release`). It is
-assembled with `deploy/release/nomosmart-release assemble-reviewed-local` from a clean
-detached source and its release records, then signed with OpenPGP. The
-[protocol dependency lock](release/external-dependencies.protocol.lock.json) has no
-mandatory Keycloak image.
+Releases after 0.5.0 are published as signed **v6** packages (`schema_version` 6, package
+type `nomosmart-signed-release`, purpose `signed-release`). A v6 package carries the
+runtime files only. It is assembled with
+`deploy/release/nomosmart-release assemble-signed-release` from a clean detached source,
+after its release records are checked, then signed with OpenPGP. Verification covers the
+signature, the closed file inventory, the dependency lock, the migration contract and the
+image digests. The [protocol dependency lock](release/external-dependencies.protocol.lock.json)
+has no mandatory Keycloak image.
 
 Verify a downloaded package with a signer fingerprint obtained through an independent
 trusted channel; the public key inside the package does not establish trust:
 
 ```sh
 python3 deploy/release/nomosmart-release verify-package --package /operator/path/nomosmart-<version> \
-  --purpose local-risk-reviewed-release --trusted-fingerprint "$NOMOSMART_TRUSTED_FINGERPRINT"
+  --purpose signed-release --trusted-fingerprint "$NOMOSMART_TRUSTED_FINGERPRINT"
 ```
 
-Historical formats keep their own contracts: v4 `local-verified-release`
+The protocol installer accepts the same purpose in its release settings
+(`purpose = "signed-release"`).
+
+Historical formats keep their own contracts: v5 `local-risk-reviewed-release`
+(`assemble-reviewed-local`, packages up to and including 0.5.0), v4 `local-verified-release`
 (`assemble-local`) and v2/v3 production validation with their own lock. Do not use an
 old package or manifest to verify a newer checkout. Unsigned protocol test candidates
 are a separate package type; see [TEST-CANDIDATE.md](release/TEST-CANDIDATE.md).
