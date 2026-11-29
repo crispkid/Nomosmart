@@ -1,6 +1,5 @@
-# --- Local-only project process material (CHG-424 D424-03) ---
-# Specifications, process records, agent instructions, harness and tests are kept
-# on developer machines and are intentionally not version-controlled.
+# --- Local-only project files ---
+# Kept on developer machines and intentionally not version-controlled.
 /SPECIFICATION.md
 /SPEC_CHANGELOG.md
 /DEVELOPMENT_PLAN.md
@@ -32,7 +31,6 @@ node_modules/
 /frontend/.vitest-attachments/
 *.tsbuildinfo
 /backend/venv/
-/backend/.venv/
 .venv/
 __pycache__/
 *.py[cod]
@@ -53,15 +51,17 @@ playwright-report/
 .env
 .env.*
 !.env.example
-!**/.env.example
 /deploy/docker/nomosmart.env
 /deploy/docker/nomosmart.env.*
 /deploy/docker/generated/
 !/deploy/docker/nomosmart.env.example
 *.pem
 *.key
+.local-secrets/
 
 # --- Local operator workspaces ---
 /.operator/
 /.artifacts/
+/.claude/worktrees/
+.claude/settings.local.json
 .DS_Store
