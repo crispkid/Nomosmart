@@ -12,15 +12,16 @@ It is built for teams that need control over what becomes official knowledge: ed
 
 ## Features
 
-- **Import**: PDF, UTF-8 TXT and Markdown files, plus S3 and HTTP API data sources.
+- **Interface**: light and dark themes; home shows key figures and your pending items.
+- **Import**: PDF, UTF-8 TXT and Markdown files, plus S3 and HTTP API data sources. Files whose content is already in the project are skipped by default.
 - **PDF recognition**: original PDFs are sent to a configured LLM document model that returns Markdown; TXT and Markdown are read directly.
 - **Four-station extraction**: full text, chunks, tags and references, and embeddings. Editors confirm every station, can go back, and keep unchanged work.
 - **References between documents**: citations and "this rule replaces X" statements are detected, can be corrected, and appear in the knowledge graph.
-- **Review and publishing**: submit, return and publish under project permissions, with full review history.
+- **Review and publishing**: submit, return and publish under project permissions. Approvals are due 48 hours after submission and can be compared with the previously published version; the full review history is kept.
 - **Search and answers**: keyword, vector and hybrid search, knowledge graphs, and answers with source citations. Retrieval depth (Top K / Top P) and an optional reranker model are configurable.
 - **Answer testing**: single- or multi-turn chat tests and CSV batch validation with Judge scoring.
 - **Integration API**: an Open Responses compatible API with API keys scoped to projects.
-- **Administration**: directories, roles, models, usage, API clients, reports, audit records and per-project settings.
+- **Administration**: directories, roles, each user's last sign-in, models, usage, API clients, reports (including the positive share of Public API feedback), audit records and per-project settings.
 
 ## Screenshots
 
