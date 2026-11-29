@@ -75,9 +75,11 @@ Exact versions are pinned in the dependency lock files and the Helm chart of eac
   ```sh
   python3 deploy/release/nomosmart-release verify-package \
     --package . \
-    --purpose local-risk-reviewed-release \
+    --purpose signed-release \
     --trusted-fingerprint "$NOMOSMART_TRUSTED_FINGERPRINT"
   ```
+
+  Packages up to and including 0.5.0 use `--purpose local-risk-reviewed-release`; the package's `release-manifest.json` names its purpose.
 
 ## Quick start with Docker Compose
 

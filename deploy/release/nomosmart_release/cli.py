@@ -92,6 +92,7 @@ PACKAGE_COPY_RULES: Final[tuple[tuple[str, tuple[str, ...]], ...]] = (
             "release-manifest-v3.schema.json",
             "release-manifest-v4.schema.json",
             "release-manifest-v5.schema.json",
+            "release-manifest-v6.schema.json",
             "release-quality.schema.json",
             "quality-policy.json",
             "external-dependencies.protocol.lock.json",
@@ -1081,7 +1082,7 @@ def _parser() -> argparse.ArgumentParser:
     verify.add_argument("--package", required=True, type=Path)
     verify.add_argument("--trusted-fingerprint", default="", help="Required for production packages")
     verify.add_argument("--gpg-binary", default="gpg")
-    verify.add_argument("--purpose", choices=("production", "installation-validation", "local-verified-release", "local-risk-reviewed-release"), default="production")
+    verify.add_argument("--purpose", choices=("production", "installation-validation", "local-verified-release", "local-risk-reviewed-release", "signed-release"), default="production")
 
     test_verify = commands.add_parser("verify-test-candidate", help="Check integrity only; never qualify a release or trust a signer")
     test_verify.add_argument("--package", required=True, type=Path)
@@ -1130,6 +1131,13 @@ def _parser() -> argparse.ArgumentParser:
         reviewed.add_argument("--"+option, required=True)
     reviewed.add_argument("--gpg-binary", default="gpg")
     reviewed.add_argument("--gpg-home", type=Path)
+    signed = commands.add_parser("assemble-signed-release", help="Verify local evidence, then assemble a signed v6 package without evidence (CHG-503)")
+    for option in ("repo", "image-inventory", "evidence-dir", "output-dir", "public-key", "binding-output"):
+        signed.add_argument("--"+option, required=True, type=Path)
+    for option in ("commit", "release-id", "signing-fingerprint"):
+        signed.add_argument("--"+option, required=True)
+    signed.add_argument("--gpg-binary", default="gpg")
+    signed.add_argument("--gpg-home", type=Path)
 
     create = commands.add_parser("create")
     create.add_argument("--repo", required=True, type=Path)
@@ -1189,6 +1197,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command in {"create", "assemble-validation"}:
             reject_legacy_creation_for_protocol_chart(args.repo)
+        if args.command == "assemble-signed-release":
+            from .signed_release import assemble_signed_release
+            _emit(assemble_signed_release(repo=args.repo, commit=args.commit, release_id=args.release_id,
+                image_inventory=args.image_inventory, evidence_dir=args.evidence_dir, output_dir=args.output_dir,
+                signing_fingerprint=args.signing_fingerprint, public_key=args.public_key,
+                binding_output=args.binding_output, gpg_binary=args.gpg_binary, gpg_home=args.gpg_home))
+            return 0
         if args.command == "assemble-reviewed-local":
             from .local_reviewed import assemble_local_reviewed_release
             _emit(assemble_local_reviewed_release(repo=args.repo, commit=args.commit, release_id=args.release_id,

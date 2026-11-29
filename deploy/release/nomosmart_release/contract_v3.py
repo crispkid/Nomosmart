@@ -130,8 +130,13 @@ def validate_manifest(payload: dict[str, Any]) -> None:
         raise ReleaseContractError("deferred acceptance must remain explicit and cannot be marked passed")
 
 
-def verify_payload(root: Path, payload: dict[str, Any], *, protocol_contract: bool = False) -> tuple[dict[str, str], dict[str, str]]:
-    """Validate inventoried content after shared checksum verification."""
+def verify_payload(root: Path, payload: dict[str, Any], *, protocol_contract: bool = False,
+        evidence: bool = True) -> tuple[dict[str, str], dict[str, str]]:
+    """Validate inventoried content after shared checksum verification.
+
+    evidence=False (v6 signed releases, CHG-503) checks runtime content only: the package
+    carries no gate reports or external advisory; those are verified before signing.
+    """
     inventory = {row["path"]: row["sha256"] for row in payload["files"]}
     inspect_publication_files(root, inventory)
 
@@ -147,50 +152,51 @@ def verify_payload(root: Path, payload: dict[str, Any], *, protocol_contract: bo
     dependencies = dependency_loader(
         referenced(payload["external_dependencies"], "external dependencies"), version=payload["release_id"]
     )
-    for name, row in payload["gates"].items():
-        report = _load_json(_bounded_file(root, row["path"]), label=f"gate {name}")
-        if (
-            report.get("name") != name or report.get("status") != "passed"
-            or report.get("source_sha") != payload["source"]["git_sha"]
-            or type(report.get("exit_code")) is not int or report["exit_code"] != 0
-            or not isinstance(report.get("command"), list) or not report["command"]
-            or any(not isinstance(arg, str) or not arg for arg in report["command"])
-            or not isinstance(report.get("artifacts"), list)
-        ):
-            raise ReleaseContractError(f"gate report is not a successful source-bound command: {name}")
-        for artifact in report["artifacts"]:
-            referenced(artifact, f"{name} artifact")
-        if name in {"dependency_cve", "container_cve", "spdx", "license_inventory", "image_digest"} and not report["artifacts"]:
-            raise ReleaseContractError(f"gate requires underlying evidence artifacts: {name}")
-
-    advisory = _load_json(referenced(payload["external_advisory"], "external advisory"), label="external advisory")
-    if (
-        advisory.get("scope") != "official-external-dependencies"
-        or advisory.get("source_sha") != payload["source"]["git_sha"]
-        or advisory.get("publication_blocking") is not False
-        or not isinstance(advisory.get("images"), dict)
-        or set(advisory["images"]) != set(dependencies["images"])
-    ):
-        raise ReleaseContractError("external advisory scope or inventory differs")
-    for name, dependency in dependencies["images"].items():
-        row = advisory["images"][name]
-        if (
-            not isinstance(row, dict) or row.get("reference") != dependency["reference"]
-            or not isinstance(row.get("platforms"), dict) or set(row["platforms"]) != PLATFORMS
-        ):
-            raise ReleaseContractError(f"external advisory image identity differs: {name}")
-        for platform, digest in dependency["platforms"].items():
-            scan = row["platforms"][platform]
+    if evidence:
+        for name, row in payload["gates"].items():
+            report = _load_json(_bounded_file(root, row["path"]), label=f"gate {name}")
             if (
-                not isinstance(scan, dict) or scan.get("digest") != digest
-                or scan.get("status") not in {"findings", "no_findings", "failed", "unknown", "not_run"}
-                or not isinstance(scan.get("detail"), str) or not scan["detail"].strip()
+                report.get("name") != name or report.get("status") != "passed"
+                or report.get("source_sha") != payload["source"]["git_sha"]
+                or type(report.get("exit_code")) is not int or report["exit_code"] != 0
+                or not isinstance(report.get("command"), list) or not report["command"]
+                or any(not isinstance(arg, str) or not arg for arg in report["command"])
+                or not isinstance(report.get("artifacts"), list)
             ):
-                raise ReleaseContractError(f"external scan status is invalid: {name}/{platform}")
-            if scan["status"] in {"findings", "no_findings"}:
-                referenced(scan.get("report"), f"{name}/{platform} scan")
-            elif scan.get("report") is not None:
-                referenced(scan["report"], f"{name}/{platform} diagnostic")
+                raise ReleaseContractError(f"gate report is not a successful source-bound command: {name}")
+            for artifact in report["artifacts"]:
+                referenced(artifact, f"{name} artifact")
+            if name in {"dependency_cve", "container_cve", "spdx", "license_inventory", "image_digest"} and not report["artifacts"]:
+                raise ReleaseContractError(f"gate requires underlying evidence artifacts: {name}")
+
+        advisory = _load_json(referenced(payload["external_advisory"], "external advisory"), label="external advisory")
+        if (
+            advisory.get("scope") != "official-external-dependencies"
+            or advisory.get("source_sha") != payload["source"]["git_sha"]
+            or advisory.get("publication_blocking") is not False
+            or not isinstance(advisory.get("images"), dict)
+            or set(advisory["images"]) != set(dependencies["images"])
+        ):
+            raise ReleaseContractError("external advisory scope or inventory differs")
+        for name, dependency in dependencies["images"].items():
+            row = advisory["images"][name]
+            if (
+                not isinstance(row, dict) or row.get("reference") != dependency["reference"]
+                or not isinstance(row.get("platforms"), dict) or set(row["platforms"]) != PLATFORMS
+            ):
+                raise ReleaseContractError(f"external advisory image identity differs: {name}")
+            for platform, digest in dependency["platforms"].items():
+                scan = row["platforms"][platform]
+                if (
+                    not isinstance(scan, dict) or scan.get("digest") != digest
+                    or scan.get("status") not in {"findings", "no_findings", "failed", "unknown", "not_run"}
+                    or not isinstance(scan.get("detail"), str) or not scan["detail"].strip()
+                ):
+                    raise ReleaseContractError(f"external scan status is invalid: {name}/{platform}")
+                if scan["status"] in {"findings", "no_findings"}:
+                    referenced(scan.get("report"), f"{name}/{platform} scan")
+                elif scan.get("report") is not None:
+                    referenced(scan["report"], f"{name}/{platform} diagnostic")
 
     # Use this verifier's own validator, not executable code from the package
     # under inspection. Validate the package's JSON and SQL as data.
