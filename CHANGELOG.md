@@ -12,6 +12,16 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.5.2]
+
+Database migration target: **070** (unchanged). The release date is listed on the GitHub Release.
+
+### Fixed
+
+- Publishing a document reports success once its content can be searched, so questions
+  asked right after publishing find the new content. Publishing may take up to about one
+  second longer.
+
 ## [0.5.1] - 2026-11-30
 
 Database migration target: **070** (unchanged). The release date is listed on the GitHub Release.
