@@ -45,6 +45,7 @@ a newer format. Recover with retained snapshots and compatible versions.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.5.2 | 070 | `135363118` | none |
 | 0.5.1 | 070 | `135363118` | none |
 | 0.5.0 | 070 | `135363118` | V070 |
 | 0.4.2 | 069 | `-1562058873` | V069 |
@@ -61,6 +62,15 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.5.2 (from 0.5.1)
+
+- No database migration. The migration target stays 070, so `MIGRATION_REQUIRED_VERSION`
+  and `MIGRATION_REQUIRED_CHECKSUM` do not change.
+- Verify the package with `--purpose signed-release`, as for 0.5.1.
+- Update the image tags to 0.5.2 and restart Frontend, Backend, Worker and Beat; existing
+  data, sessions and API keys stay usable.
+- After upgrading, publishing returns once the published content is searchable.
 
 ### Upgrading to 0.5.1 (from 0.5.0)
 
