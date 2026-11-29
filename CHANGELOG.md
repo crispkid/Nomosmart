@@ -137,10 +137,6 @@ Database migration target: **068**.
 - `nomosmart-install finalize` only uses running Backend pods during a rolling update and
   retries once on another pod.
 
-### Security
-
-- The 7 Medium findings in the 0.4.0 frontend image (from Next.js 16.4.1) are resolved.
-
 ## [0.4.0] - 2026-11-21
 
 Database migration target: **067**.
@@ -310,9 +306,9 @@ Database migration target: **056**. New databases start from the B054 baseline.
 - The maintenance cleanup tool accepts the shared LDAP session.
 - The title, page title and PDF state labels follow the selected language.
 
-### Security
+### Dependencies
 
-- Dependency updates for the high-risk findings confirmed in this release's scan.
+- Updated application image dependencies.
 
 ## [0.2.2] - 2026-10-25
 
@@ -345,7 +341,7 @@ Database migration target: **053**.
 - Dialog focus, keyboard use, graph zoom and drag limits, narrow layouts, form errors,
   notification language, button contrast and touch sizes.
 
-### Security
+### Dependencies
 
 - Updated Next.js, certifi and development tooling dependencies.
 
@@ -437,7 +433,7 @@ Database migration target: **051**.
 - Example names and internal addresses removed; installation passwords are generated and
   stored in protected files.
 
-### Security
+### Dependencies
 
 - Next.js 16.3.8 and PyJWT 2.15.0.
 
