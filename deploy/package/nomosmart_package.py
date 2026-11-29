@@ -937,8 +937,12 @@ def _compose_image_settings(compose_project: str, *, trusted_release_fingerprint
         try:
             payload = _load_json(_bounded_file(root, "release-manifest.json"), label="release manifest")
             _bounded_file(root, "SHA256SUMS")
-            if payload.get("schema_version") == 5:
-                from nomosmart_release.contract_v5 import PURPOSE as reviewed_purpose, validate_manifest as validate_reviewed_manifest
+            if payload.get("schema_version") in (5, 6):
+                # CHG-504 REL504-006: v6 signed releases (purpose signed-release) carry no evidence; same trust rule as v5.
+                if payload["schema_version"] == 6:
+                    from nomosmart_release.contract_v6 import PURPOSE as reviewed_purpose, validate_manifest as validate_reviewed_manifest
+                else:
+                    from nomosmart_release.contract_v5 import PURPOSE as reviewed_purpose, validate_manifest as validate_reviewed_manifest
                 validate_reviewed_manifest(payload)
                 fingerprint, source = _release_fingerprint(trusted_release_fingerprint)
                 if not fingerprint:
