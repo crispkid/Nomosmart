@@ -210,7 +210,8 @@ class LiveOpenSearchPublishedAdapter:
                     ensure_ascii=False,
                 )
             )
-        self._request("POST", f"{base}/_bulk", ("\n".join(lines) + "\n").encode("utf-8"), context=context, content_type="application/x-ndjson")
+        # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
+        self._request("POST", f"{base}/_bulk?refresh=wait_for", ("\n".join(lines) + "\n").encode("utf-8"), context=context, content_type="application/x-ndjson")
         return PublishedIndexResult(index_name=index, document_ids=document_ids, checksum=checksum)
 
     def delete_staging_documents(self, *, version: DocumentVersion) -> None:
