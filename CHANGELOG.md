@@ -12,7 +12,7 @@ image digests and known limitations.
 
 ## [Unreleased]
 
-## [0.5.2]
+## [0.5.2] - 2026-11-30
 
 Database migration target: **070** (unchanged). The release date is listed on the GitHub Release.
 
