@@ -222,7 +222,7 @@ def _probe_http_model(model: AIModel, api_key: str | None, settings: Settings) -
         raise AppError("model_connection_failed", "Model provider connection failed", status_code=503) from exc
     if 300 <= response.status_code < 400:
         raise AppError("model_redirect_not_allowed", "Model provider redirect is not allowed", status_code=422)
-    if response.status_code in {401, 403}:
+    if response.status_code in {401, 403} or (provider == "gemini" and _gemini_api_key_invalid(response)):
         raise AppError("model_authentication_failed", "Model provider authentication failed", status_code=503)
     if response.status_code >= 400:
         raise AppError("model_connection_failed", "Model provider rejected the readiness request", status_code=503, details={"status_code": response.status_code})
@@ -232,6 +232,21 @@ def _probe_http_model(model: AIModel, api_key: str | None, settings: Settings) -
         raise AppError("model_response_invalid", "Model provider returned invalid JSON", status_code=503) from exc
     if not _model_exists(payload, model_name, provider):
         raise AppError("model_not_available", "Configured model was not found at the provider", status_code=503)
+
+
+def _gemini_api_key_invalid(response: httpx.Response) -> bool:
+    """GEMAUTH508-001: Google answers an invalid API key with HTTP 400 and reason API_KEY_INVALID.
+
+    The body is only inspected for that reason; it is never stored, logged or returned.
+    """
+    if response.status_code != 400:
+        return False
+    try:
+        error = response.json().get("error")
+    except (ValueError, AttributeError):
+        return False
+    details = error.get("details") if isinstance(error, dict) else None
+    return isinstance(details, list) and any(isinstance(item, dict) and item.get("reason") == "API_KEY_INVALID" for item in details)
 
 
 def _model_exists(payload: object, model_name: str, provider: str) -> bool:
