@@ -4,9 +4,9 @@ import { useCallback, useMemo, useState } from "react";
 import { Cpu, LoaderCircle, Pencil, Save, X } from "lucide-react";
 import { DropdownSelect } from "@/components/DropdownSelect";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
-import { ModelChangeImpact, impactCodes } from "@/components/projectModels/ModelChangeImpact";
+import { ModelChangeImpact, NO_REBUILD_CONSENT, impactCodes, impactReady, rebuildPlanOf, type RebuildConsentState } from "@/components/projectModels/ModelChangeImpact";
 import {
-  getProject, getProjectModelChangeImpact, listModels, updateProject,
+  getProject, getProjectModelChangeImpact, listModels, rebuildConsent, updateProject,
   type AIModelResponse, type ApiError, type ApiFetch, type ProjectModelChangeImpactItem, type ProjectResponse
 } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18nClient";
@@ -43,6 +43,7 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
   const [draft, setDraft] = useState<Record<ModelField, string>>(current);
   const [impact, setImpact] = useState<{ items: ProjectModelChangeImpactItem[]; loading: boolean; error: string } | null>(null);
   const [acknowledged, setAcknowledged] = useState(false);
+  const [consent, setConsent] = useState<RebuildConsentState>(NO_REBUILD_CONSENT);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<ApiError | Error | null>(null);
   const [saved, setSaved] = useState(false);
@@ -65,12 +66,12 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
 
   function startEdit() {
     setDraft({ ...current, tagging_model_id: current.tagging_model_id || defaultTagging?.id || "" });
-    setImpact(null); setAcknowledged(false); setError(null); setSaved(false); setEditing(true);
+    setImpact(null); setAcknowledged(false); setConsent(NO_REBUILD_CONSENT); setError(null); setSaved(false); setEditing(true);
   }
 
   async function review() {
     if (!changed.length || embeddingIncompatible || missing) return;
-    setAcknowledged(false); setImpact({ items: [], loading: true, error: "" });
+    setAcknowledged(false); setConsent(NO_REBUILD_CONSENT); setImpact({ items: [], loading: true, error: "" });
     try {
       const selection = Object.fromEntries(changed.map((field) => [field, draft[field]]));
       setImpact({ items: await getProjectModelChangeImpact(apiFetch, [project.id], selection), loading: false, error: "" });
@@ -80,7 +81,8 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
   }
 
   async function save() {
-    if (!impact || !acknowledged || saving) return;
+    if (!impact || !impactReady(impact.items, acknowledged, consent) || saving) return;
+    const plan = rebuildPlanOf(impact.items);
     setSaving(true); setError(null);
     try {
       // Every model is sent so a project without a tagging model gets one together with the change (TAGM510-002).
@@ -89,6 +91,8 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
         llm_model_id: draft.llm_model_id, embedding_model_id: draft.embedding_model_id,
         ocr_model_id: draft.ocr_model_id, tagging_model_id: draft.tagging_model_id,
         impact_acknowledged: true, acknowledged_impacts: impactCodes(impact.items),
+        // CHG-511 REEMB511-001/002: the rebuild consent and the numbers the user saw.
+        embedding_rebuild_consent: plan?.required ? rebuildConsent(plan) : null,
       });
       onSaved(await getProject(apiFetch, project.id));
       setEditing(false); setImpact(null); setSaved(true);
@@ -108,10 +112,10 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
     {!editing ? <dl className="project-settings-list">
       {FIELDS.map(({ field, label }) => <div key={field}><dt>{t(label)}</dt><dd>{nameOf(field)}</dd></div>)}
     </dl> : impact ? <form className="project-settings-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <ModelChangeImpact items={impact.items} loading={impact.loading} error={impact.error} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
+      <ModelChangeImpact items={impact.items} loading={impact.loading} error={impact.error} acknowledged={acknowledged} onAcknowledge={setAcknowledged} consent={consent} onConsent={setConsent} />
       <div className="project-settings-actions">
         <button className="action-button secondary" disabled={saving} onClick={() => setImpact(null)} type="button">{t("modelImpactBack")}</button>
-        <button className="action-button" disabled={saving || impact.loading || Boolean(impact.error) || !acknowledged} type="submit">{saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{t("save")}</button>
+        <button className="action-button" disabled={saving || impact.loading || Boolean(impact.error) || !impactReady(impact.items, acknowledged, consent)} type="submit">{saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{t("save")}</button>
       </div>
     </form> : <form className="project-settings-form" onSubmit={(event) => { event.preventDefault(); void review(); }}>
       {FIELDS.map(({ field, type, label }) => <label key={field}><span>{t(label)}</span>

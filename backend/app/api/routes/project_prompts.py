@@ -36,6 +36,8 @@ def _member_project(session: Session, project_id: UUID, context: IdentityContext
         raise AppError("project_not_found", "Project was not found", status_code=404)
     if project.status == "archived":
         raise AppError("project_archived", "Archived projects cannot be opened or used", status_code=409)
+    from app.domain.embedding_rebuild import guard_request
+    guard_request(session, project.id)  # CHG-511 REEMB511-004
     return project
 
 

@@ -88,3 +88,10 @@ export type {
   PromptModelType, PromptDraftScope, PromptPreviewRequest, PromptTrialRequest, PromptPreviewLayer, PromptPreviewResponse,
   PromptTrialResponse, ProjectModelChangeImpactItem, ProjectModelSelection
 } from "./apiClient/promptRequests";
+export {
+  getProjectEmbeddingRebuild, getEmbeddingChangeOverview, getEmbeddingChangeImpact, changeProjectEmbedding, rebuildConsent, rebuildBlocked
+} from "./apiClient/embeddingRebuildRequests";
+export type {
+  EmbeddingRebuildConsent, EmbeddingRebuildDocument, EmbeddingRebuildEstimate, EmbeddingRebuildPlan, EmbeddingRebuildRun,
+  ProjectEmbeddingRebuildStatus, EmbeddingChangeProject, EmbeddingChangeOverview, EmbeddingChangeRequest
+} from "./apiClient/embeddingRebuildRequests";

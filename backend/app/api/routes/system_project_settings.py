@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.db.models import AIModel, Project, ProjectMember, ProjectOwner, User
 from app.db.session import get_db
+from app.domain.embedding_rebuild import require_project_not_rebuilding
 from app.domain.project_access import resolve_project_models
 from app.domain.project_members import validate_project_member_candidates
 from app.domain.project_model_changes import MODEL_FIELDS, model_change_audit
@@ -145,6 +146,9 @@ def batch_project_settings(payload: ProjectSettingsBatch, request: Request, cont
 
 def _validate_batch(session: Session, payload: ProjectSettingsBatch) -> None:
     if payload.action == "set_models":
+        if payload.embedding_model_id is not None:
+            # CHG-511 REEMB511-010 (Q511-6 B): the Embedding model is changed one project at a time on its own page.
+            raise AppError("embedding_change_single_project_only", "Change the Embedding model on the Embedding change page", status_code=422)
         if all(getattr(payload, field) is None for field in MODEL_FIELDS):
             raise AppError("project_model_required", "Choose at least one model to set", status_code=422)
     elif payload.action in ("put_member", "remove_member"):
@@ -167,6 +171,7 @@ def _apply(session: Session, payload: ProjectSettingsBatch, project_id: UUID, *,
         raise AppError("project_not_found", "Project was not found", status_code=404)
     if project.status != "active":
         raise AppError("project_archived", "Archived projects cannot be changed", status_code=409)
+    require_project_not_rebuilding(session, project.id)  # CHG-511 REEMB511-004
     if payload.action == "set_models":
         return _set_models(session, project, payload, actor=actor, request_id=request_id)
     if payload.action == "set_rerank":

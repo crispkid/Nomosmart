@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import re
 import time
+from contextvars import ContextVar
 from uuid import uuid4
 
 from fastapi import Request
@@ -14,6 +15,9 @@ from app.core.errors import unhandled_error_response
 
 logger = logging.getLogger("nomosmart.request")
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+# CHG-511 REEMB511-004: lets project access tell a write (or search) request from a read without each route saying so.
+REQUEST_METHOD: ContextVar[str | None] = ContextVar("request_method", default=None)
+READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def request_id_from(value: str | None) -> str:
@@ -25,6 +29,7 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         request_id = request_id_from(request.headers.get("X-Request-Id"))
         request.state.request_id = request_id
+        REQUEST_METHOD.set(request.method.upper())
         started = time.perf_counter()
         try:
             response = await call_next(request)

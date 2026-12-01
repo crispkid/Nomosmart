@@ -11491,3 +11491,23 @@ small {
 }
 /* CHG-497 LOGIN497-002: "never signed in" in the user table. */
 .system-muted { color: var(--text3); }
+
+/* CHG-511 REEMB511-002/004/011: rebuild consent, progress and the project lock. */
+.embedding-rebuild-consent { display: grid; gap: 8px; padding-top: 10px; border-top: 1px solid var(--amber); }
+.embedding-rebuild-consent p { margin: 0; font-size: 13px; line-height: 1.55; }
+.embedding-rebuild-estimate { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; margin: 0; }
+.embedding-rebuild-estimate div { padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
+.embedding-rebuild-estimate dt { color: var(--text2); font-size: 12px; }
+.embedding-rebuild-estimate dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; }
+.embedding-rebuild-progress { display: grid; gap: 6px; }
+.embedding-rebuild-progress p { margin: 0; }
+.embedding-rebuild-bar { height: 10px; overflow: hidden; border-radius: 4px; background: var(--surface2); border: 1px solid var(--border); }
+.embedding-rebuild-bar span { display: block; height: 100%; background: var(--accent); transition: width 0.4s ease; }
+.embedding-rebuild-scope { position: relative; }
+.embedding-rebuild-locked { min-height: 320px; filter: grayscale(0.4); opacity: 0.55; pointer-events: none; user-select: none; }
+.embedding-rebuild-overlay { position: absolute; inset: 0; z-index: var(--z-local-sticky); display: flex; justify-content: center; align-items: flex-start; padding: 32px 16px; }
+.embedding-rebuild-panel { position: sticky; top: 24px; display: grid; gap: 12px; width: 100%; max-width: 520px; box-shadow: var(--shadow); }
+.embedding-rebuild-panel h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 18px; }
+.embedding-rebuild-panel > p { margin: 0; line-height: 1.6; }
+@media (prefers-reduced-motion: reduce) { .embedding-rebuild-bar span { transition: none; } }
+.embedding-change-toolbar { display: flex; justify-content: flex-end; }

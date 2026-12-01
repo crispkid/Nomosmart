@@ -40,6 +40,8 @@ export type ProjectUpdatePayload = {
   llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string; tagging_model_id?: string;
   /** CHG-510 PMOD510-005 (D510-16): the impacts the user confirmed in the change dialog. */
   impact_acknowledged?: boolean; acknowledged_impacts?: string[];
+  /** CHG-511 REEMB511-001/002: required when the Embedding model changes and documents have vectors. */
+  embedding_rebuild_consent?: { rebuild: boolean; estimate_acknowledged: boolean; shown_estimate?: Record<string, number> | null } | null;
 };
 
 export type ProjectCapabilities = {

@@ -66,6 +66,8 @@ export type ProjectModelChangeImpactItem = {
   new_chat_model_has_prompt: boolean;
   processing_document_count: number;
   validation_result_count: number;
+  /** CHG-511: present when the Embedding model changes. */
+  embedding_rebuild?: import("./embeddingRebuildRequests").EmbeddingRebuildPlan | null;
 };
 
 export type ProjectModelSelection = {

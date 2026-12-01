@@ -11,7 +11,7 @@ from app.api.schemas import AIModelCreate, AIModelDeleteRequest, AIModelResponse
 from app.core.config import get_settings
 from app.core.encryption import EnvelopeCipher
 from app.core.errors import AppError
-from app.db.models import ActiveVersionManifest, AIModel, Document, DocumentVersion, EmbeddingProfile, PipelineRun, Project, SystemPrompt
+from app.db.models import ActiveVersionManifest, AIModel, Document, DocumentVersion, EmbeddingProfile, PipelineRun, Project, ProjectEmbeddingRebuildRun, SystemPrompt
 from app.db.session import get_db
 from app.domain.connection_evidence import ai_model_connection_fingerprint, invalidate_model_connection_evidence
 from app.domain.connection_probes import probe_ai_model
@@ -270,11 +270,11 @@ def update_model(
         )
     _require_rerank_provider(model.model_type, next_provider)
     if model.is_active and not next_active:
-        # CHG-510 PMOD510-004: an Embedding model still searched by published documents stays active.
-        published = _published_embedding_dependency(session=session, model=model)
-        if published:
+        # CHG-510 PMOD510-004 and CHG-511 MDEP511-001/002: a model projects still use stays active.
+        dependencies = _deactivation_dependencies(session=session, model=model)
+        if dependencies:
             raise AppError("model_in_use", "Model has active dependencies and cannot be deactivated", status_code=409,
-                           details={"dependencies": [published]})
+                           details={"dependencies": dependencies})
     if next_active or next_default or "provider" in changes or "config" in changes or "endpoint" in changes or replacement_api_key or replacement_secret_ref or clear_credential:
         changes["provider"] = next_provider
         changes["config"] = _normalized_config(
@@ -579,6 +579,31 @@ def _current_model_dependencies(*, session: Session, model: AIModel) -> list[dic
         if paired_chat_count:
             dependencies.append({"type": "active_chat_pairing", "count": paired_chat_count})
 
+    return dependencies
+
+
+def _deactivation_dependencies(*, session: Session, model: AIModel) -> list[dict[str, object]]:
+    """What stops a model from being deactivated: published documents (PMOD510-004), projects that use it
+    (MDEP511-001), projects relying on it as the system default Tagging model (MDEP511-002), an open rebuild."""
+    dependencies: list[dict[str, object]] = []
+    published = _published_embedding_dependency(session=session, model=model)
+    if published:
+        dependencies.append(published)
+    projects = list(session.execute(select(Project.id, Project.name).where(Project.status != "archived", or_(
+        Project.llm_model_id == model.id, Project.embedding_model_id == model.id,
+        Project.ocr_model_id == model.id, Project.tagging_model_id == model.id)).order_by(Project.name).with_for_update()).all())
+    if projects:
+        dependencies.append({"type": "current_project_assignment", "count": len(projects),
+                             "projects": [{"id": str(row.id), "name": row.name} for row in projects[:50]]})
+    if model.model_type == "Tagging" and model.is_default:
+        relying = list(session.execute(select(Project.id, Project.name).where(Project.status != "archived", Project.tagging_model_id.is_(None))
+                                       .order_by(Project.name)).all())
+        if relying:
+            dependencies.append({"type": "system_default_tagging", "count": len(relying),
+                                 "projects": [{"id": str(row.id), "name": row.name} for row in relying[:50]]})
+    if session.scalar(select(ProjectEmbeddingRebuildRun.id).where(ProjectEmbeddingRebuildRun.to_model_id == model.id,
+                                                                  ProjectEmbeddingRebuildRun.status.in_(("queued", "running"))).limit(1)):
+        dependencies.append({"type": "embedding_rebuild_running", "count": 1})
     return dependencies
 
 

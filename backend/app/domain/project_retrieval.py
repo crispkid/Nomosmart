@@ -135,6 +135,9 @@ def _search_published_chunks(session: Session, project_id: UUID, version_ids: se
 
 
 def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[UUID], question: str, top_k: "RetrievalTuning | int", *, scope: str, source_channel: str, actor_user_id: UUID | None) -> list[ProjectChatCitation]:
+    # CHG-511 REEMB511-004 (Q511-2 B): no searching while the project's vectors are rebuilt, from any channel.
+    from app.domain.embedding_rebuild import require_project_not_rebuilding
+    require_project_not_rebuilding(session, project_id)
     from app.core.config import get_settings
 
     tuning = as_tuning(top_k)

@@ -8,10 +8,10 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.schemas import ProjectModelChangeImpactRequest, ProjectModelChangeImpactResponse, ProjectStatusCounts, ProjectArchiveImpactResponse, ProjectArchiveRequest, ProjectCreate, ProjectMemberCandidate, ProjectMemberCandidatePage, ProjectMemberResponse, ProjectMemberUpdate, ProjectResponse, ProjectRetrievalSettingsResponse, ProjectRetrievalSettingsUpdate, ProjectUpdate
+from app.api.schemas import ProjectEmbeddingRebuildStatus, ProjectModelChangeImpactRequest, ProjectModelChangeImpactResponse, ProjectStatusCounts, ProjectArchiveImpactResponse, ProjectArchiveRequest, ProjectCreate, ProjectMemberCandidate, ProjectMemberCandidatePage, ProjectMemberResponse, ProjectMemberUpdate, ProjectResponse, ProjectRetrievalSettingsResponse, ProjectRetrievalSettingsUpdate, ProjectUpdate
 from app.domain.retrieval_tuning import system_rerank_available
 from app.core.errors import AppError
-from app.db.models import Document, DocumentVersion, Project, ProjectArchiveRun, ProjectMember, ProjectOwner, User
+from app.db.models import AIModel, Document, DocumentVersion, Project, ProjectArchiveRun, ProjectMember, ProjectOwner, User
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_response_projection as _project_response_projection, require_project_owner as _require_project_owner, resolve_project_models as _resolve_models
@@ -22,6 +22,7 @@ from app.security.project_roles import canonical_project_role, project_roles
 from app.domain.project_access import archive_authority, project_model_state_expressions
 from app.domain import project_overview as _overview
 from app.domain.project_model_changes import MODEL_FIELDS, model_change_audit, model_change_impact
+from app.domain.embedding_rebuild import latest_run, run_view, start_embedding_change
 from app.services.audit import add_audit
 
 
@@ -326,13 +327,17 @@ def project_model_change_impact(payload: ProjectModelChangeImpactRequest, contex
         if project_ids[0] not in set(context.visible_project_ids):
             raise AppError("project_not_found", "Project was not found", status_code=404)
         _require_project_owner(session, project_ids[0], context.user_id)
+    if payload.embedding_model_id is not None and len(project_ids) > 1:
+        # CHG-511 REEMB511-010: the Embedding model changes one project at a time.
+        raise AppError("embedding_change_single_project_only", "The Embedding model can be changed for one project at a time", status_code=422)
     proposed = {field: getattr(payload, field) for field in MODEL_FIELDS}
+    visible = None if system_editor else set(context.visible_project_ids)
     items = []
     for project_id in project_ids:
         project = session.get(Project, project_id)
         if project is None:
             raise AppError("project_not_found", "Project was not found", status_code=404)
-        items.append(model_change_impact(session, project, proposed))
+        items.append(model_change_impact(session, project, proposed, visible_project_ids=visible))
     return ProjectModelChangeImpactResponse(items=items)
 
 
@@ -346,11 +351,12 @@ def get_project(project_id: UUID, context: IdentityContext = Depends(get_identit
 
 @router.put("/{project_id}", response_model=ProjectResponse)
 def update_project(project_id: UUID, payload: ProjectUpdate, request: Request, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> Project:
-    project = _get_scoped_project(session, project_id, context)
+    _get_scoped_project(session, project_id, context)
     _require_project_owner(session, project_id, context.user_id)
+    project = session.scalar(select(Project).where(Project.id == project_id).with_for_update().execution_options(populate_existing=True))
     if project.lock_version != payload.lock_version:
         raise AppError("stale_project_version", "Project was changed by another request", status_code=409)
-    changes = payload.model_dump(exclude_unset=True, exclude={"lock_version", "impact_acknowledged", "acknowledged_impacts"})
+    changes = payload.model_dump(exclude_unset=True, exclude={"lock_version", "impact_acknowledged", "acknowledged_impacts", "embedding_rebuild_consent"})
     model_fields = set(MODEL_FIELDS)
     old_models = {field: getattr(project, field) for field in MODEL_FIELDS}
     if model_fields.intersection(changes):
@@ -369,11 +375,23 @@ def update_project(project_id: UUID, payload: ProjectUpdate, request: Request, c
         }
         for field in model_fields.intersection(changes):
             changes[field] = resolved_ids[field]
+    rebuild_run = None
+    if "embedding_model_id" in changes and changes["embedding_model_id"] != project.embedding_model_id:
+        # CHG-511 REEMB511-001..010: an Embedding change rebuilds the vectors (or applies directly when there are none).
+        rebuild_run = start_embedding_change(session, project=project, to_model=session.get(AIModel, changes.pop("embedding_model_id")),
+            actor_user_id=context.user_id, consent=payload.embedding_rebuild_consent.model_dump() if payload.embedding_rebuild_consent else None,
+            source="project_settings", request_id=request.state.request_id, visible_project_ids=set(context.visible_project_ids))
+        changes_applied = {**changes, "embedding_model_id": project.embedding_model_id}
+    else:
+        changes_applied = changes
     for field, value in changes.items():
         setattr(project, field, value)
+    changes = changes_applied
     project.lock_version += 1
     project.updated_at = datetime.now(UTC)
     summary: dict[str, object] = {"fields": sorted(changes)}
+    if rebuild_run is not None:
+        summary["embedding_rebuild_run_id"] = str(rebuild_run.id)
     # CHG-510 PMOD510-005: old and new model ids and the impact confirmation (D510-16).
     summary.update(model_change_audit(old_models, {field: changes[field] for field in model_fields.intersection(changes)},
                                       acknowledged=payload.impact_acknowledged, impacts=payload.acknowledged_impacts))
@@ -381,6 +399,16 @@ def update_project(project_id: UUID, payload: ProjectUpdate, request: Request, c
     session.commit()
     session.refresh(project)
     return _project_response_projection(session, project, user_id=context.user_id, visible_project_ids=set(context.visible_project_ids), grants=context.grants)
+
+
+@router.get("/{project_id}/embedding-rebuild", response_model=ProjectEmbeddingRebuildStatus)
+def get_project_embedding_rebuild(project_id: UUID, context: IdentityContext = Depends(get_identity_context),
+                                  session: Session = Depends(get_db)) -> ProjectEmbeddingRebuildStatus:
+    """CHG-511 REEMB511-004/007: every project member can follow the rebuild of their project."""
+    _get_scoped_project(session, project_id, context)
+    latest = latest_run(session, project_id)
+    return ProjectEmbeddingRebuildStatus(running=latest is not None and latest.status in ("queued", "running"),
+                                         latest=run_view(session, latest))
 
 
 @router.get("/{project_id}/retrieval-settings", response_model=ProjectRetrievalSettingsResponse)

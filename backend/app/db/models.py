@@ -230,6 +230,36 @@ class ProjectArchiveRun(UUIDPrimaryKeyMixin, Base):
     error_message: Mapped[str | None] = mapped_column(Text)
 
 
+class ProjectEmbeddingRebuildRun(UUIDPrimaryKeyMixin, Base):
+    """CHG-511 REEMB511-003/008: a project's vectors rebuilt with a new Embedding model (V072)."""
+    __tablename__ = "project_embedding_rebuild_runs"
+    __table_args__ = (
+        CheckConstraint("status IN ('queued', 'running', 'succeeded', 'failed')", name="project_embedding_rebuild_runs_status_check"),
+        CheckConstraint("request_source IN ('project_settings', 'system_management')", name="project_embedding_rebuild_runs_source_check"),
+        # REEMB511-010: one unfinished rebuild in the whole system.
+        Index("uq_project_embedding_rebuild_runs_open", text("(true)"), unique=True, postgresql_where=text("status IN ('queued', 'running')")),
+        Index("ix_project_embedding_rebuild_runs_project", "project_id", "queued_at"),
+    )
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
+    from_model_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"), nullable=False)
+    to_model_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="queued")
+    requested_by: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    request_source: Mapped[str] = mapped_column(String(32), nullable=False)
+    total_versions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    done_versions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    estimate: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    checkpoint: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lease_token: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    error_code: Mapped[str | None] = mapped_column(String(100))
+
+
 class ProjectMember(Base):
     __tablename__ = "project_members"
     __table_args__ = (UniqueConstraint("project_id", "user_id", name="uq_project_members_project_user"),)

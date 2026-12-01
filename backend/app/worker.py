@@ -26,6 +26,7 @@ from app.domain.file_processing_dispatch import (TOPIC as DOCUMENT_TOPIC, claim_
 from app.domain.graph_sync_jobs import GRAPH_SYNC_TOPIC, execute_graph_sync_job
 from app.domain.notifications import NOTIFICATION_TOPIC, execute_notification_event
 from app.domain.project_archival import ARCHIVE_CLEANUP_TOPIC, execute_project_archive_cleanup, recover_stale_project_archive_runs
+from app.domain.embedding_rebuild import TOPIC as EMBEDDING_REBUILD_TOPIC, execute_embedding_rebuild, rebuild_running_projects, recover_embedding_rebuilds
 from app.domain.public_api_retention import enforce_public_api_retention
 from app.domain.staging_retention import TOPIC as STAGING_RETENTION_TOPIC, execute_retention, recover_due_jobs
 from app.domain.validation_runner import execute_validation_run
@@ -84,6 +85,7 @@ SHORT_TASKS = (
     "app.worker.dispatch_outbox",
     "app.worker.run_notification_event",
     "app.worker.recover_staging_retention",
+    "app.worker.recover_embedding_rebuilds",
 )
 LONG_TASKS = (
     "app.worker.run_directory_sync_v2",
@@ -97,6 +99,7 @@ LONG_TASKS = (
     "app.worker.run_document_extraction",
     "app.worker.cleanup_authentication_retention",
     "app.worker.run_staging_retention",
+    "app.worker.run_embedding_rebuild",
 )
 
 
@@ -127,6 +130,8 @@ celery_app.conf.beat_schedule = {
     "queue-scheduled-data-source-sync": {"task": "app.worker.queue_scheduled_data_source_sync", "schedule": float(settings.beat_data_source_sync_seconds)},
     "dispatch-outbox": {"task": "app.worker.dispatch_outbox", "schedule": float(settings.beat_outbox_dispatch_seconds)},
     "recover-stale-project-archive-runs": {"task": "app.worker.recover_stale_project_archives", "schedule": float(settings.beat_archive_recovery_seconds)},
+    # CHG-511 D511-14: same cadence as archive recovery; no new setting.
+    "recover-embedding-rebuilds": {"task": "app.worker.recover_embedding_rebuilds", "schedule": float(settings.beat_archive_recovery_seconds)},
     "cleanup-authentication-retention": {"task": "app.worker.cleanup_authentication_retention", "schedule": float(settings.beat_auth_retention_cleanup_seconds)},
     "recover-staging-retention": {"task": "app.worker.recover_staging_retention", "schedule": float(settings.staging_retention_recovery_seconds)},
     "cleanup-public-api-retention": {"task": "app.worker.cleanup_public_api_retention", "schedule": float(settings.beat_public_api_retention_cleanup_seconds)},
@@ -238,11 +243,16 @@ def dispatch_outbox() -> None:
     with factory.begin() as session:
         now = datetime.now(UTC)
         events = list(session.scalars(select(OutboxEvent).where(
-            OutboxEvent.topic.in_(("identity.directory-sync.v2.requested", "validation.run.requested", "data_source.sync.requested", GRAPH_SYNC_TOPIC, NOTIFICATION_TOPIC, RECONCILIATION_TOPIC, CONTENT_UPDATE_TOPIC, ARCHIVE_CLEANUP_TOPIC, STAGING_RETENTION_TOPIC)),
+            OutboxEvent.topic.in_(("identity.directory-sync.v2.requested", "validation.run.requested", "data_source.sync.requested", GRAPH_SYNC_TOPIC, NOTIFICATION_TOPIC, RECONCILIATION_TOPIC, CONTENT_UPDATE_TOPIC, ARCHIVE_CLEANUP_TOPIC, STAGING_RETENTION_TOPIC, EMBEDDING_REBUILD_TOPIC)),
             OutboxEvent.available_at <= now,
             or_(OutboxEvent.status == "pending", (OutboxEvent.status == "dispatching") & (OutboxEvent.lease_expires_at < now)),
         ).with_for_update(skip_locked=True).limit(20)))
+        rebuilding = rebuild_running_projects(session)
         for event in events:
+            if event.project_id in rebuilding and event.topic not in (EMBEDDING_REBUILD_TOPIC, NOTIFICATION_TOPIC):
+                # CHG-511 REEMB511-004: project work waits until the project's vectors are rebuilt.
+                event.available_at = now + timedelta(seconds=60)
+                continue
             if not _outbox_generation_current(session, event):
                 event.status = "cancelled"
                 event.processed_at = now
@@ -413,6 +423,7 @@ def _outbox_task(topic: str):
         CONTENT_UPDATE_TOPIC: run_document_content_update,
         ARCHIVE_CLEANUP_TOPIC: run_project_archive_cleanup,
         STAGING_RETENTION_TOPIC: run_staging_retention,
+        EMBEDDING_REBUILD_TOPIC: run_embedding_rebuild,
     }
     return tasks[topic]
 
@@ -461,6 +472,19 @@ def run_project_archive_cleanup(run_id: str) -> None:
     factory = get_session_factory()
     with factory() as session:
         execute_project_archive_cleanup(session, settings=settings, run_id=UUID(run_id))
+
+
+@celery_app.task(name="app.worker.run_embedding_rebuild", acks_late=True, reject_on_worker_lost=True)
+def run_embedding_rebuild(run_id: str) -> None:
+    """CHG-511 REEMB511-003: failures are recorded on the run itself; the task never retries a paid call."""
+    execute_embedding_rebuild(get_session_factory(), run_id=UUID(run_id), settings=settings)
+
+
+@celery_app.task(name="app.worker.recover_embedding_rebuilds")
+def recover_embedding_rebuilds_task() -> None:
+    factory = get_session_factory()
+    with factory.begin() as session:
+        recover_embedding_rebuilds(session, settings)
 
 
 @celery_app.task(name="app.worker.run_chunk_artifact_reconciliation", acks_late=True, reject_on_worker_lost=True)

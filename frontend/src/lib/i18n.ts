@@ -41,7 +41,8 @@ function templateParameters(template: string, message: string): Record<string, s
     names.push(match[1]);
     return "(.+?)";
   }).join("");
-  if (!names.length) return null;
+  // A template that is only placeholders (e.g. "{count}") matches any text and would rewrite unrelated messages (CHG-511 D511-17).
+  if (!names.length || !pieces.some((piece, index) => index % 2 === 0 && piece.trim())) return null;
   const match = message.match(new RegExp(`^${pattern}$`, "s"));
   if (!match) return null;
   return Object.fromEntries(names.map((name, index) => [name, match[index + 1]]));
