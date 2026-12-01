@@ -110,6 +110,15 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   prompt_trial_model_required: "promptTrialModelRequired",
   prompt_trial_input_required: "promptTrialInputRequired",
   model_in_use: "modelInUse",
+  // CHG-511 REEMB511-001..011 / MDEP511-003
+  embedding_rebuild_consent_required: "rebuildConsentRequired",
+  embedding_rebuild_blocked_reviews: "rebuildBlockedReviews",
+  embedding_rebuild_blocked_processing: "rebuildBlockedProcessing",
+  embedding_rebuild_chunks_incompatible: "rebuildBlockedChunks",
+  embedding_rebuild_in_progress: "rebuildBlockedOtherHidden",
+  embedding_change_single_project_only: "projectSettingsEmbeddingElsewhere",
+  embedding_model_unchanged: "embeddingChangeUnchanged",
+  project_embedding_rebuild_running: "rebuildLockTitle",
   project_name_required: "projectsNameRequired",
   project_not_found: "apiNotFound",
   project_owner_required: "apiForbidden",
@@ -148,7 +157,19 @@ export function operationalErrorMessage(
   if (error instanceof UiValidationError) return t(error.key);
   if (!apiError) return t(error instanceof MutationOutcomeUnknown ? "feedbackResultUnknown" : error instanceof TransportError ? "apiNetworkError" : error instanceof Error && error.name === "AbortError" ? "apiRequestCancelled" : error instanceof Error && error.name === "TimeoutError" ? "feedbackResultUnknown" : fallbackKey);
   const key = codeTranslationKeys[apiError.code] ?? (apiError.code === "api_error" ? fallbackKey : statusTranslationKey(apiError.status));
-  return withRequestId(t(key), apiError.requestId, format);
+  return withRequestId(t(key) + affectedNames(apiError, format), apiError.requestId, format);
+}
+
+/** CHG-511 MDEP511-003: the projects or documents a refusal names, so the user knows what to change first. */
+function affectedNames(error: ApiError, format: Format): string {
+  const details = (error.details ?? {}) as { dependencies?: { projects?: { name?: string }[] }[]; documents?: { title?: string | null }[]; project_name?: string | null };
+  const names = [
+    ...(details.dependencies ?? []).flatMap((dependency) => (dependency.projects ?? []).map((project) => project.name)),
+    ...(details.documents ?? []).map((document) => document.title),
+    ...(details.project_name ? [details.project_name] : []),
+  ].filter((name): name is string => Boolean(name));
+  const unique = Array.from(new Set(names));
+  return unique.length ? format("errorAffectedNames", { names: unique.slice(0, 10).join("、") + (unique.length > 10 ? "…" : "") }) : "";
 }
 
 export function operationalCodeMessage(

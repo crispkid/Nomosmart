@@ -1076,6 +1076,8 @@ def _require_active_project(session: Session, project_id: UUID) -> Project:
         raise AppError("project_not_found", "Project was not found", status_code=404)
     if project.status != "active":
         raise AppError("project_archived", "Archived projects cannot be opened or used", status_code=409)
+    from app.domain.embedding_rebuild import guard_request
+    guard_request(session, project.id)  # CHG-511 REEMB511-004
     return project
 
 

@@ -14,7 +14,7 @@ import {
   type AIModelResponse, type ApiFetch, type ProjectModelChangeImpactItem, type ProjectSettingsBatch, type ProjectSettingsItem, type ProjectSettingsResult, type UserSummary
 } from "@/lib/api";
 import { ModelChangeImpact, impactCodes } from "@/components/projectModels/ModelChangeImpact";
-import { compatibleEmbeddingModels, isUsableModel } from "@/lib/modelPairing";
+import { isUsableModel } from "@/lib/modelPairing";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
@@ -25,7 +25,8 @@ type Dialog = "models" | "put_member" | "remove_member" | null;
 const REASONS: Record<string, TranslationKey> = {
   project_archived: "projectSettingsReasonArchived", project_not_found: "projectSettingsReasonNotFound",
   last_project_owner: "projectSettingsReasonLastOwner", project_model_configuration_required: "projectSettingsReasonModels",
-  stale_project_version: "projectSettingsReasonChanged", project_model_pair_required: "projectSettingsReasonPair"
+  stale_project_version: "projectSettingsReasonChanged", project_model_pair_required: "projectSettingsReasonPair",
+  project_embedding_rebuild_running: "projectSettingsReasonRebuilding"
 };
 type ModelChoice = { llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string; tagging_model_id?: string };
 type ModelSubmit = ModelChoice & { impact_acknowledged: boolean; acknowledged_impacts: string[] };
@@ -139,14 +140,12 @@ export function ModelsDialog({ apiFetch, projectIds, busy, onClose, onSubmit }: 
   const readModels = useCallback((signal: AbortSignal) => listModels(apiFetch, undefined, signal), [apiFetch]);
   const models = useReadResource<AIModelResponse[]>(readModels, "project-settings-models", true);
   const usable = (type: string) => (models.data ?? []).filter(model => model.model_type === type && isUsableModel(model));
-  // CHG-510 PMOD510-002: with a Chat model chosen, only the Embedding models it accepts are offered.
-  const chosenChat = usable("Chat").find(model => model.id === choice.llm_model_id) ?? null;
-  const options = (type: string) => type === "Embedding" ? compatibleEmbeddingModels(chosenChat, usable("Embedding")) : usable(type);
-  const fields: { key: keyof ModelChoice; type: string; label: TranslationKey | "Embedding" }[] = [
-    { key: "llm_model_id", type: "Chat", label: "labelChat" }, { key: "embedding_model_id", type: "Embedding", label: "Embedding" },
+  const options = (type: string) => usable(type);
+  // CHG-511 REEMB511-010 (Q511-6 B): the Embedding model is changed one project at a time on its own page, not here.
+  const fields: { key: keyof ModelChoice; type: string; label: TranslationKey }[] = [
+    { key: "llm_model_id", type: "Chat", label: "labelChat" },
     { key: "ocr_model_id", type: "OCR", label: "labelPdfRecognition" }, { key: "tagging_model_id", type: "Tagging", label: "labelTagging" }];
   const chosen = Object.values(choice).some(Boolean);
-  const embeddingInvalid = Boolean(choice.embedding_model_id && !options("Embedding").some(model => model.id === choice.embedding_model_id));
   const selection = Object.fromEntries(Object.entries(choice).filter(([, value]) => value)) as ModelChoice;
   async function review() {
     setAcknowledged(false); setImpact({ items: [], loading: true, error: "" });
@@ -160,16 +159,15 @@ export function ModelsDialog({ apiFetch, projectIds, busy, onClose, onSubmit }: 
       <ModelChangeImpact items={impact.items} loading={impact.loading} error={impact.error} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
       <div className="modal-actions"><button className="action-button secondary" disabled={busy} onClick={() => setImpact(null)} type="button">{t("modelImpactBack")}</button>
         <button className="action-button" disabled={busy || impact.loading || Boolean(impact.error) || !acknowledged} type="submit">{busy ? t("loadingData") : t("projectSettingsApply")}</button></div>
-    </form> : <form onSubmit={event => { event.preventDefault(); if (chosen && !embeddingInvalid) void review(); }}>
+    </form> : <form onSubmit={event => { event.preventDefault(); if (chosen) void review(); }}>
       <p className="field-note">{t("projectSettingsModelsHelp")}</p>
-      {fields.map(field => <label className="field-stack" key={field.key}><span>{field.label === "Embedding" ? "Embedding" : t(field.label)}</span>
+      {fields.map(field => <label className="field-stack" key={field.key}><span>{t(field.label)}</span>
         <DropdownSelect disabled={busy || models.status === "loading"} value={choice[field.key] ?? ""} onChange={event => setChoice(current => ({ ...current, [field.key]: event.target.value || undefined }))}>
           <option value="">{t("projectSettingsKeepModel")}</option>{options(field.type).map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
         </DropdownSelect></label>)}
-      {chosenChat ? <p className="field-note">{t("projectSettingsEmbeddingFiltered")}</p> : null}
-      {embeddingInvalid ? <FeedbackMessage tone="warning">{t("projectModelsEmbeddingIncompatible")}</FeedbackMessage> : null}
+      <p className="field-note">{t("projectSettingsEmbeddingElsewhere")}</p>
       <div className="modal-actions"><button className="action-button secondary" disabled={busy} onClick={onClose} type="button">{t("cancel")}</button>
-        <button className="action-button" disabled={busy || !chosen || embeddingInvalid} type="submit">{t("modelImpactReview")}</button></div>
+        <button className="action-button" disabled={busy || !chosen} type="submit">{t("modelImpactReview")}</button></div>
     </form>}
   </Modal>;
 }

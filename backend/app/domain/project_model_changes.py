@@ -51,7 +51,8 @@ def model_change_audit(old: dict[str, UUID | None], new: dict[str, UUID | None],
     return summary
 
 
-def model_change_impact(session: Session, project: Project, proposed: dict[str, UUID | None]) -> dict[str, Any]:
+def model_change_impact(session: Session, project: Project, proposed: dict[str, UUID | None], *,
+                        visible_project_ids: set[UUID] | None = None) -> dict[str, Any]:
     """PMOD510-003: the impacts the confirmation dialog lists for one project and one proposed model set."""
     current = {field: getattr(project, field) for field in MODEL_FIELDS}
     target = {field: proposed.get(field) or current[field] for field in MODEL_FIELDS}
@@ -88,7 +89,13 @@ def model_change_impact(session: Session, project: Project, proposed: dict[str, 
         impacts.append("processing_documents")
     if changed and validations:
         impacts.append("validation_rerun")
+    rebuild = None
+    if "embedding_model_id" in changed and embedding_model is not None:
+        # CHG-511 REEMB511-001/002/009/010: the rebuild an Embedding change needs.
+        from app.domain.embedding_rebuild import rebuild_plan
+        rebuild = rebuild_plan(session, project, embedding_model, visible_project_ids=visible_project_ids)
     return {
+        "embedding_rebuild": rebuild,
         "project_id": project.id,
         "project_name": project.name,
         "changed": [FIELD_KIND[field] for field in changed],

@@ -132,6 +132,61 @@ class ProjectCreate(BaseModel):
     members: list[ProjectMemberInput] = Field(default_factory=list)
 
 
+class EmbeddingRebuildConsent(BaseModel):
+    """CHG-511 REEMB511-001/002: consent to rebuild vectors and to proceed on an estimate."""
+    rebuild: bool = False
+    estimate_acknowledged: bool = False
+    shown_estimate: dict[Annotated[str, StringConstraints(max_length=40)], int] | None = Field(default=None, max_length=10)
+
+
+class EmbeddingRebuildDocument(BaseModel):
+    document_id: UUID
+    title: str | None = None
+    reason: str | None = None
+
+
+class EmbeddingRebuildEstimate(BaseModel):
+    document_count: int
+    version_count: int
+    chunk_count: int
+    estimated_tokens: int
+    estimate_method: str
+    incompatible_documents: list[EmbeddingRebuildDocument] = Field(default_factory=list)
+
+
+class EmbeddingRebuildPlan(BaseModel):
+    """What an Embedding change of one project needs (REEMB511-001, 002, 009, 010)."""
+    required: bool
+    estimate: EmbeddingRebuildEstimate
+    documents_in_review: list[EmbeddingRebuildDocument] = Field(default_factory=list)
+    documents_processing: list[EmbeddingRebuildDocument] = Field(default_factory=list)
+    other_rebuild_running: bool = False
+    other_rebuild_project_name: str | None = None
+
+
+class EmbeddingRebuildRunResponse(BaseModel):
+    id: UUID
+    project_id: UUID
+    project_name: str | None = None
+    status: str
+    from_model_id: UUID
+    to_model_id: UUID
+    total_versions: int
+    done_versions: int
+    requested_by_name: str | None = None
+    request_source: str
+    queued_at: datetime
+    started_at: datetime | None = None
+    completed_at: datetime | None = None
+    error_code: str | None = None
+    estimate: dict[str, Any] = Field(default_factory=dict)
+
+
+class ProjectEmbeddingRebuildStatus(BaseModel):
+    running: bool
+    latest: EmbeddingRebuildRunResponse | None = None
+
+
 class ProjectUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=255)
     description: str | None = None
@@ -142,6 +197,7 @@ class ProjectUpdate(BaseModel):
     # CHG-510 PMOD510-003/005 (D510-16): optional record that the user confirmed the listed change impacts.
     impact_acknowledged: bool | None = None
     acknowledged_impacts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=20)
+    embedding_rebuild_consent: EmbeddingRebuildConsent | None = None  # CHG-511 REEMB511-001
     lock_version: int = Field(ge=1)
 
 
@@ -170,6 +226,7 @@ class ProjectModelChangeImpactItem(BaseModel):
     new_chat_model_has_prompt: bool
     processing_document_count: int
     validation_result_count: int
+    embedding_rebuild: EmbeddingRebuildPlan | None = None  # CHG-511: only when the Embedding model changes
 
 
 class ProjectModelChangeImpactResponse(BaseModel):

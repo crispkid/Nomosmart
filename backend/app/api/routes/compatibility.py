@@ -10,7 +10,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project, require_project_owner as _require_project_owner, resolve_project_model as _resolve_model
-from app.api.schemas import PipelineExecutionSummary
+from app.api.schemas import EmbeddingRebuildConsent, PipelineExecutionSummary
 from app.domain.document_execution import execution_projection
 from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
 from app.core.errors import AppError
@@ -57,6 +57,7 @@ class ProjectEmbeddingSettingsResponse(BaseModel):
 class ProjectEmbeddingSettingsUpdate(BaseModel):
     embedding_model_id: UUID
     lock_version: int = Field(ge=1)
+    embedding_rebuild_consent: EmbeddingRebuildConsent | None = None  # CHG-511 REEMB511-001
 
 
 class DocumentVersionListItem(BaseModel):
@@ -192,7 +193,12 @@ def update_project_embedding_settings(project_id: UUID, payload: ProjectEmbeddin
     assert model is not None
     if model.last_test_status != "success":
         raise AppError("embedding_model_connection_test_required", "Embedding Model must pass a current connection test", status_code=409)
-    project.embedding_model_id = model.id
+    if model.id != project.embedding_model_id:
+        # CHG-511: the same rebuild rules as the project settings page.
+        from app.domain.embedding_rebuild import start_embedding_change
+        start_embedding_change(session, project=project, to_model=model, actor_user_id=context.user_id,
+            consent=payload.embedding_rebuild_consent.model_dump() if payload.embedding_rebuild_consent else None,
+            source="project_settings", request_id=request.state.request_id, visible_project_ids=set(context.visible_project_ids))
     project.lock_version += 1
     project.updated_at = datetime.now(UTC)
     add_audit(session, actor_user_id=context.user_id, action="project.embedding_settings.update", resource_type="project", resource_id=project.id, result="success", request_id=request.state.request_id, summary={"embedding_model_id": str(model.id), "config_version": model.config_version})

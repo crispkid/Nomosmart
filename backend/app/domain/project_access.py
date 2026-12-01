@@ -172,6 +172,9 @@ def get_scoped_project(session: Session, project_id: UUID, context: IdentityCont
         raise AppError("project_not_found", "Project was not found", status_code=404)
     if project.status == "archived":
         raise AppError("project_archived", "Archived projects cannot be opened or used", status_code=409)
+    # CHG-511 REEMB511-004: while its vectors are rebuilt a project accepts reads only (no writes, no questions).
+    from app.domain.embedding_rebuild import guard_request
+    guard_request(session, project.id)
     return project
 
 

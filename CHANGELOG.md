@@ -12,7 +12,7 @@ image digests and known limitations.
 
 ## [Unreleased]
 
-Database migration target: **071**.
+Database migration target: **072**.
 
 ### Added
 
@@ -29,6 +29,14 @@ Database migration target: **071**.
 - **Prompt preview and trial.** The prompt editors show the full prompt a model receives, layer by
   layer, and can try a draft once against the real model without saving it or writing chat records
   or tags.
+- **Rebuilding vectors when the Embedding model changes.** Changing a project's Embedding model now
+  rebuilds the vectors of its documents with the new model. Before the change, a dialog shows the
+  number of documents, passages and an estimated token count, marked as an estimate; the user must
+  agree to the rebuild and to the estimate, and both are recorded in the audit log. While the vectors
+  are rebuilt the project is locked for everyone (no editing, no questions) and its pages show the
+  progress. If the rebuild fails, the project goes back to its previous Embedding model.
+- **Embedding model change page in System Management.** Administrators change one project's Embedding
+  model at a time without being a project member, and see the rebuild that is running.
 
 ### Changed
 
@@ -43,10 +51,19 @@ Database migration target: **071**.
 - An Embedding model that published documents are still searched with cannot be deactivated or
   deleted.
 - The Chat and Embedding model choices only offer compatible pairs on every screen that sets them.
+- The Embedding model can no longer be changed in the batch project settings; use the Embedding model
+  change page. Only one project's vectors are rebuilt at a time; other Embedding changes wait.
+- An Embedding change waits until documents in review are approved, rejected or withdrawn and until
+  documents being processed finish.
+- A Chat, document recognition, Tagging or Embedding model that a project uses cannot be deactivated;
+  the message names the projects. The system default Tagging model cannot be deactivated while
+  projects use the system default.
 
 ### Fixed
 
 - A Judge model reply wrapped in a Markdown code block is read correctly.
+- Switching the interface language no longer adds stray text to an error message that names projects
+  or documents.
 
 ## [0.5.2] - 2026-11-30
 

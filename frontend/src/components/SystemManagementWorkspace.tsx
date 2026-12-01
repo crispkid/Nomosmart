@@ -4,6 +4,7 @@ import { DropdownSelect } from "@/components/DropdownSelect";
 import SystemParameterSettings from "./SystemParameterSettings";
 import { ApprovalAdministrationPanel } from "./system/ApprovalAdministrationPanel";
 import { ProjectSettingsAdminPanel } from "./system/ProjectSettingsAdminPanel";
+import { EmbeddingChangePanel } from "./system/EmbeddingChangePanel";
 import { SectionHeader, StateBadge, operationStatusLabel } from "./system/SystemUi";
 import { SystemStatusPanel } from "./system/SystemStatusPanel";
 import { modalScope, type ModalState, type ModelRow, type PromptRow, type SystemReadState } from "./system/modalState";
@@ -565,6 +566,7 @@ export default function SystemManagementWorkspace({
           {activeSection === "general" || activeSection === "documents" || activeSection === "question_answering" || activeSection === "approvals" ? <SystemParameterSettings key={`${systemReadScope}:${activeSection}`} section={activeSection} onDirtyChange={setParameterDirty} /> : null}
           {activeSection === "approvals" ? <ApprovalAdministrationPanel /> : null}
           {activeSection === "projects" ? <ProjectSettingsAdminPanel /> : null}
+          {activeSection === "projects" ? <EmbeddingChangePanel /> : null}
         </div>
       </div>
       {activePromptEditor ? <div className="system-modal-backdrop" onKeyDown={handlePromptDialogKey} onMouseDown={(event) => { if (event.target === event.currentTarget) requestPromptLeave(() => setPromptEditorOpen(false)); }} role="presentation">

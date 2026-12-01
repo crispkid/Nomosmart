@@ -72,6 +72,9 @@ export function createModelActions(state: ModelState, deps: ModelDeps) {
     if (type === "active_system_prompt") return t("systemModelDependencyPrompt");
     // CHG-510 PMOD510-004: published documents are still searched with this Embedding model.
     if (type === "published_document_embedding") return t("systemModelDependencyPublishedEmbedding");
+    // CHG-511 MDEP511-002: upgraded projects without a tagging model use the system default one.
+    if (type === "system_default_tagging") return t("systemModelDependencyDefaultTagging");
+    if (type === "embedding_rebuild_running") return t("systemModelDependencyRebuild");
     return type;
   };
 
