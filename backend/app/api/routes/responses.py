@@ -151,7 +151,7 @@ def _stream_chat_test(request: Request, parsed: CreateRequest, payload: ProjectC
     )
     answer_status = "answered" if citations else "no_answer"
     chat_model = _select_chat_model(session, project) if citations else None
-    system_prompt = resolve_system_prompt(session, model=chat_model, model_type="Chat") if chat_model is not None else None
+    system_prompt = resolve_system_prompt(session, model=chat_model, model_type="Chat", project_id=project.id) if chat_model is not None else None
     provider_stream = stream_rag_answer(question=payload.question, citations=citations, model=chat_model, settings=settings, system_prompt=system_prompt, history=turn.history)
     title = payload.conversation_title or _conversation_title(payload.question)
     record_id = uuid4()

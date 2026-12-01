@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.orm import Session
 
-from app.api.schemas import ProjectStatusCounts, ProjectArchiveImpactResponse, ProjectArchiveRequest, ProjectCreate, ProjectMemberCandidate, ProjectMemberCandidatePage, ProjectMemberResponse, ProjectMemberUpdate, ProjectResponse, ProjectRetrievalSettingsResponse, ProjectRetrievalSettingsUpdate, ProjectUpdate
+from app.api.schemas import ProjectModelChangeImpactRequest, ProjectModelChangeImpactResponse, ProjectStatusCounts, ProjectArchiveImpactResponse, ProjectArchiveRequest, ProjectCreate, ProjectMemberCandidate, ProjectMemberCandidatePage, ProjectMemberResponse, ProjectMemberUpdate, ProjectResponse, ProjectRetrievalSettingsResponse, ProjectRetrievalSettingsUpdate, ProjectUpdate
 from app.domain.retrieval_tuning import system_rerank_available
 from app.core.errors import AppError
 from app.db.models import Document, DocumentVersion, Project, ProjectArchiveRun, ProjectMember, ProjectOwner, User
@@ -17,10 +17,11 @@ from app.security.context import IdentityContext, get_identity_context
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_response_projection as _project_response_projection, require_project_owner as _require_project_owner, resolve_project_models as _resolve_models
 from app.domain.project_archival import archive_impact, begin_project_archive, retry_project_archive_cleanup
 from app.domain.project_members import lock_project_for_member_mutation as _lock_project_for_member_mutation, reject_protected_owner_mutation as _reject_protected_owner_mutation, search_project_member_candidates as _search_project_member_candidates, validate_project_member_candidates as _validate_project_member_candidates
-from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, PROJECT_ARCHIVE, PROJECT_MODULE, PermissionAction, has_permission, require_menu_permission
+from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, MENU_SYSTEM_MANAGEMENT, PROJECT_ARCHIVE, has_menu_permission, PROJECT_MODULE, PermissionAction, has_permission, require_menu_permission
 from app.security.project_roles import canonical_project_role, project_roles
 from app.domain.project_access import archive_authority, project_model_state_expressions
 from app.domain import project_overview as _overview
+from app.domain.project_model_changes import MODEL_FIELDS, model_change_audit, model_change_impact
 from app.services.audit import add_audit
 
 
@@ -268,11 +269,12 @@ def create_project(
     session: Session = Depends(get_db),
 ) -> Project:
     require_menu_permission(list(context.grants), MENU_KNOWLEDGE_PROJECTS, PermissionAction.CREATE)
-    llm_model_id, embedding_model_id, ocr_model_id = _resolve_models(
+    llm_model_id, embedding_model_id, ocr_model_id, tagging_model_id = _resolve_models(
         session,
         llm_model_id=payload.llm_model_id,
         embedding_model_id=payload.embedding_model_id,
         ocr_model_id=payload.ocr_model_id,
+        tagging_model_id=payload.tagging_model_id,
     )
     assignments: dict[UUID, str] = {}
     for member in payload.members:
@@ -286,7 +288,7 @@ def create_project(
     _validate_project_member_candidates(session, user_ids)
 
     now = datetime.now(UTC)
-    project = Project(name=payload.name, description=payload.description, llm_model_id=llm_model_id, embedding_model_id=embedding_model_id, ocr_model_id=ocr_model_id, status="active", created_by=context.user_id, lock_version=1, created_at=now, updated_at=now)
+    project = Project(name=payload.name, description=payload.description, llm_model_id=llm_model_id, embedding_model_id=embedding_model_id, ocr_model_id=ocr_model_id, tagging_model_id=tagging_model_id, status="active", created_by=context.user_id, lock_version=1, created_at=now, updated_at=now)
     session.add(project)
     session.flush()
     for user_id, role in assignments.items():
@@ -307,6 +309,33 @@ def create_project(
     )
 
 
+@router.post("/model-change-impact", response_model=ProjectModelChangeImpactResponse)
+def project_model_change_impact(payload: ProjectModelChangeImpactRequest, context: IdentityContext = Depends(get_identity_context),
+                                session: Session = Depends(get_db)) -> ProjectModelChangeImpactResponse:
+    """CHG-510 PMOD510-003: impacts the confirmation dialog lists before a project's models change.
+
+    One project: its Project Owner or a System Management editor. Several projects: System Management editors only.
+    A caller who neither sees the project nor manages the system gets 404 so the project's existence does not leak.
+    """
+    project_ids = list(dict.fromkeys(payload.project_ids))
+    system_editor = has_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    if not system_editor:
+        if len(project_ids) > 1:
+            raise AppError("system_management_permission_required", "Several projects need System Management edit permission", status_code=403)
+        require_menu_permission(list(context.grants), MENU_KNOWLEDGE_PROJECTS, PermissionAction.VIEW)
+        if project_ids[0] not in set(context.visible_project_ids):
+            raise AppError("project_not_found", "Project was not found", status_code=404)
+        _require_project_owner(session, project_ids[0], context.user_id)
+    proposed = {field: getattr(payload, field) for field in MODEL_FIELDS}
+    items = []
+    for project_id in project_ids:
+        project = session.get(Project, project_id)
+        if project is None:
+            raise AppError("project_not_found", "Project was not found", status_code=404)
+        items.append(model_change_impact(session, project, proposed))
+    return ProjectModelChangeImpactResponse(items=items)
+
+
 @router.get("/{project_id}", response_model=ProjectResponse)
 def get_project(project_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> Project:
     project = _get_scoped_project(session, project_id, context)
@@ -321,19 +350,22 @@ def update_project(project_id: UUID, payload: ProjectUpdate, request: Request, c
     _require_project_owner(session, project_id, context.user_id)
     if project.lock_version != payload.lock_version:
         raise AppError("stale_project_version", "Project was changed by another request", status_code=409)
-    changes = payload.model_dump(exclude_unset=True, exclude={"lock_version"})
-    model_fields = {"llm_model_id", "embedding_model_id", "ocr_model_id"}
+    changes = payload.model_dump(exclude_unset=True, exclude={"lock_version", "impact_acknowledged", "acknowledged_impacts"})
+    model_fields = set(MODEL_FIELDS)
+    old_models = {field: getattr(project, field) for field in MODEL_FIELDS}
     if model_fields.intersection(changes):
-        llm_model_id, embedding_model_id, ocr_model_id = _resolve_models(
+        llm_model_id, embedding_model_id, ocr_model_id, tagging_model_id = _resolve_models(
             session,
             llm_model_id=changes.get("llm_model_id", project.llm_model_id),
             embedding_model_id=changes.get("embedding_model_id", project.embedding_model_id),
             ocr_model_id=changes.get("ocr_model_id", project.ocr_model_id),
+            tagging_model_id=changes.get("tagging_model_id", project.tagging_model_id),
         )
         resolved_ids = {
             "llm_model_id": llm_model_id,
             "embedding_model_id": embedding_model_id,
             "ocr_model_id": ocr_model_id,
+            "tagging_model_id": tagging_model_id,
         }
         for field in model_fields.intersection(changes):
             changes[field] = resolved_ids[field]
@@ -341,7 +373,11 @@ def update_project(project_id: UUID, payload: ProjectUpdate, request: Request, c
         setattr(project, field, value)
     project.lock_version += 1
     project.updated_at = datetime.now(UTC)
-    add_audit(session, actor_user_id=context.user_id, action="project.update", resource_type="project", resource_id=project.id, result="success", request_id=request.state.request_id, summary={"fields": sorted(changes)})
+    summary: dict[str, object] = {"fields": sorted(changes)}
+    # CHG-510 PMOD510-005: old and new model ids and the impact confirmation (D510-16).
+    summary.update(model_change_audit(old_models, {field: changes[field] for field in model_fields.intersection(changes)},
+                                      acknowledged=payload.impact_acknowledged, impacts=payload.acknowledged_impacts))
+    add_audit(session, actor_user_id=context.user_id, action="project.update", resource_type="project", resource_id=project.id, result="success", request_id=request.state.request_id, summary=summary)
     session.commit()
     session.refresh(project)
     return _project_response_projection(session, project, user_id=context.user_id, visible_project_ids=set(context.visible_project_ids), grants=context.grants)

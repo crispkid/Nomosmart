@@ -70,6 +70,8 @@ export function createModelActions(state: ModelState, deps: ModelDeps) {
     if (type === "running_ocr_pipeline") return t("systemModelDependencyPipeline");
     if (type === "active_chat_pairing") return t("systemModelDependencyPairing");
     if (type === "active_system_prompt") return t("systemModelDependencyPrompt");
+    // CHG-510 PMOD510-004: published documents are still searched with this Embedding model.
+    if (type === "published_document_embedding") return t("systemModelDependencyPublishedEmbedding");
     return type;
   };
 
@@ -169,7 +171,7 @@ export function createModelActions(state: ModelState, deps: ModelDeps) {
       if (String(formData.get("embedding_dimension") || "").trim()) config.embedding_dimension = Number(formData.get("embedding_dimension"));
       if (timeoutSeconds > 0) config.timeout_seconds = timeoutSeconds;
       if (provider === "vLLM") config.openai_compatible = true;
-      if (provider === "OpenAI" && (modelType === "Chat" || modelType === "Judge")) {
+      if (provider === "OpenAI" && (modelType === "Chat" || modelType === "Judge" || modelType === "Tagging")) {
         // CHG-425 FIX425-005: OpenAI Chat/Judge only use the Responses API.
         config.api_mode = "responses";
       } else {
@@ -250,7 +252,7 @@ export function createModelView(state: ModelState, actions: ModelActions, deps: 
       <SettingsCard panel="models">
       <SectionHeader action={<button className="action-button" disabled={!canCreateModels || !sectionReady("models")} onClick={() => openModelModal()} type="button"><Bot size={16} />{t("systemAddModel")}</button>} description={t("systemModelsDescription")} title={t("systemModels")} />
       <div className="model-list-toolbar">
-        <label><span>{t("systemModelTypeFilter")}</span><DropdownSelect aria-label={t("systemModelTypeFilter")} onChange={(event) => { setModelTableType(event.target.value); setModelTablePage(1); }} value={modelTableType}><option value="all">{t("systemAllModelTypes")}</option><option value="Chat">{t("labelChat")}</option><option value="Embedding">Embedding</option><option value="OCR">OCR</option><option value="Judge">Judge</option><option value="Reranker">{t("labelReranker")}</option></DropdownSelect></label>
+        <label><span>{t("systemModelTypeFilter")}</span><DropdownSelect aria-label={t("systemModelTypeFilter")} onChange={(event) => { setModelTableType(event.target.value); setModelTablePage(1); }} value={modelTableType}><option value="all">{t("systemAllModelTypes")}</option><option value="Chat">{t("labelChat")}</option><option value="Embedding">Embedding</option><option value="OCR">OCR</option><option value="Judge">Judge</option><option value="Tagging">{t("labelTagging")}</option><option value="Reranker">{t("labelReranker")}</option></DropdownSelect></label>
         <span aria-live="polite">{format("systemModelResultRange", { first: modelTableReceived ? modelTableFirst : t("systemReadCountUnknown"), last: modelTableReceived ? modelTableLast : t("systemReadCountUnknown"), total: modelTableReceived ? modelTableTotal : t("systemReadCountUnknown") })}</span>
       </div>
       {modelTableError ? <FeedbackMessage tone="error"><strong>{localize(modelTableError)}</strong><button className="icon-text-button" onClick={() => { void refreshModelTable(); }} type="button"><RefreshCw size={14} />{t("retry")}</button></FeedbackMessage> : null}
@@ -281,7 +283,7 @@ export function createModelView(state: ModelState, actions: ModelActions, deps: 
       <div className="system-security-note"><Settings2 size={17} /><div><strong>{format("labelProviderProfile", { provider: modelProviderDraft })}</strong><p>{t(providerHelpKey(modelProviderDraft))} {providerNeedsCredential(modelProviderDraft) ? t("systemProviderRequiresCredential") : t("systemProviderCredentialOptional")}</p></div></div>
       <div className="identity-form-grid">
         <label><span>{t("systemName")}</span><input defaultValue={modal.model?.name ?? ""} name="name" required /></label>
-        <label><span>{t("systemModelType")}</span><DropdownSelect disabled={Boolean(modal.model)} name="model_type" onChange={(event) => { setModelTypeDraft(event.target.value); if (event.target.value === "OCR" && !modal.model) setModelProviderDraft("OpenAI"); if (event.target.value === "Reranker" && !modal.model && !RERANK_PROVIDERS.includes(modelProviderDraft)) setModelProviderDraft("vLLM"); }} value={modelTypeDraft}><option value="Chat">{t("labelChat")}</option><option>Embedding</option><option value="OCR">{t("labelPdfRecognition")}</option><option>Judge</option><option value="Reranker">{t("labelReranker")}</option></DropdownSelect>{modal.model ? <input name="model_type" type="hidden" value={modal.model.type} /> : null}</label>
+        <label><span>{t("systemModelType")}</span><DropdownSelect disabled={Boolean(modal.model)} name="model_type" onChange={(event) => { setModelTypeDraft(event.target.value); if (event.target.value === "OCR" && !modal.model) setModelProviderDraft("OpenAI"); if (event.target.value === "Reranker" && !modal.model && !RERANK_PROVIDERS.includes(modelProviderDraft)) setModelProviderDraft("vLLM"); }} value={modelTypeDraft}><option value="Chat">{t("labelChat")}</option><option>Embedding</option><option value="OCR">{t("labelPdfRecognition")}</option><option>Judge</option><option value="Tagging">{t("labelTagging")}</option><option value="Reranker">{t("labelReranker")}</option></DropdownSelect>{modal.model ? <input name="model_type" type="hidden" value={modal.model.type} /> : null}</label>
         <label><span>{t("labelProvider")}</span><DropdownSelect name="provider" onChange={(event) => setModelProviderDraft(event.target.value)} value={modelProviderDraft}>{aiProviders.filter((provider) => (modelTypeDraft !== "OCR" || provider.id === "OpenAI" || provider.id === modal.model?.provider) && (modelTypeDraft !== "Reranker" || RERANK_PROVIDERS.includes(provider.id) || provider.id === modal.model?.provider)).map((provider) => <option key={provider.id} value={provider.id}>{provider.label}</option>)}</DropdownSelect></label>
         <label><span>{t("labelModelName")}</span><input defaultValue={modelConfigValue(modal.model, "model_name")} name="model_name" placeholder={modelProviderDraft === "Ollama" ? "llama3.1" : modelProviderDraft === "Gemini" ? "gemini-1.5-pro" : modelProviderDraft === "Claude" ? "claude-3-5-sonnet-latest" : t("systemModelNamePlaceholder")} required={modelProviderDraft !== "Custom"} /></label>
       </div>
@@ -322,7 +324,7 @@ export function createModelView(state: ModelState, actions: ModelActions, deps: 
       <div className="system-model-pairing">
         <div className="system-model-pairing-header"><strong>{t("systemModelPricingTitle")}</strong><p>{t("systemModelPricingHelp")}</p></div>
         <div className="identity-form-grid">
-          {(modelTypeDraft === "Chat" || modelTypeDraft === "Judge" || modelTypeDraft === "OCR") ? <>
+          {(modelTypeDraft === "Chat" || modelTypeDraft === "Judge" || modelTypeDraft === "Tagging" || modelTypeDraft === "OCR") ? <>
             <label><span>{t("systemModelInputPrice")}</span><input defaultValue={modelConfigValue(modal.model, "input_cost_per_million_tokens")} min="0" name="input_cost_per_million_tokens" step="any" type="number" /></label>
             <label><span>{t("systemModelOutputPrice")}</span><input defaultValue={modelConfigValue(modal.model, "output_cost_per_million_tokens")} min="0" name="output_cost_per_million_tokens" step="any" type="number" /></label>
           </> : null}

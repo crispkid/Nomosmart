@@ -321,7 +321,7 @@ export type AIModelUpdatePayload = Partial<AIModelPayload>;
 
 export type SystemPromptPayload = {
   prompt_scope: "global" | "model";
-  model_type: "Chat" | "Judge";
+  model_type: "Chat" | "Judge" | "Tagging";
   model_id?: string | null;
   content?: string;
   is_active?: boolean;

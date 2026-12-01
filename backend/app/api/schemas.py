@@ -1,10 +1,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, computed_field, field_validator, model_validator
 
 
 class ORMModel(BaseModel):
@@ -128,6 +128,7 @@ class ProjectCreate(BaseModel):
     llm_model_id: UUID | None = None
     embedding_model_id: UUID | None = None
     ocr_model_id: UUID | None = None
+    tagging_model_id: UUID | None = None  # CHG-510 TAGM510-002
     members: list[ProjectMemberInput] = Field(default_factory=list)
 
 
@@ -137,7 +138,42 @@ class ProjectUpdate(BaseModel):
     llm_model_id: UUID | None = None
     embedding_model_id: UUID | None = None
     ocr_model_id: UUID | None = None
+    tagging_model_id: UUID | None = None  # CHG-510 TAGM510-002
+    # CHG-510 PMOD510-003/005 (D510-16): optional record that the user confirmed the listed change impacts.
+    impact_acknowledged: bool | None = None
+    acknowledged_impacts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=20)
     lock_version: int = Field(ge=1)
+
+
+class ProjectModelChangeImpactRequest(BaseModel):
+    """CHG-510 PMOD510-003: the proposed model set (unchanged fields omitted) for one or more projects."""
+    project_ids: list[UUID] = Field(min_length=1, max_length=200)
+    llm_model_id: UUID | None = None
+    embedding_model_id: UUID | None = None
+    ocr_model_id: UUID | None = None
+    tagging_model_id: UUID | None = None
+
+
+class ProjectModelChangeExternalService(BaseModel):
+    field: str
+    provider: str
+    endpoint_host: str | None = None
+
+
+class ProjectModelChangeImpactItem(BaseModel):
+    project_id: UUID
+    project_name: str
+    changed: list[Literal["chat", "embedding", "ocr", "tagging"]]
+    impacts: list[str]
+    external_services: list[ProjectModelChangeExternalService]
+    chat_embedding_compatible: bool
+    new_chat_model_has_prompt: bool
+    processing_document_count: int
+    validation_result_count: int
+
+
+class ProjectModelChangeImpactResponse(BaseModel):
+    items: list[ProjectModelChangeImpactItem]
 
 
 class ProjectMemberUpdate(BaseModel):
@@ -186,6 +222,7 @@ class ProjectResponse(ORMModel):
     llm_model_id: UUID | None
     embedding_model_id: UUID | None
     ocr_model_id: UUID | None
+    tagging_model_id: UUID | None = None  # CHG-510 TAGM510-002; NULL = system default Tagging model
     model_configuration_state: Literal["ready", "incomplete"]
     pdf_model_state: Literal["configured", "not_configured", "invalid"]
     lock_version: int
@@ -2031,7 +2068,7 @@ class SystemPromptVersionCreate(BaseModel):
 
 class SystemPromptCreate(SystemPromptVersionCreate):
     prompt_scope: Literal["global", "model"]
-    model_type: Literal["Chat", "Judge"]
+    model_type: Literal["Chat", "Judge", "Tagging"]  # Tagging: CHG-510 PRMT510-001
     model_id: UUID | None = None
 
 
@@ -2053,9 +2090,11 @@ class SystemPromptVersionResponse(ORMModel):
 
 class SystemPromptResponse(ORMModel):
     id: UUID
-    prompt_scope: Literal["global", "model"]
-    model_type: Literal["Chat", "Judge"]
+    prompt_scope: Literal["global", "model", "project"]
+    model_type: Literal["Chat", "Judge", "Tagging"]
     model_id: UUID | None = None
+    project_id: UUID | None = None  # CHG-510 PRMT510-002
+    project_name: str | None = None
     is_active: bool
     current_version_id: UUID | None = None
     current_version_number: int | None = None
@@ -2068,6 +2107,59 @@ class SystemPromptResponse(ORMModel):
     created_at: datetime
     updated_at: datetime
     versions: list[SystemPromptVersionResponse] = Field(default_factory=list)
+
+
+class SystemPromptPreviewRequest(BaseModel):
+    """CHG-510 PRMT510-005: assemble the prompt a model would receive, optionally with one unsaved draft layer."""
+    model_type: Literal["Chat", "Tagging", "Judge"]
+    model_id: UUID | None = None
+    project_id: UUID | None = None
+    draft_scope: Literal["global", "model", "project"] | None = None
+    draft_content: str | None = Field(default=None, max_length=8000)
+
+
+class SystemPromptTrialRequest(SystemPromptPreviewRequest):
+    """CHG-510 PRMT510-006: Chat uses question (and project); Tagging uses text; Judge uses question, answer and expected_answer."""
+    question: str | None = Field(default=None, max_length=4000)
+    text: str | None = Field(default=None, max_length=12000)
+    answer: str | None = Field(default=None, max_length=8000)
+    expected_answer: str | None = Field(default=None, max_length=8000)
+
+
+class SystemPromptPreviewLayer(BaseModel):
+    source: str
+    order: int
+    version_id: UUID | None = None
+    content: str
+    content_length: int
+    content_hash: str
+    editable: bool
+    is_draft: bool = False
+
+
+class SystemPromptPreviewResponse(BaseModel):
+    model_type: str
+    model_id: UUID | None = None
+    model_name: str | None = None
+    project_id: UUID | None = None
+    content: str
+    content_length: int
+    content_hash: str
+    layers: list[SystemPromptPreviewLayer]
+
+
+class SystemPromptTrialResponse(BaseModel):
+    model_type: str
+    model_id: UUID
+    model_name: str
+    model_called: bool
+    answer: str | None = None
+    citations: list[ProjectChatCitation] = Field(default_factory=list)
+    tags: list[str] = Field(default_factory=list)
+    score: float | None = None
+    reason: str | None = None
+    token_usage: dict[str, Any] | None = None
+    system_prompt_layers: list[dict[str, Any]] = Field(default_factory=list)
 
 
 class IdentitySyncProviderResultResponse(ORMModel):

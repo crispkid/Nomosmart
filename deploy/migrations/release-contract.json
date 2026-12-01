@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.5.2",
-  "required_version": "070",
+  "required_version": "071",
   "targets": {
     "SQL": {
-      "file": "V070__user_last_login.sql",
-      "checksum": 135363118,
-      "sha256": "2c6e7d0cf3eaceb337e0aff9746f3b091cab1593f78a6f8cede32f41359a9f1e"
+      "file": "V071__tagging_models_and_project_prompts.sql",
+      "checksum": -1818257882,
+      "sha256": "b5539addd6abca7400c02051e46c8762ecdda1e6bce466cfbf6f6f2b8a5d5a9b"
     }
   }
 }

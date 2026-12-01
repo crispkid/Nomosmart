@@ -104,6 +104,12 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   project_archived: "apiConflict",
   project_model_configuration_required: "projectsModelConfigurationRequired",
   project_model_pair_required: "projectsModelPairRequired",
+  // CHG-510 TAGM510-003 / PRMT510-002 / PMOD510-004
+  tagging_model_required: "taggingModelRequired",
+  project_prompt_owner_only: "projectPromptOwnerOnly",
+  prompt_trial_model_required: "promptTrialModelRequired",
+  prompt_trial_input_required: "promptTrialInputRequired",
+  model_in_use: "modelInUse",
   project_name_required: "projectsNameRequired",
   project_not_found: "apiNotFound",
   project_owner_required: "apiForbidden",

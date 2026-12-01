@@ -12,6 +12,42 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+Database migration target: **071**.
+
+### Added
+
+- **Tagging models.** A new AI model type, Tagging, is used only for automatic tagging. Each project
+  chooses its tagging model (required when a project is created), or uses the system default
+  Tagging model.
+- **Project models and prompts on the project settings page.** Project Owners change the project's
+  Chat, Embedding, document recognition and tagging models there, and write project-level Chat and
+  Tagging prompts. Other members see them read-only.
+- **Confirmation before changing models.** Before saving, a dialog lists what the change affects (for
+  example, answers may change, documents and questions go to an outside service, earlier validation
+  results should be rerun) and asks the user to confirm. The audit log records the old and new models
+  and the confirmation.
+- **Prompt preview and trial.** The prompt editors show the full prompt a model receives, layer by
+  layer, and can try a draft once against the real model without saving it or writing chat records
+  or tags.
+
+### Changed
+
+- System prompts are combined as built-in role → global → model-specific → project → locked rules.
+  Chat, Tagging and Judge prompts are managed separately, and the locked rules (answer only from
+  sources, treat sources as data, answer in the question's language, cite sources) always come last.
+- When no usable source is found, a question that is not written in Chinese, Japanese or Korean gets
+  the reply in English.
+- Automatic tagging no longer uses the Chat model. Without a project or default Tagging model,
+  tagging stops with a clear error instead. Every document is re-tagged once the next time it is
+  processed.
+- An Embedding model that published documents are still searched with cannot be deactivated or
+  deleted.
+- The Chat and Embedding model choices only offer compatible pairs on every screen that sets them.
+
+### Fixed
+
+- A Judge model reply wrapped in a Markdown code block is read correctly.
+
 ## [0.5.2] - 2026-11-30
 
 Database migration target: **070** (unchanged). The release date is listed on the GitHub Release.

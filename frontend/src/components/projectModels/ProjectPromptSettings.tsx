@@ -1,0 +1,78 @@
+"use client";
+
+import { useCallback, useState } from "react";
+import { Check, LoaderCircle, MessageSquareText, Save, Tags, X } from "lucide-react";
+import { FeedbackMessage } from "@/components/FeedbackMessage";
+import { PromptWorkbench } from "@/components/prompts/PromptWorkbench";
+import {
+  activateProjectPrompt, deactivateProjectPrompt, listProjectPrompts, saveProjectPrompt,
+  type ApiFetch, type ProjectResponse, type SystemPromptResponse
+} from "@/lib/api";
+import type { TranslationKey } from "@/lib/i18nClient";
+import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { useReadResource } from "@/lib/useReadResource";
+
+type ProjectPromptType = "Chat" | "Tagging";
+const MAX_LENGTH = 8000;
+
+/**
+ * CHG-510 PRMT510-002: the project's own Chat and Tagging prompt layers. The Project Owner saves versions, enables
+ * and disables them (the backend checks ownership); other members read the content, versions and preview.
+ */
+export function ProjectPromptSettings({ apiFetch, project, t, format }: {
+  apiFetch: ApiFetch; project: ProjectResponse;
+  t: (key: TranslationKey) => string; format: (key: TranslationKey, params: Record<string, string | number>) => string;
+}) {
+  const canEdit = project.is_owner;
+  const [tab, setTab] = useState<ProjectPromptType>("Chat");
+  const read = useCallback((signal: AbortSignal) => listProjectPrompts(apiFetch, project.id, signal), [apiFetch, project.id]);
+  const prompts = useReadResource<SystemPromptResponse[]>(read, `project-prompts:${project.id}`, true, { keepData: true });
+  const prompt = (prompts.data ?? []).find((item) => item.model_type === tab) ?? null;
+  return <section className="panel project-settings-section" aria-labelledby="project-prompt-settings-title">
+    <div className="panel-header"><div><h2 id="project-prompt-settings-title">{t("projectPromptsTitle")}</h2><p>{t(canEdit ? "projectPromptsOwnerHelp" : "projectPromptsReadOnlyHelp")}</p></div></div>
+    <div className="ws-tabs" role="tablist" aria-label={t("projectPromptsTitle")}>
+      {(["Chat", "Tagging"] as const).map((type) => <button aria-selected={tab === type} className="ws-tab" key={type} onClick={() => setTab(type)} role="tab" type="button">
+        {type === "Chat" ? <MessageSquareText aria-hidden="true" size={15} /> : <Tags aria-hidden="true" size={15} />}{t(type === "Chat" ? "projectPromptsChatTab" : "projectPromptsTaggingTab")}</button>)}
+    </div>
+    {prompts.status === "error" ? <FeedbackMessage tone="error">{operationalErrorMessage(prompts.error, t, format, "apiGenericError")}</FeedbackMessage> : null}
+    {prompts.status === "ready" || prompts.data ? <ProjectPromptEditor key={`${tab}:${prompt?.current_version_id ?? "none"}`} apiFetch={apiFetch} canEdit={canEdit} format={format}
+      modelType={tab} onChanged={() => prompts.reload()} project={project} prompt={prompt} t={t} /> : <p className="field-note"><LoaderCircle className="spin" size={15} /> {t("loadingData")}</p>}
+  </section>;
+}
+
+function ProjectPromptEditor({ apiFetch, canEdit, format, modelType, onChanged, project, prompt, t }: {
+  apiFetch: ApiFetch; canEdit: boolean; modelType: ProjectPromptType; project: ProjectResponse; prompt: SystemPromptResponse | null;
+  onChanged: () => void; t: (key: TranslationKey) => string; format: (key: TranslationKey, params: Record<string, string | number>) => string;
+}) {
+  const baseline = prompt?.content ?? "";
+  const [draft, setDraft] = useState(baseline);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const blank = !draft.trim();
+
+  async function act(write: () => Promise<unknown>, done: TranslationKey) {
+    setBusy(true); setError(""); setNotice("");
+    try { await write(); setNotice(t(done)); onChanged(); }
+    catch (caught) { setError(operationalErrorMessage(caught, t, format, "apiGenericError")); }
+    finally { setBusy(false); }
+  }
+
+  return <div className="project-prompt-editor">
+    {error ? <FeedbackMessage tone="error">{error}</FeedbackMessage> : null}
+    {notice ? <FeedbackMessage tone="success">{notice}</FeedbackMessage> : null}
+    <p className="field-note">{prompt ? format("projectPromptsStatus", { version: prompt.current_version_number ?? "—", state: t(prompt.is_active ? "systemEnabled" : "systemDisabled") }) : t("projectPromptsNone")}</p>
+    <label className="field-stack"><span>{t("systemPromptContent")}</span>
+      <textarea maxLength={MAX_LENGTH} readOnly={!canEdit || busy} rows={8} value={draft} onChange={(event) => setDraft(event.target.value)} placeholder={t(modelType === "Chat" ? "projectPromptsChatPlaceholder" : "projectPromptsTaggingPlaceholder")} />
+      <small>{format("systemPromptLength", { count: draft.length, max: MAX_LENGTH })}</small></label>
+    {canEdit ? <div className="project-settings-actions">
+      <button className="action-button secondary" disabled={busy || !prompt || prompt.is_active || !baseline.trim()} onClick={() => void act(() => activateProjectPrompt(apiFetch, project.id, modelType, prompt?.current_version_id), "systemPromptActivated")} type="button"><Check size={15} />{t("systemEnable")}</button>
+      <button className="action-button secondary" disabled={busy || !prompt?.is_active} onClick={() => void act(() => deactivateProjectPrompt(apiFetch, project.id, modelType), "systemPromptDeactivated")} type="button"><X size={15} />{t("systemDisable")}</button>
+      <button className="action-button" disabled={busy || blank || draft === baseline} onClick={() => void act(() => saveProjectPrompt(apiFetch, project.id, modelType, { content: draft, is_active: prompt ? prompt.is_active : true }), "systemPromptSaved")} type="button">{busy ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{t("systemPromptSaveVersion")}</button>
+    </div> : null}
+    {prompt?.versions.length ? <details className="project-prompt-versions"><summary>{t("systemPromptVersionHistory")}</summary>
+      <ul>{prompt.versions.map((version) => <li key={version.id}><button className="text-link" disabled={!canEdit} onClick={() => setDraft(version.content)} type="button">{format("systemVersionValue", { version: version.version_number })}</button> · {version.created_at.slice(0, 16).replace("T", " ")} · {t(version.is_active ? "systemEnabled" : "systemDisabled")}</li>)}</ul>
+    </details> : null}
+    <PromptWorkbench apiFetch={apiFetch} canTrial={canEdit} draft={draft} draftScope="project" format={format} modelType={modelType} projectId={project.id} t={t} />
+  </div>;
+}

@@ -1469,8 +1469,8 @@ def _apply_llm_tags(
     chunks: list[Chunk],
     document_text: str,
 ) -> dict[str, object]:
-    model = _resolve_chat_tag_model(session, project)
-    prompt = resolve_system_prompt(session, model=model, model_type="Chat")
+    model = resolve_tagging_model(session, project)
+    prompt = resolve_system_prompt(session, model=model, model_type="Tagging", project_id=project.id)
     document_source = (document_text or "\n\n".join(chunk.markdown_content or chunk.content for chunk in chunks)).strip()
     if not document_source:
         raise AppError("tagging_text_required", "Text is required for auto tagging", status_code=422)
@@ -1617,12 +1617,13 @@ def _delete_rule_tag_links(session: Session, version: DocumentVersion, chunks: l
         session.execute(delete(ChunkTag).where(ChunkTag.chunk_id.in_(chunk_ids), ChunkTag.source == "rule"))
 
 
-def _resolve_chat_tag_model(session: Session, project: Project) -> AIModel:
-    model = session.get(AIModel, project.llm_model_id) if project.llm_model_id else None
-    if model is None or model.model_type != "Chat" or not model.is_active or model.deleted_at is not None:
-        model = session.scalar(select(AIModel).where(AIModel.model_type == "Chat", AIModel.is_active.is_(True), AIModel.is_default.is_(True), AIModel.deleted_at.is_(None)).limit(1))
+def resolve_tagging_model(session: Session, project: Project) -> AIModel:
+    """CHG-510 TAGM510-003: the project's Tagging model, else the system default Tagging model; never a Chat model."""
+    model = session.get(AIModel, project.tagging_model_id) if project.tagging_model_id else None
+    if model is None or model.model_type != "Tagging" or not model.is_active or model.deleted_at is not None:
+        model = session.scalar(select(AIModel).where(AIModel.model_type == "Tagging", AIModel.is_active.is_(True), AIModel.is_default.is_(True), AIModel.deleted_at.is_(None)).limit(1))
     if model is None:
-        raise AppError("chat_model_required", "An active Chat LLM model is required for auto tagging", status_code=409)
+        raise AppError("tagging_model_required", "An active Tagging model is required for auto tagging", status_code=409)
     return model
 
 

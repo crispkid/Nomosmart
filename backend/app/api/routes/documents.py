@@ -2080,14 +2080,9 @@ def _llm_tags(
     chunk_id: UUID | None = None,
     correlation_id: str | None = None,
 ):
-    model = None
-    if project.llm_model_id:
-        model = session.get(AIModel, project.llm_model_id)
-    if model is None or model.model_type != "Chat" or not model.is_active or model.deleted_at is not None:
-        model = session.scalar(select(AIModel).where(AIModel.model_type == "Chat", AIModel.is_active.is_(True), AIModel.is_default.is_(True), AIModel.deleted_at.is_(None)).limit(1))
-    if model is None:
-        raise AppError("chat_model_required", "An active Chat LLM model is required for auto tagging", status_code=409)
-    prompt = resolve_system_prompt(session, model=model, model_type="Chat")
+    from app.domain.extraction_pipeline import resolve_tagging_model
+    model = resolve_tagging_model(session, project)  # CHG-510 TAGM510-003
+    prompt = resolve_system_prompt(session, model=model, model_type="Tagging", project_id=project.id)
     started = perf_counter()
     try:
         result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, system_prompt=prompt, allow_empty=allow_empty)

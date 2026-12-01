@@ -11,7 +11,7 @@ from app.api.schemas import AIModelCreate, AIModelDeleteRequest, AIModelResponse
 from app.core.config import get_settings
 from app.core.encryption import EnvelopeCipher
 from app.core.errors import AppError
-from app.db.models import AIModel, DocumentVersion, PipelineRun, Project, SystemPrompt
+from app.db.models import ActiveVersionManifest, AIModel, Document, DocumentVersion, EmbeddingProfile, PipelineRun, Project, SystemPrompt
 from app.db.session import get_db
 from app.domain.connection_evidence import ai_model_connection_fingerprint, invalidate_model_connection_evidence
 from app.domain.connection_probes import probe_ai_model
@@ -24,7 +24,7 @@ from app.security.secrets import validate_runtime_secret_reference
 
 
 router = APIRouter(prefix="/models", tags=["models"])
-SUPPORTED_MODEL_TYPES = {"OCR", "Embedding", "Chat", "Judge", "Reranker"}  # Reranker: CHG-486 RERANK486-001
+SUPPORTED_MODEL_TYPES = {"OCR", "Embedding", "Chat", "Judge", "Reranker", "Tagging"}  # Reranker: CHG-486; Tagging: CHG-510 TAGM510-001
 SECRET_CONFIG_KEYS = {"api_key", "apikey", "secret", "password", "credential", "authorization", "access_token", "refresh_token", "bearer_token", "auth_token"}
 PROVIDER_ALIASES = {
     "openai": "OpenAI",
@@ -269,6 +269,12 @@ def update_model(
             status_code=409,
         )
     _require_rerank_provider(model.model_type, next_provider)
+    if model.is_active and not next_active:
+        # CHG-510 PMOD510-004: an Embedding model still searched by published documents stays active.
+        published = _published_embedding_dependency(session=session, model=model)
+        if published:
+            raise AppError("model_in_use", "Model has active dependencies and cannot be deactivated", status_code=409,
+                           details={"dependencies": [published]})
     if next_active or next_default or "provider" in changes or "config" in changes or "endpoint" in changes or replacement_api_key or replacement_secret_ref or clear_credential:
         changes["provider"] = next_provider
         changes["config"] = _normalized_config(
@@ -380,8 +386,8 @@ def _normalized_config(
             _require_credential(provider, has_credential)
         _require_config(normalized, "model_name", provider)
         normalized.setdefault("base_url", endpoint or get_settings().provider_openai_base_url)
-        if model_type in {"Chat", "Judge"}:
-            # CHG-425 FIX425-005: OpenAI Chat/Judge only use the Responses API.
+        if model_type in {"Chat", "Judge", "Tagging"}:
+            # CHG-425 FIX425-005: OpenAI Chat/Judge (and CHG-510 Tagging) only use the Responses API.
             api_mode = str(normalized.get("api_mode") or "responses").strip().lower()
             endpoints = (endpoint, normalized.get("base_url"), normalized.get("endpoint"))
             if api_mode != "responses" or any(str(value or "").rstrip("/").lower().endswith("/chat/completions") for value in endpoints):
@@ -508,6 +514,7 @@ def _current_model_dependencies(*, session: Session, model: AIModel) -> list[dic
                     Project.llm_model_id == model.id,
                     Project.embedding_model_id == model.id,
                     Project.ocr_model_id == model.id,
+                    Project.tagging_model_id == model.id,  # CHG-510 TAGM510-004
                 ),
             )
             .with_for_update()
@@ -546,6 +553,10 @@ def _current_model_dependencies(*, session: Session, model: AIModel) -> list[dic
     if prompt_ids:
         dependencies.append({"type": "active_system_prompt", "count": len(prompt_ids)})
 
+    published = _published_embedding_dependency(session=session, model=model)
+    if published:
+        dependencies.append(published)
+
     if model.model_type == "Embedding":
         paired_chat_count = 0
         active_chat_models = list(
@@ -569,6 +580,35 @@ def _current_model_dependencies(*, session: Session, model: AIModel) -> list[dic
             dependencies.append({"type": "active_chat_pairing", "count": paired_chat_count})
 
     return dependencies
+
+
+def _published_embedding_dependency(*, session: Session, model: AIModel) -> dict[str, object] | None:
+    """CHG-510 PMOD510-004: published, searchable document versions whose Embedding Profile uses this model.
+
+    Retrieval embeds the question with each version's own Embedding model, so deactivating or deleting it
+    would make every question in those projects fail (embedding_provider_required). Versions that are no
+    longer in the active manifest do not count (MODEL-002 historical evidence).
+    """
+    if model.model_type != "Embedding":
+        return None
+    row = session.execute(
+        select(func.count(func.distinct(ActiveVersionManifest.document_id)), func.count(func.distinct(ActiveVersionManifest.project_id)))
+        .join(Document, ActiveVersionManifest.document_id == Document.id)
+        .join(DocumentVersion, ActiveVersionManifest.document_version_id == DocumentVersion.id)
+        .join(EmbeddingProfile, EmbeddingProfile.id == DocumentVersion.embedding_profile_id)
+        .join(Project, Project.id == ActiveVersionManifest.project_id)
+        .where(
+            EmbeddingProfile.model_id == model.id,
+            Project.status != "archived",
+            Document.is_deleted.is_(False),
+            Document.status == "active",
+            DocumentVersion.status == "active",
+        )
+    ).one()
+    document_count, project_count = int(row[0] or 0), int(row[1] or 0)
+    if not document_count:
+        return None
+    return {"type": "published_document_embedding", "count": document_count, "project_count": project_count}
 
 
 def _remove_inactive_chat_pairings(*, session: Session, embedding_model: AIModel) -> int:

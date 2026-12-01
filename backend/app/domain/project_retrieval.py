@@ -105,8 +105,9 @@ def _select_chat_model(session: Session, project: Project) -> AIModel:
     return model
 
 
-def _generate_citation_bound_answer(session: Session, question: str, citations: list[ProjectChatCitation], model: AIModel | None, history: list[tuple[str, str]] | None = None):
-    system_prompt = resolve_system_prompt(session, model=model, model_type="Chat") if model is not None else None
+def _generate_citation_bound_answer(session: Session, question: str, citations: list[ProjectChatCitation], model: AIModel | None, history: list[tuple[str, str]] | None = None, *, project_id: UUID | None = None):
+    # CHG-510 PRMT510-003: the project's own Chat prompt layer applies to its answers.
+    system_prompt = resolve_system_prompt(session, model=model, model_type="Chat", project_id=project_id) if model is not None else None
     return generate_rag_answer(question=question, citations=citations, model=model, system_prompt=system_prompt, history=history)
 
 

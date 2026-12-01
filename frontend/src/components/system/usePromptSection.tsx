@@ -2,7 +2,8 @@
 
 import { useCallback, useRef, useState, type MutableRefObject } from "react";
 import { DataTable } from "@/components/DataTable";
-import { Bot, Check, Globe2, Info, Layers3, MessageSquareText, Plus, Save, ShieldCheck, X } from "lucide-react";
+import { Bot, Check, FolderKanban, Globe2, Info, Layers3, Lock, MessageSquareText, Plus, Save, ShieldCheck, Tags, X } from "lucide-react";
+import { PromptWorkbench } from "@/components/prompts/PromptWorkbench";
 import { DropdownSelect } from "@/components/DropdownSelect";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { activateSystemPrompt, addSystemPromptVersion, createSystemPrompt, deactivateSystemPrompt, listSystemPrompts, type ApiError, type ApiFetch } from "@/lib/api";
@@ -139,7 +140,7 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
     }
   }
 
-  async function createGlobalPrompt(modelType: "Chat" | "Judge") {
+  async function createGlobalPrompt(modelType: "Chat" | "Judge" | "Tagging") {
     const { apiFetch } = deps;
     await runPromptMutation(() => createSystemPrompt(apiFetch, { prompt_scope: "global", model_type: modelType, content: "", is_active: false }), { kind: "create" }, "systemPromptCreated");
   }
@@ -147,7 +148,7 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
   async function createModelPrompt() {
     const { apiFetch, liveModels } = deps;
     const model = liveModels.find(item => item.id === promptModelDraft);
-    if (!model || (model.type !== "Chat" && model.type !== "Judge")) return;
+    if (!model || (model.type !== "Chat" && model.type !== "Judge" && model.type !== "Tagging")) return;
     const modelType = model.type;
     await runPromptMutation(() => createSystemPrompt(apiFetch, { prompt_scope: "model", model_type: modelType, model_id: model.id, content: "", is_active: false }), { kind: "create" }, "systemPromptCreated");
   }
@@ -207,16 +208,20 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
   }
 
   function renderPromptEditor(prompt: PromptRow) {
-    const { canEditModels, format, liveModels, promptBlocked, t } = deps;
+    const { apiFetch, format, liveModels, promptBlocked, t } = deps;
+    // CHG-510 PRMT510-002 (D510-03): System Management reads project prompts; only the Project Owner changes them.
+    const projectScoped = prompt.prompt_scope === "project";
+    const canEditModels = deps.canEditModels && !projectScoped;
     const model = prompt.model_id ? liveModels.find((item) => item.id === prompt.model_id) : null;
     const promptDraftBlank = promptDraft.trim().length === 0;
     const currentPromptBlank = prompt.content.trim().length === 0;
     return (
       <div className="system-prompt-editor system-crud-form">
         {model ? <div className="system-prompt-target"><Bot size={16} /><span>{t("systemPromptTargetModel")}</span><strong>{model.name}</strong><small>{model.provider}</small></div> : null}
+        {projectScoped ? <div className="system-prompt-layer-note"><Lock size={17} /><div><strong>{format("systemPromptProjectReadOnly", { name: prompt.project_name ?? prompt.project_id ?? "—" })}</strong><p>{t("systemPromptProjectReadOnlyHelp")}</p></div></div> : null}
         {promptDraftSourceVersion ? <div className="system-prompt-layer-note"><Info size={17} /><div><strong>{format("systemPromptLoadedVersionDraft", { version: promptDraftSourceVersion })}</strong><p>{t("systemPromptVersionAppendOnlyHelp")}</p></div></div> : null}
         <div className="identity-form-grid">
-          <label className="identity-wide-field"><span>{t("systemPromptContent")}</span><textarea readOnly={promptBlocked} maxLength={8000} onChange={(event) => setPromptDraft(event.target.value)} rows={12} value={promptDraft} /><small>{format("systemPromptLength", { count: promptDraft.length, max: 8000 })}{promptDraftBlank ? ` · ${t("systemPromptBlankContentError")}` : ""}</small></label>
+          <label className="identity-wide-field"><span>{t("systemPromptContent")}</span><textarea readOnly={promptBlocked || projectScoped} maxLength={8000} onChange={(event) => setPromptDraft(event.target.value)} rows={12} value={promptDraft} /><small>{format("systemPromptLength", { count: promptDraft.length, max: 8000 })}{promptDraftBlank ? ` · ${t("systemPromptBlankContentError")}` : ""}</small></label>
         </div>
         <div className="system-prompt-history-heading"><div><h3>{t("systemPromptVersionHistory")}</h3><p>{t("systemPromptVersionAppendOnlyHelp")}</p></div></div>
         <DataTable rows={prompt.versions} rowKey={version => version.id} rowClassName={version => promptDraftSourceVersion === version.version_number ? "selected-row" : undefined} columns={[
@@ -224,9 +229,10 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
           { key: "length", header: t("systemLength"), cell: version => version.content.length },
           { key: "status", header: t("systemStatusColumn"), cell: version => <StateBadge tone={version.is_active ? "green" : "gray"}>{version.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge> },
           { key: "time", header: t("systemTime"), cell: version => version.created_at.slice(0, 16).replace("T", " ") },
-          { key: "action", header: t("systemAction"), cell: version => <button className="icon-text-button" onClick={() => loadPromptVersionDraft(version)} type="button">{t("systemPromptLoadVersionDraft")}</button> },
+          { key: "action", header: t("systemAction"), cell: version => <button className="icon-text-button" disabled={projectScoped} onClick={() => loadPromptVersionDraft(version)} type="button">{t("systemPromptLoadVersionDraft")}</button> },
         ]} />
-        <footer><button className="action-button secondary" disabled={!canEditModels || promptSaving || promptBlocked || prompt.is_active || currentPromptBlank} onClick={() => { void togglePromptActive(true); }} type="button"><Check size={16} />{t("systemEnable")}</button><button className="action-button secondary" disabled={!canEditModels || promptSaving || promptBlocked || !prompt.is_active} onClick={() => { void togglePromptActive(false); }} type="button"><X size={16} />{t("systemDisable")}</button><button className="action-button" disabled={!canEditModels || promptSaving || promptBlocked || promptDraftBlank || promptDraft.length > 8000 || promptDraft === promptBaseline} onClick={() => { void savePromptVersion(); }} type="button"><Save size={16} />{t("systemPromptSaveVersion")}</button></footer>
+        {!projectScoped ? <PromptWorkbench apiFetch={apiFetch} canTrial={deps.canEditModels} draft={promptDraft} draftScope={prompt.prompt_scope === "model" ? "model" : "global"} format={format} modelId={prompt.model_id} modelType={prompt.model_type} t={t} /> : null}
+        {projectScoped ? null : <footer><button className="action-button secondary" disabled={!canEditModels || promptSaving || promptBlocked || prompt.is_active || currentPromptBlank} onClick={() => { void togglePromptActive(true); }} type="button"><Check size={16} />{t("systemEnable")}</button><button className="action-button secondary" disabled={!canEditModels || promptSaving || promptBlocked || !prompt.is_active} onClick={() => { void togglePromptActive(false); }} type="button"><X size={16} />{t("systemDisable")}</button><button className="action-button" disabled={!canEditModels || promptSaving || promptBlocked || promptDraftBlank || promptDraft.length > 8000 || promptDraft === promptBaseline} onClick={() => { void savePromptVersion(); }} type="button"><Save size={16} />{t("systemPromptSaveVersion")}</button></footer>}
       </div>
     );
   }
@@ -237,12 +243,12 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
 type PromptActions = ReturnType<typeof createPromptActions>;
 
 /** System prompt view: JSX moved verbatim from SystemManagementWorkspace (OPT424-038). */
-export function createPromptView(state: PromptState, actions: PromptActions, deps: Pick<WorkspaceViewDeps, "canCreateModels" | "format" | "globalChatPrompt" | "globalJudgePrompt" | "liveModels" | "modelSpecificPrompts" | "promptBlocked" | "promptModelOptions" | "sectionReady" | "t">) {
+export function createPromptView(state: PromptState, actions: PromptActions, deps: Pick<WorkspaceViewDeps, "canCreateModels" | "format" | "globalChatPrompt" | "globalJudgePrompt" | "globalTaggingPrompt" | "liveModels" | "modelSpecificPrompts" | "projectPrompts" | "promptBlocked" | "promptModelOptions" | "sectionReady" | "t">) {
   const { selectedPromptId, promptModelDraft, setPromptModelDraft, promptSaving, promptEditorOpen } = state;
   const { createGlobalPrompt, createModelPrompt, selectPrompt, renderPromptFeedback } = actions;
 
   function renderPromptPanel() {
-    const { canCreateModels, format, globalChatPrompt, globalJudgePrompt, liveModels, modelSpecificPrompts, promptBlocked, promptModelOptions, sectionReady, t } = deps;
+    const { canCreateModels, format, globalChatPrompt, globalJudgePrompt, globalTaggingPrompt, liveModels, modelSpecificPrompts, projectPrompts, promptBlocked, promptModelOptions, sectionReady, t } = deps;
     return (
       <SettingsCard panel="prompts">
       <SectionHeader description={t("systemPromptsDescription")} title={t("systemPrompts")} />
@@ -253,6 +259,7 @@ export function createPromptView(state: PromptState, actions: PromptActions, dep
         <div className="system-subsection-title"><div><h3><Globe2 size={18} />{t("systemPromptGlobalSection")}</h3><p>{t("systemPromptGlobalSectionHelp")}</p></div></div>
         <div className="system-prompt-global-grid">
           {globalChatPrompt ? <button className={selectedPromptId === globalChatPrompt.id ? "system-prompt-summary active" : "system-prompt-summary"} onClick={() => selectPrompt(globalChatPrompt)} type="button"><span><MessageSquareText size={18} />{t("systemPromptGlobalChatTitle")}</span><strong>{format("systemVersionValue", { version: globalChatPrompt.current_version_number ?? "—" })}</strong><StateBadge tone={globalChatPrompt.is_active ? "green" : "gray"}>{globalChatPrompt.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge></button> : <button className="system-prompt-empty-global" disabled={!canCreateModels || promptSaving || promptBlocked || !sectionReady("prompts")} onClick={() => { void createGlobalPrompt("Chat"); }} type="button"><strong>{t("systemPromptGlobalChatTitle")}</strong><p>{t("systemPromptGlobalMissing")}</p></button>}
+          {globalTaggingPrompt ? <button className={selectedPromptId === globalTaggingPrompt.id ? "system-prompt-summary active" : "system-prompt-summary"} onClick={() => selectPrompt(globalTaggingPrompt)} type="button"><span><Tags size={18} />{t("systemPromptGlobalTaggingTitle")}</span><strong>{format("systemVersionValue", { version: globalTaggingPrompt.current_version_number ?? "—" })}</strong><StateBadge tone={globalTaggingPrompt.is_active ? "green" : "gray"}>{globalTaggingPrompt.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge></button> : <button className="system-prompt-empty-global" disabled={!canCreateModels || promptSaving || promptBlocked || !sectionReady("prompts")} onClick={() => { void createGlobalPrompt("Tagging"); }} type="button"><strong>{t("systemPromptGlobalTaggingTitle")}</strong><p>{t("systemPromptGlobalMissing")}</p></button>}
           {globalJudgePrompt ? <button className={selectedPromptId === globalJudgePrompt.id ? "system-prompt-summary active" : "system-prompt-summary"} onClick={() => selectPrompt(globalJudgePrompt)} type="button"><span><ShieldCheck size={18} />{t("systemPromptGlobalJudgeTitle")}</span><strong>{format("systemVersionValue", { version: globalJudgePrompt.current_version_number ?? "—" })}</strong><StateBadge tone={globalJudgePrompt.is_active ? "green" : "gray"}>{globalJudgePrompt.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge></button> : <button className="system-prompt-empty-global" disabled={!canCreateModels || promptSaving || promptBlocked || !sectionReady("prompts")} onClick={() => { void createGlobalPrompt("Judge"); }} type="button"><strong>{t("systemPromptGlobalJudgeTitle")}</strong><p>{t("systemPromptGlobalMissing")}</p></button>}
         </div>
       </section>
@@ -264,6 +271,15 @@ export function createPromptView(state: PromptState, actions: PromptActions, dep
           { key: "version", header: t("systemVersion"), cell: prompt => prompt.current_version_number ?? "—" },
           { key: "status", header: t("systemStatusColumn"), cell: prompt => <StateBadge tone={prompt.is_active ? "green" : "gray"}>{prompt.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge> },
         ]} /> : sectionReady("prompts") ? <EmptyInlineState>{t("systemPromptNoModelPrompts")}</EmptyInlineState> : null}
+      </section>
+      <section className="system-prompt-area">
+        <div className="system-subsection-title"><div><h3><FolderKanban size={18} />{t("systemPromptProjectSection")}</h3><p>{t("systemPromptProjectSectionHelp")}</p></div></div>
+        {projectPrompts.length ? <DataTable wrapClassName="system-prompt-model-table" rows={projectPrompts} rowKey={prompt => prompt.id} rowClassName={prompt => selectedPromptId === prompt.id ? "selected-row" : undefined} onRowClick={selectPrompt} columns={[
+          { key: "project", header: t("projectSettingsProject"), cell: prompt => <button className="text-link system-prompt-open" type="button" onClick={(event) => { event.stopPropagation(); selectPrompt(prompt); }}><MessageSquareText size={16} aria-hidden="true" /><strong>{prompt.project_name ?? prompt.project_id ?? "—"}</strong></button> },
+          { key: "type", header: t("systemModelType"), cell: prompt => prompt.model_type },
+          { key: "version", header: t("systemVersion"), cell: prompt => prompt.current_version_number ?? "—" },
+          { key: "status", header: t("systemStatusColumn"), cell: prompt => <StateBadge tone={prompt.is_active ? "green" : "gray"}>{prompt.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge> },
+        ]} /> : sectionReady("prompts") ? <EmptyInlineState>{t("systemPromptNoProjectPrompts")}</EmptyInlineState> : null}
       </section>
     </SettingsCard>
     );
