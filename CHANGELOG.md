@@ -61,6 +61,7 @@ Database migration target: **072**.
 
 ### Fixed
 
+- The frontend image installs OpenSSL 3.5.10 (`openssl`, `libssl3`, `libcrypto3` 3.5.10-r0); the previous pinned version is no longer available from Alpine.
 - A Judge model reply wrapped in a Markdown code block is read correctly.
 - Switching the interface language no longer adds stray text to an error message that names projects
   or documents.
