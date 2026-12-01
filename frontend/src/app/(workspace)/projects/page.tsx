@@ -7,7 +7,7 @@ import { FeedbackField, FeedbackMessage } from "@/components/FeedbackMessage";
 import Link from "next/link";
 import { Modal } from "@/components/Modal";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Archive, ArrowRight, ArrowUpDown, BrainCircuit, ExternalLink, FileCheck2, Files, FileText, FolderKanban, Layers, LoaderCircle, MoreHorizontal, Plus, RefreshCw, Search, Settings, SlidersHorizontal, UserRound, Workflow, X } from "lucide-react";
+import { AlertTriangle, Archive, ArrowRight, ArrowUpDown, BrainCircuit, Tags, ExternalLink, FileCheck2, Files, FileText, FolderKanban, Layers, LoaderCircle, MoreHorizontal, Plus, RefreshCw, Search, Settings, SlidersHorizontal, UserRound, Workflow, X } from "lucide-react";
 import { AppShell, ForbiddenState, ToneBadge, type BadgeTone } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
 import { archiveProject, createProject, getProjectArchiveImpact, getProjectStatusCounts, listModels, listProjectsPage, retryProjectArchiveCleanup, type AIModelResponse, type ApiError, type ProjectArchiveImpactResponse, type ProjectListPage, type ProjectResponse, type ProjectStatusCounts } from "@/lib/api";
@@ -18,6 +18,7 @@ import { Pagination } from "@/components/Pagination";
 import { useReadResource } from "@/lib/useReadResource";
 import { useI18n } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { modelPairKey, pairedEmbeddingModelIds } from "@/lib/modelPairing";
 
 const tabs = [
   { id: "active", labelKey: "projectsTabAll" },
@@ -34,21 +35,6 @@ type ProjectStatusFilter = "all" | "processing" | "published" | "draft";
 const statusFilters: ProjectStatusFilter[] = ["all", "processing", "published", "draft"];
 const derivedStatusTone: Record<string, BadgeTone> = { processing: "info", published: "accent", draft: "neutral", deactivated: "neutral" };
 const archiveCleanupTone: Record<string, BadgeTone> = { queued: "neutral", running: "info", completed: "accent", failed: "danger" };
-
-const modelGroupKeys = ["model_group", "modelGroup", "model_family", "modelFamily", "deployment_group", "deploymentGroup", "project_group", "projectGroup"];
-
-function modelPairKey(model: AIModelResponse) {
-  for (const key of modelGroupKeys) {
-    const value = model.config[key];
-    if (typeof value === "string" && value.trim()) return `group:${value.trim().toLowerCase()}`;
-  }
-  return `provider:${model.provider.trim().toLowerCase()}`;
-}
-
-function pairedEmbeddingModelIds(model: AIModelResponse) {
-  const value = model.config.paired_embedding_model_ids;
-  return Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim().length > 0) : [];
-}
 
 export default function ProjectsPage() {
   const { locale, t, format } = useI18n();
@@ -118,6 +104,9 @@ export default function ProjectsPage() {
       setLlmModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "chat" && isEligible(model)) ? current : defaultChat?.id || "");
       setEmbeddingModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "embedding" && isEligible(model)) ? current : defaultEmbedding?.id || "");
       setOcrModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "ocr" && isNativeOcrModel(model)) ? current : defaultOcr?.id || "");
+      // CHG-510 TAGM510-002: the system default Tagging model is preselected.
+      const defaultTagging = modelRows.find((model) => model.model_type === "Tagging" && model.is_default && isEligible(model)) ?? modelRows.find((model) => model.model_type === "Tagging" && isEligible(model));
+      setTaggingModelId((current) => modelRows.some((model) => model.id === current && model.model_type === "Tagging" && isEligible(model)) ? current : defaultTagging?.id || "");
     },
   });
   const models = useMemo(() => modelsRead.data ?? [], [modelsRead.data]);
@@ -129,6 +118,8 @@ export default function ProjectsPage() {
   const activeChatModels = useMemo(() => chatModels.filter((model) => model.is_active && !model.deleted_at), [chatModels]);
   const activeEmbeddingModels = useMemo(() => embeddingModels.filter((model) => model.is_active && !model.deleted_at), [embeddingModels]);
   const activeOcrModels = useMemo(() => ocrModels.filter(isNativeOcrModel), [ocrModels]);
+  const activeTaggingModels = useMemo(() => models.filter((model) => model.model_type === "Tagging" && model.is_active && !model.deleted_at), [models]);
+  const [taggingModelId, setTaggingModelId] = useState("");
   const [llmModelId, setLlmModelId] = useState("");
   const [embeddingModelId, setEmbeddingModelId] = useState("");
   const [ocrModelId, setOcrModelId] = useState("");
@@ -185,10 +176,12 @@ export default function ProjectsPage() {
     !activeEmbeddingModels.length ? t("projectsModelTypeEmbedding") : null,
     // CHG-426 REL426-013: a native PDF OCR model is required to create a project.
     !activeOcrModels.length ? t("projectsModelTypeOcr") : null,
+    // CHG-510 TAGM510-002 (D510-10): a Tagging model is required to create a project.
+    !activeTaggingModels.length ? t("projectsModelTypeTagging") : null,
   ].filter((value): value is string => Boolean(value));
   const missingModelList = new Intl.ListFormat(locale === "zh" ? "zh-Hant" : "en", { style: "long", type: "conjunction" }).format(missingModelTypes);
   const modelReadinessBlocked = modelLoadState !== "ready" || missingModelTypes.length > 0 || !hasCompatibleModelPair;
-  const selectionBlocked = !selectedLlmModel || !hasActivePairedEmbeddingModel || !ocrModelId || !effectiveEmbeddingModelId;
+  const selectionBlocked = !selectedLlmModel || !hasActivePairedEmbeddingModel || !ocrModelId || !effectiveEmbeddingModelId || !taggingModelId;
   const createDisabled = !canCreate || creating || modelReadinessBlocked || selectionBlocked;
   const readinessIsReason = canCreate && !creating && modelReadinessBlocked;
   const createDisabledDescription = !canCreate ? t("apiForbidden") : creating ? t("projectsCreating") : t("projectsCreateSelectModels");
@@ -203,7 +196,7 @@ export default function ProjectsPage() {
       return;
     }
     setNameInvalid(false);
-    if (modelReadinessBlocked || !llmModelId || !effectiveEmbeddingModelId || !ocrModelId) {
+    if (modelReadinessBlocked || !llmModelId || !effectiveEmbeddingModelId || !ocrModelId || !taggingModelId) {
       setCreateError(Object.assign(new Error("project_model_configuration_required"), { status: 422, code: "project_model_configuration_required" }) as ApiError);
       return;
     }
@@ -218,7 +211,8 @@ export default function ProjectsPage() {
         description: description.trim() || null,
         llm_model_id: llmModelId,
         embedding_model_id: effectiveEmbeddingModelId,
-        ocr_model_id: ocrModelId
+        ocr_model_id: ocrModelId,
+        tagging_model_id: taggingModelId
       });
       setIsCreateOpen(false);
       setName("");
@@ -521,6 +515,7 @@ export default function ProjectsPage() {
 	                  <section className="create-section"><div className="create-section-title"><FileText size={18} /><h3>{t("projectsOcrModel")}</h3></div><div className="model-option-grid">{activeOcrModels.map((model) => <label className={model.id === ocrModelId ? "model-option selected" : "model-option"} key={model.id}><input checked={model.id === ocrModelId} name="ocr-model" onChange={() => setOcrModelId(model.id)} type="radio" /><strong>{model.name}</strong><small>{model.provider} · OCR · {modelStateLabel(model.is_active)}</small></label>)}{!activeOcrModels.length ? <p className="field-note">{t("projectsNoOcrModel")}</p> : null}</div></section>
 	                  <section className="create-section"><div className="create-section-title"><BrainCircuit size={18} /><h3>{t("projectsLlmModel")}</h3></div><div className="model-option-grid">{activeChatModels.map((model) => <label className={model.id === llmModelId ? "model-option selected" : "model-option"} key={model.id}><input checked={model.id === llmModelId} name="llm-model" onChange={() => setLlmModelId(model.id)} type="radio" /><strong>{model.name}</strong><small>{model.provider} · {model.model_type} · {modelStateLabel(model.is_active)}</small></label>)}{!activeChatModels.length ? <p className="field-note">{t("projectsNoChatModel")}</p> : null}</div></section>
 	                  <section className="create-section"><div className="create-section-title"><Workflow size={18} /><h3>{t("projectsEmbeddingModel")}</h3></div><p className="field-note">{selectedLlmModel ? t("projectsEmbeddingPairHelp") : t("projectsEmbeddingModelSelectLlmHelp")}</p><div className="model-option-grid">{pairedEmbeddingModels.map((model) => <label className={model.id === effectiveEmbeddingModelId ? "model-option selected" : "model-option"} key={model.id}><input checked={model.id === effectiveEmbeddingModelId} name="embedding-model" onChange={() => setEmbeddingModelId(model.id)} type="radio" /><strong>{model.name}</strong><small>{model.provider} · Embedding · {modelStateLabel(model.is_active)}</small></label>)}{!activeEmbeddingModels.length ? <p className="field-note">{t("projectsNoEmbeddingModel")}</p> : null}{activeEmbeddingModels.length && !pairedEmbeddingModels.length ? <p className="field-note">{t("projectsNoPairedEmbeddingModel")}</p> : null}</div></section>
+	                  <section className="create-section"><div className="create-section-title"><Tags size={18} /><h3>{t("projectsTaggingModel")}</h3></div><p className="field-note">{t("projectsTaggingModelHelp")}</p><div className="model-option-grid">{activeTaggingModels.map((model) => <label className={model.id === taggingModelId ? "model-option selected" : "model-option"} key={model.id}><input checked={model.id === taggingModelId} name="tagging-model" onChange={() => setTaggingModelId(model.id)} type="radio" /><strong>{model.name}</strong><small>{model.provider} · {t("labelTagging")} · {modelStateLabel(model.is_active)}</small></label>)}{!activeTaggingModels.length ? <p className="field-note">{t("projectsNoTaggingModel")}</p> : null}</div></section>
 	                </div>
               </div>
               {createDisabled && !readinessIsReason ? <p className="project-create-reason" id="project-create-disabled-reason" role={creating ? "status" : undefined}>{createDisabledDescription}</p> : null}

@@ -11107,6 +11107,35 @@ small {
 .project-settings-list dt { color: var(--text2); font-size: 13px; }
 .project-settings-list dd { display: grid; gap: 4px; margin: 0; color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
 .project-settings-list dd small { color: var(--text3); font-size: 12px; }
+/* CHG-510 PMOD510-001..003 / PRMT510-002/005/006: project models, change impact, project prompts, preview and trial. */
+.project-settings-section .panel-header h2 svg { margin-right: 6px; vertical-align: -3px; }
+.model-change-impact { display: grid; gap: 10px; padding: 12px 14px; border: 1px solid var(--amber); border-radius: 8px; background: var(--amber-soft); color: var(--text); }
+.model-change-impact-title { display: flex; align-items: center; gap: 8px; color: var(--amber-ink); }
+.model-change-impact ul { display: grid; gap: 6px; margin: 0; padding-left: 20px; font-size: 13px; line-height: 1.55; }
+.model-change-impact-ack, .project-settings-form .model-change-impact-ack { display: flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 600; }
+.model-change-impact-ack input { width: auto; margin: 0; }
+.project-prompt-editor { display: grid; gap: 12px; margin-top: 12px; }
+.project-prompt-editor textarea { min-height: 140px; resize: vertical; }
+.project-prompt-versions summary { cursor: pointer; color: var(--text2); font-size: 13px; }
+.project-prompt-versions ul { display: grid; gap: 4px; margin: 8px 0 0; padding-left: 18px; font-size: 13px; }
+.prompt-workbench { display: grid; gap: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.prompt-workbench-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.prompt-preview ol { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.prompt-preview-layer { display: grid; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface2); }
+.prompt-preview-layer.draft { border-color: var(--accent); }
+.prompt-preview-layer-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.prompt-preview-layer-head small { display: inline-flex; align-items: center; gap: 4px; color: var(--text3); font-size: 12px; }
+.prompt-preview-layer pre { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; line-height: 1.55; }
+.prompt-trial { display: grid; gap: 10px; }
+.prompt-trial h4 { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 14px; }
+.prompt-trial textarea { resize: vertical; }
+.prompt-trial-result { display: grid; gap: 6px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); font-size: 13px; overflow-wrap: anywhere; }
+.prompt-trial-result p { margin: 0; white-space: pre-wrap; }
+.prompt-trial-result small { color: var(--text3); }
+.prompt-trial-citations { margin: 0; padding-left: 18px; color: var(--text2); }
+@media (max-width: 768px) {
+  .project-settings-list > div { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+}
 .ws-stepper { display: flex; align-items: center; gap: 8px; margin: 0; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); list-style: none; counter-reset: none; }
 .ws-stepper > li { display: flex; align-items: center; gap: 8px; flex: 1 1 0; min-width: 0; color: var(--text2); font-size: 13px; }
 .ws-stepper > li + li::before { content: ""; flex: 1 1 24px; min-width: 12px; height: 1px; background: var(--border-strong); }

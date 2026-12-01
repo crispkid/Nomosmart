@@ -150,7 +150,7 @@ def create_public_response(
     try:
         prepared = _prepare_public_chat(session, request, client, project_id, payload, response_mode="sse", parsed=parsed)
         turn: ConversationContext = request.state.public_turn
-        system_prompt = resolve_system_prompt(session, model=prepared[4], model_type="Chat") if prepared[4] is not None else None
+        system_prompt = resolve_system_prompt(session, model=prepared[4], model_type="Chat", project_id=project_id) if prepared[4] is not None else None
         provider_stream = stream_rag_answer(question=payload.question, citations=prepared[3], model=prepared[4], settings=settings, system_prompt=system_prompt, history=turn.history)
         log = _create_public_log(
             session,
@@ -348,7 +348,7 @@ def _run_public_chat(
     if citations:
         request.state.public_model_called = True  # PUBIDEM440-001: answer generation calls the model
     try:
-        provider_result = _generate_citation_bound_answer(session, payload.question, citations, chat_model, turn.history)
+        provider_result = _generate_citation_bound_answer(session, payload.question, citations, chat_model, turn.history, project_id=project_id)
         validate_citation_markers(provider_result.answer, len(citations))
     except AppError as exc:
         if chat_model is not None:

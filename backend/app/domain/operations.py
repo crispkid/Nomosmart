@@ -42,7 +42,7 @@ def dependency_component(status: DependencyStatus, checked_at: datetime | None =
 def _provider_components(session: Session, checked_at: datetime) -> list[OperationComponentStatus]:
     models = list(session.scalars(select(AIModel).where(AIModel.is_active.is_(True), AIModel.deleted_at.is_(None)).order_by(AIModel.model_type, AIModel.name)))
     components: list[OperationComponentStatus] = []
-    for model_type in ("Chat", "Embedding", "Judge", "OCR"):
+    for model_type in ("Chat", "Embedding", "Judge", "OCR", "Tagging"):  # Tagging: CHG-510 TAGM510-003
         candidates = [model for model in models if model.model_type.lower() == model_type.lower()]
         default = next((model for model in candidates if model.is_default), None)
         selected = default or (candidates[0] if candidates else None)

@@ -240,7 +240,7 @@ export default function SystemManagementWorkspace({
         }
         return success && valid();
       }
-      case "models": return readSystemSection(section, signal => listModels(apiFetch, undefined, signal), rows => { setLiveModels(rows.map(modelRow)); setPromptModelDraft(selected => selected || rows.find(model => ["Chat", "Judge"].includes(model.model_type))?.id || ""); }, current);
+      case "models": return readSystemSection(section, signal => listModels(apiFetch, undefined, signal), rows => { setLiveModels(rows.map(modelRow)); setPromptModelDraft(selected => selected || rows.find(model => ["Chat", "Judge", "Tagging"].includes(model.model_type))?.id || ""); }, current);
       case "prompts": return readSystemSection(section, signal => listSystemPrompts(apiFetch, signal), rows => {
         setSystemPrompts(rows);
         if (!draftStates.current.prompts) { const next = rows.find(row => row.id === selectedPromptId) ?? rows[0]; setSelectedPromptId(next?.id ?? ""); setPromptDraft(next?.content ?? ""); setPromptBaseline(next?.content ?? ""); setPromptDraftSourceVersion(null); }
@@ -503,12 +503,14 @@ export default function SystemManagementWorkspace({
 
   const selectedPrompt = systemPrompts.find((prompt) => prompt.id === selectedPromptId);
   const activePromptEditor = promptEditorOpen ? (selectedPrompt ?? promptEditorPrompt) : null;
-  const promptModels = liveModels.filter((model) => model.type === "Chat" || model.type === "Judge");
+  const promptModels = liveModels.filter((model) => model.type === "Chat" || model.type === "Judge" || model.type === "Tagging");
   const promptModelOptions = promptModels.filter((model) => !systemPrompts.some((prompt) => prompt.model_id === model.id));
   const globalChatPrompt = systemPrompts.find((prompt) => prompt.prompt_scope === "global" && prompt.model_type === "Chat");
   const globalJudgePrompt = systemPrompts.find((prompt) => prompt.prompt_scope === "global" && prompt.model_type === "Judge");
+  const globalTaggingPrompt = systemPrompts.find((prompt) => prompt.prompt_scope === "global" && prompt.model_type === "Tagging");
   const modelSpecificPrompts = systemPrompts.filter((prompt) => prompt.prompt_scope === "model");
-  const promptScopeLabel = (prompt: PromptRow) => prompt.prompt_scope === "global" ? t("systemPromptScopeGlobal") : t("systemPromptScopeModel");
+  const projectPrompts = systemPrompts.filter((prompt) => prompt.prompt_scope === "project");
+  const promptScopeLabel = (prompt: PromptRow) => prompt.prompt_scope === "global" ? t("systemPromptScopeGlobal") : prompt.prompt_scope === "project" ? t("systemPromptScopeProject") : t("systemPromptScopeModel");
 
   // The factory only creates handlers; ref-reading dependencies run in events, not during render.
   // eslint-disable-next-line react-hooks/refs
@@ -526,7 +528,7 @@ export default function SystemManagementWorkspace({
   // Views receive event handlers that read refs only when the user acts, never during render.
   // eslint-disable-next-line react-hooks/refs
   const { renderModelPanel, renderModelForm, renderModelDeleteForm } = createModelView(modelState, modelActions, { activeEmbeddingModels, apiFetch, canCreateModels, canDeleteModels, canEditModels, closeModal, discardModal, format, locale, localize, localizedOperationStatus, localizedStatus, modal, modalBlocked, modelTableFirst, modelTableLast, modelTableTotalPages, quickBlocked, refreshModelTable, runQuickMutation, sectionReady, setModal, submitting, t });
-  const { renderPromptPanel } = createPromptView(promptState, promptActions, { canCreateModels, format, globalChatPrompt, globalJudgePrompt, liveModels, modelSpecificPrompts, promptBlocked, promptModelOptions, sectionReady, t });
+  const { renderPromptPanel } = createPromptView(promptState, promptActions, { canCreateModels, format, globalChatPrompt, globalJudgePrompt, globalTaggingPrompt, liveModels, modelSpecificPrompts, projectPrompts, promptBlocked, promptModelOptions, sectionReady, t });
   // Views receive event handlers that read refs only when the user acts, never during render.
   // eslint-disable-next-line react-hooks/refs
   const { renderRolePanel, renderPermissionPanel, renderRoleForm, renderRoleUsersForm, renderRoleMappingForm, renderRoleDeleteForm } = createRoleView(roleState, roleActions, { activeRoleUserCandidates, availableMappingGroups, breakGlassRoleUserIds, canCreateRoles, canEditPermissions, canEditRoles, closeModal, discardModal, draftRoleUserIds, externalRoleUserIds, filteredLocalRoles, filteredRoleUserCandidates, format, ldapGroups, liveUsers, locale, modal, modalBlocked, originalManualRoleUserIds, pendingAddUsers, pendingRemoveUsers, renderListPager, renderSectionReadNotice, requestSettingsLeave, sectionReady, selectedRoleReadOnly, setModal, submitting, t, userRowName });

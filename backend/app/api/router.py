@@ -1,7 +1,7 @@
 from fastapi import APIRouter
 
 from app.api.routes import approval_administration, approvals, auth, chunk_references, compatibility, data_sources, documents, health, identity, integration_clients, models, projects, public_api, references, reports, responses, roles, serving, system, system_prompts, users
-from app.api.routes import protocol_auth, protocol_identity, system_project_settings
+from app.api.routes import project_prompts, protocol_auth, protocol_identity, system_project_settings
 
 
 api_router = APIRouter(prefix="/api/v1")
@@ -14,6 +14,7 @@ api_router.include_router(protocol_identity.router)
 api_router.include_router(users.router)
 api_router.include_router(roles.router)
 api_router.include_router(projects.router)
+api_router.include_router(project_prompts.router)  # CHG-510 PRMT510-002
 api_router.include_router(documents.router)
 api_router.include_router(chunk_references.router)
 api_router.include_router(data_sources.router)

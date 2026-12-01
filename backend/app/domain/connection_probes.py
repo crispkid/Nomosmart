@@ -59,7 +59,7 @@ PROBE_RERANK_TEXTS = ("The connection test checks that the rerank model answers.
 
 def _probe_model_invocation(model: AIModel, api_key: str | None, settings: Settings) -> tuple[dict | None, int | None]:
     try:
-        if model.model_type in {"Chat", "Judge"}:
+        if model.model_type in {"Chat", "Judge", "Tagging"}:  # Tagging: CHG-510 TAGM510-001
             from app.domain.ai_provider import probe_chat_invocation
             return probe_chat_invocation(model, settings), None
         if model.model_type == "Embedding":

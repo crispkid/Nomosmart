@@ -7,6 +7,8 @@ import { getProject, updateProject, type ApiError, type ProjectResponse } from "
 import { formatCount } from "@/lib/numberFormat";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import type { ImportPageDeps } from "./pageDeps";
+import { ProjectModelSettings } from "@/components/projectModels/ProjectModelSettings";
+import { ProjectPromptSettings } from "@/components/projectModels/ProjectPromptSettings";
 
 type ProjectSettingsPanelProps = Pick<ImportPageDeps, "apiFetch" | "format" | "locale" | "t"> & {
   project: ProjectResponse;
@@ -16,7 +18,7 @@ type ProjectSettingsPanelProps = Pick<ImportPageDeps, "apiFetch" | "format" | "l
 /**
  * CHG-495 M14: the project settings tab. Project Owners edit the name and description through the existing
  * `PUT /projects/{id}` (the backend still checks ownership); everyone else sees the same values read-only.
- * Models stay in System Management, so they are shown, not edited, here.
+ * CHG-510 PMOD510-001 / PRMT510-002: Project Owners also change the project's models and its own prompt layers here.
  */
 export function ProjectSettingsPanel({ apiFetch, format, locale, project, onSaved, t }: ProjectSettingsPanelProps) {
   const canEdit = project.is_owner;
@@ -81,6 +83,8 @@ export function ProjectSettingsPanel({ apiFetch, format, locale, project, onSave
           </dl>
         )}
       </section>
+      <ProjectModelSettings apiFetch={apiFetch} format={format} onSaved={onSaved} project={project} t={t} />
+      <ProjectPromptSettings apiFetch={apiFetch} format={format} project={project} t={t} />
       <section className="panel project-settings-section">
         <div className="panel-header"><h2>{t("projectSettingsOverviewTitle")}</h2></div>
         <dl className="project-settings-list">

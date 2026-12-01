@@ -16,7 +16,7 @@ from app.integrations.provider_http import ProviderRejectedError, ProviderUnavai
 from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel
-from app.domain.system_prompts import SystemPromptResolution, backend_default_prompt
+from app.domain.system_prompts import SystemPromptResolution, backend_default_prompt, no_answer_message
 
 
 PROMPT_VERSION = "rag-provider-v1"
@@ -71,7 +71,8 @@ def generate_rag_answer(
 ) -> AIProviderResult:
     resolved_prompt = system_prompt or backend_default_prompt("Chat")
     if not citations:
-        return _provider_result(answer="無法確認，找不到足夠依據。", token_usage=None, system_prompt=resolved_prompt)
+        # CHG-510 PRMT510-004: no model call; the reply follows the question's language.
+        return _provider_result(answer=no_answer_message(question), token_usage=None, system_prompt=resolved_prompt)
     if model is None:
         raise AppError("model_configuration_required", "An active Chat Model is required to generate an answer", status_code=409)
     prompt = _build_citation_bound_prompt(question, citations, resolved_prompt.content, history)
@@ -91,7 +92,7 @@ def stream_rag_answer(
     resolved_prompt = system_prompt or backend_default_prompt("Chat")
     if not citations:
         async def no_answer() -> AsyncIterator[AIProviderStreamChunk]:
-            yield AIProviderStreamChunk(text="無法確認，找不到足夠依據。")
+            yield AIProviderStreamChunk(text=no_answer_message(question))
 
         chunks = no_answer()
     else:
@@ -282,12 +283,12 @@ def generate_knowledge_tags(
     system_prompt: SystemPromptResolution | None = None,
     allow_empty: bool = False,
 ) -> AIProviderResult:
-    resolved_prompt = system_prompt or backend_default_prompt("Chat")
+    resolved_prompt = system_prompt or backend_default_prompt("Tagging")  # CHG-510 PRMT510-001
     trimmed = text.strip()
     if not trimmed:
         raise AppError("tagging_text_required", "Text is required for auto tagging", status_code=422)
     prompt = _build_tagging_prompt(trimmed, max_tags, resolved_prompt.content, allow_empty=allow_empty)
-    payload, answer_of, usage = _invoke_chat_provider(model, prompt, settings or get_settings(), unsupported="Chat Model provider is not supported for auto tagging")
+    payload, answer_of, usage = _invoke_chat_provider(model, prompt, settings or get_settings(), unsupported="Tagging Model provider is not supported for auto tagging")
     return _provider_result(answer=json.dumps(_parse_tag_result(answer_of(payload), allow_empty=allow_empty), ensure_ascii=False), token_usage=usage, system_prompt=resolved_prompt)
 
 
@@ -649,7 +650,16 @@ def _judge_result(content: str, token_usage: dict[str, Any] | None, system_promp
     try:
         parsed = json.loads(content)
     except json.JSONDecodeError as exc:
-        raise AppError("judge_response_invalid", "Judge Model response did not contain valid JSON", status_code=502) from exc
+        # CHG-510 D510-23: like tag parsing, accept one JSON object wrapped in a Markdown code fence or text.
+        match = re.search(r"\{[\s\S]*\}", content)
+        try:
+            parsed = json.loads(match.group(0)) if match else None
+        except json.JSONDecodeError:
+            parsed = None
+        if not isinstance(parsed, dict):
+            raise AppError("judge_response_invalid", "Judge Model response did not contain valid JSON", status_code=502) from exc
+    if not isinstance(parsed, dict):
+        raise AppError("judge_response_invalid", "Judge Model response did not contain valid JSON", status_code=502)
     try:
         score = max(0.0, min(float(parsed.get("score")), 1.0))
     except (TypeError, ValueError) as exc:

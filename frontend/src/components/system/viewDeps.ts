@@ -44,7 +44,9 @@ export type WorkspaceViewDeps = {
   promptBlocked: boolean;
   globalChatPrompt: PromptRow | undefined;
   globalJudgePrompt: PromptRow | undefined;
+  globalTaggingPrompt: PromptRow | undefined;
   modelSpecificPrompts: PromptRow[];
+  projectPrompts: PromptRow[];
   promptModelOptions: ModelRow[];
   canCreateRoles: boolean;
   canEditRoles: boolean;

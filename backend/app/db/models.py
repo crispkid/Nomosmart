@@ -185,6 +185,8 @@ class Project(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     llm_model_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"))
     embedding_model_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"))
     ocr_model_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"))
+    # CHG-510 TAGM510-002 (V071): project tagging model; NULL means the system default Tagging model.
+    tagging_model_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"))
     created_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id"))
     lock_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     work_generation: Mapped[int] = mapped_column(BigInteger, nullable=False, default=1, server_default=text("1"))
@@ -487,17 +489,23 @@ class AIModelUsageEvent(UUIDPrimaryKeyMixin, Base):
 class SystemPrompt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "system_prompts"
     __table_args__ = (
-        CheckConstraint("prompt_scope IN ('global', 'model')", name="system_prompts_scope_check"),
-        CheckConstraint("model_type IN ('Chat', 'Judge')", name="system_prompts_model_type_check"),
+        # CHG-510 PRMT510-008 (V071): Tagging prompts and project-scope prompts (Chat and Tagging only).
+        CheckConstraint("prompt_scope IN ('global', 'model', 'project')", name="system_prompts_scope_check"),
+        CheckConstraint("model_type IN ('Chat', 'Judge', 'Tagging')", name="system_prompts_model_type_check"),
         CheckConstraint(
-            "(prompt_scope = 'global' AND model_id IS NULL) OR (prompt_scope = 'model' AND model_id IS NOT NULL)",
+            "(prompt_scope = 'global' AND model_id IS NULL AND project_id IS NULL) OR "
+            "(prompt_scope = 'model' AND model_id IS NOT NULL AND project_id IS NULL) OR "
+            "(prompt_scope = 'project' AND project_id IS NOT NULL AND model_id IS NULL AND model_type IN ('Chat', 'Tagging'))",
             name="system_prompts_scope_model_check",
         ),
         UniqueConstraint("model_id", name="uq_system_prompts_model_id"),
+        Index("uq_system_prompts_project_type", "project_id", "model_type", unique=True,
+              postgresql_where=text("prompt_scope = 'project'")),
     )
     prompt_scope: Mapped[str] = mapped_column(String(16), nullable=False)
     model_type: Mapped[str] = mapped_column(String(32), nullable=False)
     model_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"))
+    project_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     current_version_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
     lock_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)

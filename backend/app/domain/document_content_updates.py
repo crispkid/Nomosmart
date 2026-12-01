@@ -637,13 +637,13 @@ def _prepare_chunks(session, settings, project, document, version, job):
 
 def _tag_chunks(session,settings,project,version,job,token):
     from app.domain.chunk_references import carry_chunk_references
-    from app.domain.extraction_pipeline import (_resolve_chat_tag_model,_generate_pipeline_tags,_tag_metadata,_result_tags,_attach_chunk_tag)
+    from app.domain.extraction_pipeline import (resolve_tagging_model,_generate_pipeline_tags,_tag_metadata,_result_tags,_attach_chunk_tag)
     from app.domain.system_prompts import resolve_system_prompt
     if not job.pending_markdown.strip() or not _pending_chunks(session,job):
         _checkpoint(session,job,document_tags=[],tagging_done=True)
         return
-    model = _resolve_chat_tag_model(session,project)
-    prompt = resolve_system_prompt(session,model=model,model_type="Chat")
+    model = resolve_tagging_model(session,project)  # CHG-510 TAGM510-003
+    prompt = resolve_system_prompt(session,model=model,model_type="Tagging",project_id=project.id)
     pipeline = session.get(PipelineRun,job.pipeline_run_id)
     if "document_tags" not in (job.checkpoint or {}):
         _fence(session,job.id,token,settings)

@@ -8,6 +8,8 @@ export type ProjectResponse = {
   llm_model_id: string | null;
   embedding_model_id: string | null;
   ocr_model_id: string | null;
+  /** CHG-510 TAGM510-002: null means the system default Tagging model. */
+  tagging_model_id?: string | null;
   model_configuration_state: "ready" | "incomplete";
   pdf_model_state: "configured" | "not_configured" | "invalid";
   lock_version: number;
@@ -32,7 +34,13 @@ export type ProjectOwnerSummary = { user_id: string; display_name: string };
 /** CHG-495 UIRD-API-002: `GET /projects/status-counts`. */
 export type ProjectStatusCounts = Record<"total" | ProjectDerivedStatus | "published_document_total", number>;
 /** `PUT /projects/{id}` (Project Owners): only the fields the settings tab edits. */
-export type ProjectUpdatePayload = { name?: string; description?: string | null; lock_version: number };
+export type ProjectUpdatePayload = {
+  name?: string; description?: string | null; lock_version: number;
+  /** CHG-510 PMOD510-001: Project Owners change the project's models. */
+  llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string; tagging_model_id?: string;
+  /** CHG-510 PMOD510-005 (D510-16): the impacts the user confirmed in the change dialog. */
+  impact_acknowledged?: boolean; acknowledged_impacts?: string[];
+};
 
 export type ProjectCapabilities = {
   can_publish?: boolean;
@@ -130,6 +138,7 @@ export type ProjectCreatePayload = {
   llm_model_id: string;
   embedding_model_id: string;
   ocr_model_id: string;
+  tagging_model_id: string;
   members?: { user_id: string; roles: string[] }[];
 };
 

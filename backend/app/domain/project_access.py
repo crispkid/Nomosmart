@@ -71,13 +71,19 @@ def resolve_project_models(
     llm_model_id: UUID | None,
     ocr_model_id: UUID | None,
     embedding_model_id: UUID | None,
-) -> tuple[UUID, UUID, UUID]:
-    """Resolve the required active project model set before any project writes."""
+    tagging_model_id: UUID | None,
+) -> tuple[UUID, UUID, UUID, UUID]:
+    """Resolve the required active project model set before any project writes.
+
+    CHG-510 TAGM510-002: the tagging model is required with the other three when a project is
+    created or its model settings change; existing projects keep NULL until then.
+    """
 
     requested_models = (
         ("chat", "Chat", llm_model_id),
         ("ocr", "OCR", ocr_model_id),
         ("embedding", "Embedding", embedding_model_id),
+        ("tagging", "Tagging", tagging_model_id),
     )
     resolved: dict[str, AIModel] = {}
     missing_model_types: list[str] = []
@@ -96,7 +102,7 @@ def resolve_project_models(
     if missing_model_types:
         raise AppError(
             "project_model_configuration_required",
-            "Active Chat, Embedding and native PDF OCR models are required",
+            "Active Chat, Embedding, Tagging and native PDF OCR models are required",
             status_code=422,
             details={"missing_model_types": missing_model_types},
         )
@@ -111,7 +117,12 @@ def resolve_project_models(
             details={"llm_model_id": str(chat_model.id), "embedding_model_id": str(embedding_model.id)},
         )
 
-    return chat_model.id, embedding_model.id, resolved["ocr"].id
+    return chat_model.id, embedding_model.id, resolved["ocr"].id, resolved["tagging"].id
+
+
+def chat_accepts_embedding(chat_model, embedding_model) -> bool:
+    """PMOD510-002: the pairing rule the project screens filter by (same as project_model_pair_required)."""
+    return _chat_accepts_embedding(chat_model, embedding_model)
 
 
 def _is_active_model(model, kind: str) -> bool:

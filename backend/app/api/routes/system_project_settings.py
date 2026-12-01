@@ -7,11 +7,11 @@ failure never undoes another (D486-10). The project settings page keeps its own 
 from __future__ import annotations
 
 from datetime import UTC, datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
@@ -20,6 +20,7 @@ from app.db.models import AIModel, Project, ProjectMember, ProjectOwner, User
 from app.db.session import get_db
 from app.domain.project_access import resolve_project_models
 from app.domain.project_members import validate_project_member_candidates
+from app.domain.project_model_changes import MODEL_FIELDS, model_change_audit
 from app.domain.retrieval_tuning import system_rerank_available
 from app.security.context import IdentityContext, get_identity_context
 from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
@@ -51,6 +52,7 @@ class ProjectSettingsItem(BaseModel):
     llm_model: ProjectSettingsModel | None = None
     embedding_model: ProjectSettingsModel | None = None
     ocr_model: ProjectSettingsModel | None = None
+    tagging_model: ProjectSettingsModel | None = None  # CHG-510 TAGM510-002; None = system default
     owners: list[ProjectSettingsMember] = Field(default_factory=list)
     member_count: int = 0
     rerank_enabled: bool = False
@@ -72,6 +74,10 @@ class ProjectSettingsBatch(BaseModel):
     llm_model_id: UUID | None = None
     embedding_model_id: UUID | None = None
     ocr_model_id: UUID | None = None
+    tagging_model_id: UUID | None = None  # CHG-510 TAGM510-002
+    # CHG-510 PMOD510-005 (D510-16): optional record that the administrator confirmed the listed impacts.
+    impact_acknowledged: bool | None = None
+    acknowledged_impacts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=20)
     user_id: UUID | None = None
     role: str | None = None
     rerank_enabled: bool | None = None
@@ -139,7 +145,7 @@ def batch_project_settings(payload: ProjectSettingsBatch, request: Request, cont
 
 def _validate_batch(session: Session, payload: ProjectSettingsBatch) -> None:
     if payload.action == "set_models":
-        if payload.llm_model_id is None and payload.embedding_model_id is None and payload.ocr_model_id is None:
+        if all(getattr(payload, field) is None for field in MODEL_FIELDS):
             raise AppError("project_model_required", "Choose at least one model to set", status_code=422)
     elif payload.action in ("put_member", "remove_member"):
         if payload.user_id is None:
@@ -175,24 +181,28 @@ def _apply(session: Session, payload: ProjectSettingsBatch, project_id: UUID, *,
 
 
 def _set_models(session: Session, project: Project, payload: ProjectSettingsBatch, *, actor: UUID, request_id: str | None) -> bool:
-    requested = {"llm_model_id": payload.llm_model_id, "embedding_model_id": payload.embedding_model_id, "ocr_model_id": payload.ocr_model_id}
+    requested = {field: getattr(payload, field) for field in MODEL_FIELDS}
     changes = {field: value for field, value in requested.items() if value is not None and getattr(project, field) != value}
     if not changes:
         return False
-    # Same rules as the project settings page: the resulting set of three models must be active and valid.
-    llm, embedding, ocr = resolve_project_models(
+    # Same rules as the project settings page: the resulting set of four models must be active and valid.
+    llm, embedding, ocr, tagging = resolve_project_models(
         session,
         llm_model_id=changes.get("llm_model_id", project.llm_model_id),
         embedding_model_id=changes.get("embedding_model_id", project.embedding_model_id),
         ocr_model_id=changes.get("ocr_model_id", project.ocr_model_id),
+        tagging_model_id=changes.get("tagging_model_id", project.tagging_model_id),
     )
-    resolved = {"llm_model_id": llm, "embedding_model_id": embedding, "ocr_model_id": ocr}
+    resolved = {"llm_model_id": llm, "embedding_model_id": embedding, "ocr_model_id": ocr, "tagging_model_id": tagging}
+    old_models = {field: getattr(project, field) for field in MODEL_FIELDS}
     old = {field: str(getattr(project, field)) if getattr(project, field) else None for field in changes}
     for field in changes:
         setattr(project, field, resolved[field])
     project.lock_version += 1
-    _audit(session, project.id, "project.update", {"fields": sorted(changes), "old": old,
-                                                   "new": {field: str(resolved[field]) for field in changes}}, actor, request_id)
+    summary = {"fields": sorted(changes), "old": old, "new": {field: str(resolved[field]) for field in changes}}
+    summary.update(model_change_audit(old_models, {field: resolved[field] for field in changes},
+                                      acknowledged=payload.impact_acknowledged, impacts=payload.acknowledged_impacts))
+    _audit(session, project.id, "project.update", summary, actor, request_id)
     return True
 
 
@@ -249,7 +259,7 @@ def _items(session: Session, projects: list[Project], *, with_members: bool) -> 
     if not projects:
         return []
     ids = [project.id for project in projects]
-    model_ids = {value for project in projects for value in (project.llm_model_id, project.embedding_model_id, project.ocr_model_id) if value}
+    model_ids = {value for project in projects for value in (project.llm_model_id, project.embedding_model_id, project.ocr_model_id, project.tagging_model_id) if value}
     models = {model.id: model for model in session.scalars(select(AIModel).where(AIModel.id.in_(model_ids)))} if model_ids else {}
     member_rows = session.execute(
         select(ProjectMember.project_id, ProjectMember.project_role, User.id, User.display_name, User.email)
@@ -280,7 +290,7 @@ def _items(session: Session, projects: list[Project], *, with_members: bool) -> 
         items.append(ProjectSettingsItem(
             id=project.id, name=project.name, status=project.status,
             llm_model=model_ref(project.llm_model_id), embedding_model=model_ref(project.embedding_model_id),
-            ocr_model=model_ref(project.ocr_model_id),
+            ocr_model=model_ref(project.ocr_model_id), tagging_model=model_ref(project.tagging_model_id),
             owners=[member for member in members if member.role == "owner"], member_count=len(members),
             rerank_enabled=project.rerank_enabled, members=members if with_members else None,
         ))

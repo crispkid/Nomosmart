@@ -85,7 +85,7 @@ export type OperationsStatusResponse = {
 export type AIModelResponse = {
   id: string;
   name: string;
-  model_type: "Chat" | "Embedding" | "OCR" | "Judge" | string;
+  model_type: "Chat" | "Embedding" | "OCR" | "Judge" | "Tagging" | string;
   provider: string;
   endpoint: string | null;
   api_key_configured: boolean;
@@ -123,9 +123,12 @@ type SystemPromptVersionResponse = {
 
 export type SystemPromptResponse = {
   id: string;
-  prompt_scope: "global" | "model";
-  model_type: "Chat" | "Judge";
+  prompt_scope: "global" | "model" | "project";
+  model_type: "Chat" | "Judge" | "Tagging";
   model_id: string | null;
+  /** CHG-510 PRMT510-002: set on project-scope prompts. */
+  project_id?: string | null;
+  project_name?: string | null;
   is_active: boolean;
   current_version_id: string | null;
   current_version_number: number | null;

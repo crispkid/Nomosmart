@@ -308,7 +308,7 @@ def run_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, cont
     provider_started = perf_counter()
     provider_result = None
     try:
-        provider_result = _generate_citation_bound_answer(session, payload.question, citations, chat_model, turn.history)
+        provider_result = _generate_citation_bound_answer(session, payload.question, citations, chat_model, turn.history, project_id=project.id)
         validate_citation_markers(provider_result.answer, len(citations))
     except AppError as exc:
         if chat_model is not None:
@@ -1734,6 +1734,7 @@ def _validation_execution_manifest(
         session,
         model=chat_model,
         model_type="Chat",
+        project_id=project.id,  # CHG-510 PRMT510-003
     )
     judge_prompt = (
         resolve_system_prompt(session, model=judge_model, model_type="Judge")

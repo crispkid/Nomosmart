@@ -10,9 +10,11 @@ import { SettingsCard } from "@/components/SettingsCard";
 import { useAuth } from "@/components/AuthProvider";
 import { StateBadge } from "@/components/system/SystemUi";
 import {
-  batchProjectSettings, getProjectSettings, listModels, listProjectSettings, listUsersPage,
-  type AIModelResponse, type ApiFetch, type ProjectSettingsBatch, type ProjectSettingsItem, type ProjectSettingsResult, type UserSummary
+  batchProjectSettings, getProjectModelChangeImpact, getProjectSettings, listModels, listProjectSettings, listUsersPage,
+  type AIModelResponse, type ApiFetch, type ProjectModelChangeImpactItem, type ProjectSettingsBatch, type ProjectSettingsItem, type ProjectSettingsResult, type UserSummary
 } from "@/lib/api";
+import { ModelChangeImpact, impactCodes } from "@/components/projectModels/ModelChangeImpact";
+import { compatibleEmbeddingModels, isUsableModel } from "@/lib/modelPairing";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
@@ -23,8 +25,10 @@ type Dialog = "models" | "put_member" | "remove_member" | null;
 const REASONS: Record<string, TranslationKey> = {
   project_archived: "projectSettingsReasonArchived", project_not_found: "projectSettingsReasonNotFound",
   last_project_owner: "projectSettingsReasonLastOwner", project_model_configuration_required: "projectSettingsReasonModels",
-  stale_project_version: "projectSettingsReasonChanged"
+  stale_project_version: "projectSettingsReasonChanged", project_model_pair_required: "projectSettingsReasonPair"
 };
+type ModelChoice = { llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string; tagging_model_id?: string };
+type ModelSubmit = ModelChoice & { impact_acknowledged: boolean; acknowledged_impacts: string[] };
 
 /** CHG-486 PSET486-001..006: every project's models, members and rerank switch, changed for one or many projects. */
 export function ProjectSettingsAdminPanel() {
@@ -99,6 +103,7 @@ export function ProjectSettingsAdminPanel() {
       { key: "chat", header: t("labelChat"), cell: row => modelName(row.llm_model) },
       { key: "embedding", header: "Embedding", cell: row => modelName(row.embedding_model) },
       { key: "ocr", header: t("labelPdfRecognition"), cell: row => modelName(row.ocr_model) },
+      { key: "tagging", header: t("labelTagging"), cell: row => row.tagging_model?.name ?? <span className="field-note">{t("projectSettingsTaggingDefault")}</span> },
       { key: "owners", header: t("projectSettingsOwners"), cell: row => <>{row.owners.map(owner => owner.display_name).join("、") || "-"}<small>{format("projectSettingsMemberCount", { count: row.member_count })}</small></> },
       { key: "rerank", header: t("projectSettingsRerank"), className: "approval-administration-nowrap", cell: row => <StateBadge tone={row.rerank_enabled ? "green" : "gray"}>{t(row.rerank_enabled ? "projectRerankOn" : "projectRerankOff")}</StateBadge> },
       { key: "members", headerLabel: t("systemActionsColumn"), className: "approval-administration-nowrap", cell: row => <button className="action-button secondary" type="button" onClick={() => void openDetail(row)}><UsersRound size={15} />{t("projectSettingsMembers")}</button> },
@@ -108,7 +113,7 @@ export function ProjectSettingsAdminPanel() {
       <span>{format("projectSettingsPage", { from: offset + 1, to: Math.min(offset + PAGE_SIZE, page.data.total), total: page.data.total })}</span>
       <button className="icon-button" type="button" aria-label={t("systemNextPage")} disabled={offset + PAGE_SIZE >= page.data.total} onClick={() => { setOffset(offset + PAGE_SIZE); setSelected([]); }}><ChevronRight size={16} /></button>
     </div> : null}
-    {dialog === "models" ? <ModelsDialog apiFetch={apiFetch} count={selected.length} busy={busy} onClose={() => setDialog(null)} onSubmit={models => void run({ action: "set_models", project_ids: selected, ...models })} /> : null}
+    {dialog === "models" ? <ModelsDialog apiFetch={apiFetch} projectIds={selected} busy={busy} onClose={() => setDialog(null)} onSubmit={models => void run({ action: "set_models", project_ids: selected, ...models })} /> : null}
     {dialog === "put_member" || dialog === "remove_member" ? <MemberDialog apiFetch={apiFetch} mode={dialog} count={selected.length} busy={busy} onClose={() => setDialog(null)}
       onSubmit={(userId, role) => void run(dialog === "put_member" ? { action: "put_member", project_ids: selected, user_id: userId, role: role! } : { action: "remove_member", project_ids: selected, user_id: userId })} /> : null}
     {detail ? <MembersDialog project={detail} onClose={() => setDetail(null)} /> : null}
@@ -125,28 +130,47 @@ export function ProjectSettingsResults({ results, names, onClose }: { results: P
   </FeedbackMessage>;
 }
 
-export function ModelsDialog({ apiFetch, count, busy, onClose, onSubmit }: { apiFetch: ApiFetch; count: number; busy: boolean; onClose: () => void; onSubmit: (models: { llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string }) => void }) {
+export function ModelsDialog({ apiFetch, projectIds, busy, onClose, onSubmit }: { apiFetch: ApiFetch; projectIds: string[]; busy: boolean; onClose: () => void; onSubmit: (models: ModelSubmit) => void }) {
   const { t, format } = useI18n();
-  const [choice, setChoice] = useState<{ llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string }>({});
+  const [choice, setChoice] = useState<ModelChoice>({});
+  // CHG-510 PMOD510-003: a second step lists the impacts and waits for "I understand".
+  const [impact, setImpact] = useState<{ items: ProjectModelChangeImpactItem[]; loading: boolean; error: string } | null>(null);
+  const [acknowledged, setAcknowledged] = useState(false);
   const readModels = useCallback((signal: AbortSignal) => listModels(apiFetch, undefined, signal), [apiFetch]);
   const models = useReadResource<AIModelResponse[]>(readModels, "project-settings-models", true);
-  const options = (type: string) => (models.data ?? []).filter(model => model.model_type === type && model.is_active);
-  const fields: { key: keyof typeof choice; type: string; label: TranslationKey | "Embedding" }[] = [
-    { key: "llm_model_id", type: "Chat", label: "labelChat" }, { key: "embedding_model_id", type: "Embedding", label: "Embedding" }, { key: "ocr_model_id", type: "OCR", label: "labelPdfRecognition" }];
+  const usable = (type: string) => (models.data ?? []).filter(model => model.model_type === type && isUsableModel(model));
+  // CHG-510 PMOD510-002: with a Chat model chosen, only the Embedding models it accepts are offered.
+  const chosenChat = usable("Chat").find(model => model.id === choice.llm_model_id) ?? null;
+  const options = (type: string) => type === "Embedding" ? compatibleEmbeddingModels(chosenChat, usable("Embedding")) : usable(type);
+  const fields: { key: keyof ModelChoice; type: string; label: TranslationKey | "Embedding" }[] = [
+    { key: "llm_model_id", type: "Chat", label: "labelChat" }, { key: "embedding_model_id", type: "Embedding", label: "Embedding" },
+    { key: "ocr_model_id", type: "OCR", label: "labelPdfRecognition" }, { key: "tagging_model_id", type: "Tagging", label: "labelTagging" }];
   const chosen = Object.values(choice).some(Boolean);
+  const embeddingInvalid = Boolean(choice.embedding_model_id && !options("Embedding").some(model => model.id === choice.embedding_model_id));
+  const selection = Object.fromEntries(Object.entries(choice).filter(([, value]) => value)) as ModelChoice;
+  async function review() {
+    setAcknowledged(false); setImpact({ items: [], loading: true, error: "" });
+    try { setImpact({ items: await getProjectModelChangeImpact(apiFetch, projectIds, selection), loading: false, error: "" }); }
+    catch (failure) { setImpact({ items: [], loading: false, error: operationalErrorMessage(failure, t, format, "projectSettingsActionFailed") }); }
+  }
   return <Modal aria-labelledby="project-settings-models-title" className="modal-panel modal-compact" onBackdropMouseDown={() => { if (!busy) onClose(); }} onEscape={() => { if (!busy) onClose(); }}>
-    <div className="modal-header"><div><p className="eyebrow">{format("projectSettingsSelected", { count })}</p><h2 id="project-settings-models-title">{t("projectSettingsSetModels")}</h2></div>
+    <div className="modal-header"><div><p className="eyebrow">{format("projectSettingsSelected", { count: projectIds.length })}</p><h2 id="project-settings-models-title">{t("projectSettingsSetModels")}</h2></div>
       <button aria-label={t("close")} className="icon-button" disabled={busy} onClick={onClose} type="button"><X size={18} /></button></div>
-    <form onSubmit={event => { event.preventDefault(); if (chosen) onSubmit(Object.fromEntries(Object.entries(choice).filter(([, value]) => value))); }}>
+    {impact ? <form onSubmit={event => { event.preventDefault(); if (acknowledged && !impact.loading && !impact.error) onSubmit({ ...selection, impact_acknowledged: true, acknowledged_impacts: impactCodes(impact.items) }); }}>
+      <ModelChangeImpact items={impact.items} loading={impact.loading} error={impact.error} acknowledged={acknowledged} onAcknowledge={setAcknowledged} />
+      <div className="modal-actions"><button className="action-button secondary" disabled={busy} onClick={() => setImpact(null)} type="button">{t("modelImpactBack")}</button>
+        <button className="action-button" disabled={busy || impact.loading || Boolean(impact.error) || !acknowledged} type="submit">{busy ? t("loadingData") : t("projectSettingsApply")}</button></div>
+    </form> : <form onSubmit={event => { event.preventDefault(); if (chosen && !embeddingInvalid) void review(); }}>
       <p className="field-note">{t("projectSettingsModelsHelp")}</p>
       {fields.map(field => <label className="field-stack" key={field.key}><span>{field.label === "Embedding" ? "Embedding" : t(field.label)}</span>
         <DropdownSelect disabled={busy || models.status === "loading"} value={choice[field.key] ?? ""} onChange={event => setChoice(current => ({ ...current, [field.key]: event.target.value || undefined }))}>
           <option value="">{t("projectSettingsKeepModel")}</option>{options(field.type).map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
         </DropdownSelect></label>)}
-      {choice.embedding_model_id ? <FeedbackMessage tone="warning">{t("projectSettingsEmbeddingWarning")}</FeedbackMessage> : null}
+      {chosenChat ? <p className="field-note">{t("projectSettingsEmbeddingFiltered")}</p> : null}
+      {embeddingInvalid ? <FeedbackMessage tone="warning">{t("projectModelsEmbeddingIncompatible")}</FeedbackMessage> : null}
       <div className="modal-actions"><button className="action-button secondary" disabled={busy} onClick={onClose} type="button">{t("cancel")}</button>
-        <button className="action-button" disabled={busy || !chosen} type="submit">{busy ? t("loadingData") : t("projectSettingsApply")}</button></div>
-    </form>
+        <button className="action-button" disabled={busy || !chosen || embeddingInvalid} type="submit">{t("modelImpactReview")}</button></div>
+    </form>}
   </Modal>;
 }
 

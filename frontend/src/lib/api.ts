@@ -80,3 +80,11 @@ export {
 } from "./apiClient/systemRequests";
 export type { ProjectRetrievalSettings } from "./apiClient/projectRequests";
 export type { ApprovalAdministrationTask, ApprovalAdministrationPerson, ProjectSettingsItem, ProjectSettingsPage, ProjectSettingsBatch, ProjectSettingsResult, ProjectSettingsPerson } from "./apiClient/systemRequests";
+export {
+  previewSystemPrompt, trialSystemPrompt, listProjectPrompts, saveProjectPrompt, activateProjectPrompt, deactivateProjectPrompt,
+  previewProjectPrompt, trialProjectPrompt, getProjectModelChangeImpact
+} from "./apiClient/promptRequests";
+export type {
+  PromptModelType, PromptDraftScope, PromptPreviewRequest, PromptTrialRequest, PromptPreviewLayer, PromptPreviewResponse,
+  PromptTrialResponse, ProjectModelChangeImpactItem, ProjectModelSelection
+} from "./apiClient/promptRequests";

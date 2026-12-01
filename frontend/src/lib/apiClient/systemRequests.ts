@@ -137,11 +137,14 @@ export type ProjectSettingsPerson = { user_id: string; display_name: string; ema
 export type ProjectSettingsItem = {
   id: string; name: string; status: string;
   llm_model: { id: string; name: string } | null; embedding_model: { id: string; name: string } | null; ocr_model: { id: string; name: string } | null;
+  /** CHG-510 TAGM510-002: null means the system default Tagging model. */
+  tagging_model?: { id: string; name: string } | null;
   owners: ProjectSettingsPerson[]; member_count: number; rerank_enabled: boolean; members: ProjectSettingsPerson[] | null;
 };
 export type ProjectSettingsPage = { items: ProjectSettingsItem[]; total: number; offset: number; limit: number; rerank_available: boolean; rerank_enabled_count: number };
 export type ProjectSettingsBatch =
-  | { action: "set_models"; project_ids: string[]; llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string }
+  | { action: "set_models"; project_ids: string[]; llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string; tagging_model_id?: string;
+      /** CHG-510 PMOD510-005 (D510-16) */ impact_acknowledged?: boolean; acknowledged_impacts?: string[] }
   | { action: "put_member"; project_ids: string[]; user_id: string; role: string }
   | { action: "remove_member"; project_ids: string[]; user_id: string }
   | { action: "set_rerank"; project_ids: string[]; rerank_enabled: boolean };
