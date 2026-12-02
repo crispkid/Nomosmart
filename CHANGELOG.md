@@ -86,6 +86,7 @@ before upgrading: after the upgrade only system-admin keeps system management ac
 - Testing a Gemini model with a wrong API key now reports an authentication failure instead of a
   connection failure.
 - The frontend image installs OpenSSL 3.5.10 (`openssl`, `libssl3`, `libcrypto3` 3.5.10-r0); the previous pinned version is no longer available from Alpine.
+- The frontend image installs BusyBox 1.37.0-r32 (`busybox`, `busybox-binsh`, `ssl_client`).
 - A Judge model reply wrapped in a Markdown code block is read correctly.
 - Switching the interface language no longer adds stray text to an error message that names projects
   or documents.

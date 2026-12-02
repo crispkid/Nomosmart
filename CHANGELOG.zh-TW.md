@@ -56,6 +56,7 @@
 
 - 用錯誤的 API 金鑰測試 Gemini 模型時，現在會顯示驗證失敗，而不是連線失敗。
 - 前端映像改裝 OpenSSL 3.5.10（`openssl`、`libssl3`、`libcrypto3` 3.5.10-r0）；先前指定的版本已從 Alpine 下架。
+- 前端映像改裝 BusyBox 1.37.0-r32（`busybox`、`busybox-binsh`、`ssl_client`）。
 - 評分模型的回覆包在 Markdown 程式碼區塊時，也能正確讀取。
 - 切換介面語言時，列出專案或文件名稱的錯誤訊息不會再多出奇怪的文字。
 
