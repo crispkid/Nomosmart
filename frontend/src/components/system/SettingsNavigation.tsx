@@ -39,6 +39,8 @@ const sectionIcons: Record<SettingsPosition["section"], LucideIcon> = {
 
 type SettingsNavigationProps = {
   activeSection: SettingsPosition["section"];
+  /** CHG-513 SYSPERM513-003: only sections the user may view are listed and searched. */
+  visibleSections?: readonly SettingsPosition["section"][];
   leaveOpen: boolean;
   narrow: boolean;
   navOpen: boolean;
@@ -51,18 +53,19 @@ type SettingsNavigationProps = {
 };
 
 /** Settings category list and panel search for the system workspace (OPT424-038). */
-export function SettingsNavigation({ activeSection, leaveOpen, narrow, navOpen, navigateSettings, navigationRef, setNavOpen, setSettingsSearch, settingsSearch, t }: SettingsNavigationProps) {
+export function SettingsNavigation({ activeSection, visibleSections, leaveOpen, narrow, navOpen, navigateSettings, navigationRef, setNavOpen, setSettingsSearch, settingsSearch, t }: SettingsNavigationProps) {
+  const sections = visibleSections ? settingsSections.filter(section => visibleSections.includes(section.id)) : settingsSections;
   const searchText = (section: (typeof settingsSections)[number], panel: string) => [section.labelKey, settingsPanelLabels[panel], settingsPanelHelp[panel] || settingsPanelLabels[panel], ...(settingsSearchFields[panel] || [])].map(key => t(key)).join(" ").toLocaleLowerCase();
   return <>
     {narrow && navOpen ? <div className="settings-nav-backdrop" onClick={() => setNavOpen(false)} /> : null}
     <aside id="settings-navigation" ref={navigationRef} inert={leaveOpen} role={narrow && navOpen && !leaveOpen ? "dialog" : undefined} aria-modal={narrow && navOpen && !leaveOpen ? true : undefined} aria-label={t("settingsCategories")} className={`settings-navigation${navOpen ? " is-open" : ""}`}>
       <div className="settings-nav-heading"><strong>{t("settingsCategories")}</strong><button className="icon-button settings-menu-close" aria-label={t("close")} onClick={() => setNavOpen(false)} type="button"><X size={18} /></button></div>
       <label className="settings-search"><Search size={16} /><input type="search" value={settingsSearch} aria-label={t("settingsSearch")} placeholder={t("settingsSearch")} onChange={event => setSettingsSearch(event.target.value)} /></label>
-      <nav aria-label={t("settingsCategories")}>{settingsSections.map(section => {
+      <nav aria-label={t("settingsCategories")}>{sections.map(section => {
         const Icon = sectionIcons[section.id];
         return <button type="button" key={section.id} aria-current={activeSection === section.id ? "page" : undefined} onClick={() => navigateSettings({ section: section.id, panel: section.panels[0] })}><Icon aria-hidden="true" size={16} /><span>{t(section.labelKey)}</span></button>;
       })}</nav>
-      {settingsSearch.trim() ? <div className="settings-search-results" aria-live="polite">{settingsSections.flatMap(section => section.panels.map(panel => ({ section, panel, label: t(settingsPanelLabels[panel]) }))).filter(item => searchText(item.section, item.panel).includes(settingsSearch.trim().toLocaleLowerCase())).map(item => <button type="button" key={item.panel} onClick={() => { navigateSettings({ section: item.section.id, panel: item.panel }); }}><span>{t(item.section.labelKey)}</span><strong>{item.label}</strong></button>)}{!settingsSections.some(section => section.panels.some(panel => searchText(section, panel).includes(settingsSearch.trim().toLocaleLowerCase()))) ? <p>{t("settingsSearchEmpty")}</p> : null}</div> : null}
+      {settingsSearch.trim() ? <div className="settings-search-results" aria-live="polite">{sections.flatMap(section => section.panels.map(panel => ({ section, panel, label: t(settingsPanelLabels[panel]) }))).filter(item => searchText(item.section, item.panel).includes(settingsSearch.trim().toLocaleLowerCase())).map(item => <button type="button" key={item.panel} onClick={() => { navigateSettings({ section: item.section.id, panel: item.panel }); }}><span>{t(item.section.labelKey)}</span><strong>{item.label}</strong></button>)}{!sections.some(section => section.panels.some(panel => searchText(section, panel).includes(settingsSearch.trim().toLocaleLowerCase()))) ? <p>{t("settingsSearchEmpty")}</p> : null}</div> : null}
     </aside>
   </>;
 }

@@ -11,23 +11,43 @@ from app.core.errors import AppError
 from app.db.models import ExternalGroup, ExternalGroupRoleMapping, Role, RolePermission, RoleUser, User
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import APPROVAL_ADMINISTRATION, APPROVAL_MODULE, MANAGED_PERMISSION_ACTIONS, MENU_KNOWLEDGE_PROJECTS, MENU_MODULE, MENU_REPORTS, MENU_SYSTEM_MANAGEMENT, PROJECT_ARCHIVE, PROJECT_MODULE, REPORT_MODEL_REPORT, REPORT_MODULE, PermissionAction, require_menu_permission
+from app.security.effective_permissions import is_system_admin_role, user_is_system_admin
+from app.security.permissions import MANAGED_PERMISSION_ACTIONS, RETIRED_PERMISSIONS, SYSTEM_PEOPLE, PermissionAction, PermissionGrant, full_managed_grants, grants_within, require_system_permission
 from app.services.audit import add_audit
 from app.services.role_memberships import acquire_identity_membership_lock, reconcile_external_role_memberships
 
 
 router = APIRouter(prefix="/roles", tags=["roles"])
-MENU_MATRIX_FUNCTIONS = frozenset({MENU_KNOWLEDGE_PROJECTS, MENU_REPORTS, MENU_SYSTEM_MANAGEMENT})
-MANAGED_MATRIX_KEYS = frozenset((*((MENU_MODULE, function_name) for function_name in MENU_MATRIX_FUNCTIONS), (PROJECT_MODULE, PROJECT_ARCHIVE), (REPORT_MODULE, REPORT_MODEL_REPORT), (APPROVAL_MODULE, APPROVAL_ADMINISTRATION)))
+MANAGED_MATRIX_KEYS = frozenset(MANAGED_PERMISSION_ACTIONS)
 
 
 def _managed_permission_filter():
-    return or_(
-        and_(RolePermission.module_name == MENU_MODULE, RolePermission.function_name.in_(MENU_MATRIX_FUNCTIONS)),
-        and_(RolePermission.module_name == PROJECT_MODULE, RolePermission.function_name == PROJECT_ARCHIVE),
-        and_(RolePermission.module_name == REPORT_MODULE, RolePermission.function_name == REPORT_MODEL_REPORT),
-        and_(RolePermission.module_name == APPROVAL_MODULE, RolePermission.function_name == APPROVAL_ADMINISTRATION),
+    # CHG-513 D513-02: the retired SystemManagement row is outside the managed matrix and is never replaced or deleted.
+    return or_(*(and_(RolePermission.module_name == module_name, RolePermission.function_name == function_name) for module_name, function_name in MANAGED_MATRIX_KEYS))
+
+
+def _configured_grants(session: Session, role: Role) -> tuple[PermissionGrant, ...]:
+    """What the role would grant when active (used before enabling, mapping or adding members)."""
+    if is_system_admin_role(role):
+        return full_managed_grants()
+    rows = session.scalars(select(RolePermission).where(RolePermission.role_id == role.id))
+    return tuple(
+        PermissionGrant(row.module_name, row.function_name, row.can_view, row.can_create, row.can_edit, row.can_delete, row.can_execute)
+        for row in rows
+        if (row.module_name, row.function_name) not in RETIRED_PERMISSIONS
     )
+
+
+def _require_role_within_actor(session: Session, role: Role, context: IdentityContext, request: Request, operation: str) -> None:
+    """CHG-513 SYSPERM513-005: only system-admin members may change a role that grants more than they hold."""
+    if user_is_system_admin(session, context.user_id):
+        return
+    if not is_system_admin_role(role) and grants_within(_configured_grants(session, role), context.grants):
+        return
+    session.rollback()
+    add_audit(session, actor_user_id=context.user_id, action=f"{operation}.denied", resource_type="role", resource_id=role.id, result="denied", request_id=request.state.request_id, summary={"reason": "role_exceeds_actor_permissions"})
+    session.commit()
+    raise AppError("role_exceeds_actor_permissions", "The role grants more than your own permissions", status_code=403)
 
 
 @router.get("", response_model=list[RoleResponse])
@@ -40,7 +60,7 @@ def list_roles(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> list[Role]:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
     statement = select(Role).where(Role.deleted_at.is_(None))
     if q and q.strip():
         value = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -53,7 +73,7 @@ def list_roles(
 
 @router.get("/{role_id}", response_model=RoleResponse)
 def get_role(role_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> Role:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
     role = session.get(Role, role_id)
     if role is None or role.deleted_at is not None:
         raise AppError("role_not_found", "Role was not found", status_code=404)
@@ -67,7 +87,7 @@ def create_role(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> Role:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.CREATE)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.CREATE)
     if session.scalar(select(Role.id).where(Role.name == payload.name, Role.deleted_at.is_(None))):
         raise AppError("role_name_conflict", "Role name already exists", status_code=409)
     role = Role(name=payload.name, description=payload.description, is_active=True, is_system=False)
@@ -91,7 +111,7 @@ def update_role(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> Role:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.EDIT)
     requested_fields = payload.model_fields_set - {"lock_version"}
     lifecycle_change = "is_active" in requested_fields
     if not requested_fields:
@@ -111,6 +131,7 @@ def update_role(
         raise AppError("system_role_protected", "The system-admin role name and active state are protected", status_code=409)
 
     if lifecycle_change:
+        _require_role_within_actor(session, role, context, request, "role.lifecycle")
         next_active = bool(payload.is_active)
         if next_active == role.is_active:
             raise AppError("role_state_unchanged", "Role is already in the requested state", status_code=409)
@@ -165,13 +186,14 @@ def delete_role(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> Role:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.DELETE)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.DELETE)
     acquire_identity_membership_lock(session)
     role = session.scalar(select(Role).where(Role.id == role_id, Role.deleted_at.is_(None)).with_for_update())
     if role is None:
         raise AppError("role_not_found", "Role was not found", status_code=404)
     if role.is_system:
         raise AppError("system_role_protected", "System roles cannot be deleted", status_code=409)
+    _require_role_within_actor(session, role, context, request, "role.delete")
     if confirmation_name != role.name:
         raise AppError("role_confirmation_mismatch", "Confirmation name does not match the role", status_code=422)
     if role.lock_version != lock_version:
@@ -200,7 +222,7 @@ def set_external_group_mapping(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> RoleExternalGroupMappingResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.EDIT)
     acquire_identity_membership_lock(session)
     role = session.scalar(select(Role).where(Role.id == role_id, Role.deleted_at.is_(None)).with_for_update())
     if role is None:
@@ -209,6 +231,7 @@ def set_external_group_mapping(
         raise AppError("inactive_role_read_only", "Inactive roles are read-only", status_code=409)
     if role.lock_version != payload.lock_version:
         raise AppError("stale_role_version", "Role was changed by another request", status_code=409)
+    _require_role_within_actor(session, role, context, request, "role.external_group_mapping")
 
     current = session.scalar(select(ExternalGroupRoleMapping).where(ExternalGroupRoleMapping.role_id == role.id).with_for_update())
     previous_group_id = current.external_group_id if current is not None else None
@@ -275,10 +298,13 @@ def get_permissions(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> PermissionMatrixResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
     role = session.scalar(select(Role).where(Role.id == role_id, Role.deleted_at.is_(None)))
     if role is None:
         raise AppError("role_not_found", "Role was not found", status_code=404)
+    if is_system_admin_role(role):
+        # CHG-513 SYSPERM513-004: the system-admin matrix is fixed to every managed permission.
+        return PermissionMatrixResponse(lock_version=role.lock_version, fixed=True, permissions=[_grant_value(grant) for grant in full_managed_grants()])
     rows = list(
         session.scalars(
             select(RolePermission)
@@ -297,10 +323,16 @@ def replace_permissions(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> PermissionMatrixResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.EDIT)
+    if not user_is_system_admin(session, context.user_id):
+        add_audit(session, actor_user_id=context.user_id, action="role.permissions.replace.denied", resource_type="role", resource_id=role_id, result="denied", request_id=request.state.request_id, summary={"reason": "permission_matrix_admin_only"})
+        session.commit()
+        raise AppError("permission_matrix_admin_only", "Only system-admin members can change permissions", status_code=403)
     role = session.scalar(select(Role).where(Role.id == role_id, Role.deleted_at.is_(None)).with_for_update())
     if role is None:
         raise AppError("role_not_found", "Role was not found", status_code=404)
+    if is_system_admin_role(role):
+        raise AppError("system_admin_matrix_fixed", "The system-admin role always holds every permission", status_code=422)
     if role.lock_version != payload.lock_version:
         raise AppError("stale_role_version", "Role was changed by another request", status_code=409)
     if not role.is_active:
@@ -325,7 +357,7 @@ def get_role_users(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> RoleUsersResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
     role = session.scalar(select(Role).where(Role.id == role_id, Role.deleted_at.is_(None)))
     if role is None:
         raise AppError("role_not_found", "Role was not found", status_code=404)
@@ -341,7 +373,7 @@ def replace_manual_role_users(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> RoleUsersResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.EDIT)
     role = session.scalar(select(Role).where(Role.id == role_id, Role.deleted_at.is_(None)).with_for_update())
     if role is None:
         raise AppError("role_not_found", "Role was not found", status_code=404)
@@ -349,6 +381,7 @@ def replace_manual_role_users(
         raise AppError("stale_role_version", "Role was changed by another request", status_code=409)
     if not role.is_active:
         raise AppError("inactive_role_read_only", "Inactive roles are read-only", status_code=409)
+    _require_role_within_actor(session, role, context, request, "role.users.replace")
     user_ids = set(payload.user_ids)
     if user_ids:
         active_ids = set(session.scalars(select(User.id).where(User.id.in_(user_ids), User.is_active.is_(True))).all())
@@ -392,3 +425,7 @@ def _normalized_managed_permission(item: PermissionValue) -> dict[str, object]:
         "can_delete": item.can_delete if PermissionAction.DELETE in allowed_actions else False,
         "can_execute": item.can_execute if PermissionAction.EXECUTE in allowed_actions else False,
     }
+
+
+def _grant_value(grant: PermissionGrant) -> PermissionValue:
+    return PermissionValue(module_name=grant.module_name, function_name=grant.function_name, can_view=grant.can_view, can_create=grant.can_create, can_edit=grant.can_edit, can_delete=grant.can_delete, can_execute=grant.can_execute)

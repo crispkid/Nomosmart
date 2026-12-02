@@ -35,8 +35,8 @@ type ModelSubmit = ModelChoice & { impact_acknowledged: boolean; acknowledged_im
 export function ProjectSettingsAdminPanel() {
   const { apiFetch, can } = useAuth();
   const { t, format } = useI18n();
-  const allowed = can("Menu", "SystemManagement", "view");
-  const editable = can("Menu", "SystemManagement", "edit");
+  const allowed = can("System", "ProjectSettings", "view"); // CHG-513
+  const editable = can("System", "ProjectSettings", "edit");
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState<"active" | "archived">("active");

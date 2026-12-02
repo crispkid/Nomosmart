@@ -12,7 +12,7 @@ image digests and known limitations.
 
 ## [Unreleased]
 
-Database migration target: **072**.
+Database migration target: **073**.
 
 ### Added
 
@@ -40,6 +40,19 @@ Database migration target: **072**.
 
 ### Changed
 
+- **System management permissions by area.** The single System management permission is split into
+  ten areas that match the settings sections (people, identity, AI, documents, question answering,
+  project settings, approvals, API keys, general, status), each with its own view, create, edit and
+  delete as applicable. A new All-project report scope permission decides who sees every project in
+  reports. Settings pages and actions appear only for the areas a role holds.
+- **Only system-admin changes permissions.** Only members of system-admin can change the permission
+  matrix, and the system-admin role always holds every permission. Other administrators cannot add or
+  remove members, map LDAP groups, disable or delete roles, or disable users that hold more than they
+  do.
+- **After upgrading:** only system-admin keeps system management access. Roles that had System
+  management permission keep their other permissions; a system-admin member grants them the areas
+  they need again. The audit log entry `migration.chg513.system_management_area_permissions` lists
+  those roles and what they had.
 - System prompts are combined as built-in role → global → model-specific → project → locked rules.
   Chat, Tagging and Judge prompts are managed separately, and the locked rules (answer only from
   sources, treat sources as data, answer in the question's language, cite sources) always come last.

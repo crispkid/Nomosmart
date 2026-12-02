@@ -28,8 +28,8 @@ import { useReadResource } from "@/lib/useReadResource";
 export function EmbeddingChangePanel() {
   const { apiFetch, can } = useAuth();
   const { t, format } = useI18n();
-  const allowed = can("Menu", "SystemManagement", "view");
-  const editable = can("Menu", "SystemManagement", "edit");
+  const allowed = can("System", "ProjectSettings", "view"); // CHG-513
+  const editable = can("System", "ProjectSettings", "edit");
   const [target, setTarget] = useState<EmbeddingChangeProject | null>(null);
   const [notice, setNotice] = useState("");
   const read = useCallback((signal: AbortSignal) => getEmbeddingChangeOverview(apiFetch, signal), [apiFetch]);

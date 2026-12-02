@@ -50,6 +50,11 @@ export const settingsSections = [
   { id: "status", labelKey: "settingsStatus", panels: ["runtime", "dependencies", "providers", "errors"] }
 ] as const;
 type SettingsSection = (typeof settingsSections)[number]["id"];
+/** CHG-513 SYSPERM513-001: the permission row (module "System") that governs each settings section. */
+export const settingsSectionAreas: Record<SettingsSection, string> = {
+  people: "People", identity: "Identity", ai: "AI", documents: "Documents", question_answering: "QuestionAnswering",
+  projects: "ProjectSettings", approvals: "Approvals", apiKeys: "ApiKeys", general: "General", status: "Status"
+};
 export type SettingsPosition = { section: SettingsSection; panel: string };
 export const legacySettingsPositions: Record<SystemTabId, SettingsPosition> = {
   users: { section: "people", panel: "users" }, roles: { section: "people", panel: "roles" },

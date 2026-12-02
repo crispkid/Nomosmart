@@ -30,12 +30,16 @@ export type CurrentUser = {
   groups: string[];
   permissions: PermissionGrant[];
   visible_project_ids: string[];
+  /** CHG-513 SYSPERM513-004: only system-admin members may change role permissions. */
+  is_system_admin?: boolean;
 };
 
 export type ApiError = Error & { status: number; code: string; details?: unknown; requestId?: string };
 export type ApiFetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 export function can(grants: PermissionGrant[], moduleName: string, functionName: string, action: PermissionAction): boolean {
+  // CHG-513 SYSPERM513-003: system management opens with any area's view; the old single row is retired.
+  if (moduleName === "Menu" && functionName === "SystemManagement") return action === "view" && canAnyView(grants, "System");
   const key = `can_${action}` as const;
   return grants.some((grant) => grant.module_name === moduleName && grant.function_name === functionName && grant[key]);
 }

@@ -251,9 +251,9 @@ worker:
     limits: {cpu: "1", memory: 1Gi}
 
 migration:
-  # Migration target from deploy/migrations/release-contract.json (072 since CHG-511).
-  requiredVersion: "072"
-  requiredChecksum: "-813541370"
+  # Migration target from deploy/migrations/release-contract.json (073 since CHG-513).
+  requiredVersion: "073"
+  requiredChecksum: "687916044"
   baselineChecksum: ""
   checkTimeoutSeconds: 10
   jdbcUrl: ""

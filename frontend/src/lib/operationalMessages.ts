@@ -119,6 +119,11 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   embedding_change_single_project_only: "projectSettingsEmbeddingElsewhere",
   embedding_model_unchanged: "embeddingChangeUnchanged",
   project_embedding_rebuild_running: "rebuildLockTitle",
+  // CHG-513 SYSPERM513-004/005
+  permission_matrix_admin_only: "permissionMatrixAdminOnly",
+  system_admin_matrix_fixed: "systemAdminMatrixFixed",
+  role_exceeds_actor_permissions: "roleExceedsActorPermissions",
+  user_exceeds_actor_permissions: "userExceedsActorPermissions",
   project_name_required: "projectsNameRequired",
   project_not_found: "apiNotFound",
   project_owner_required: "apiForbidden",

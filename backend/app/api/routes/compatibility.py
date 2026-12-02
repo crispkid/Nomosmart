@@ -36,7 +36,7 @@ from app.domain.graph_sync_jobs import enqueue_graph_sync
 from app.domain.review_publish import restore_cancelled_review_pipeline
 from app.domain.public_api_controls import begin_idempotent_operation, complete_idempotent_operation
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
+from app.security.permissions import SYSTEM_STATUS, PermissionAction, require_system_permission
 from app.security.project_roles import PROJECT_EDITOR_ROLES, PROJECT_OWNER_ROLES, require_project_role
 from app.services.audit import add_audit
 
@@ -424,7 +424,7 @@ def list_audit_logs(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> AuditLogPage:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_STATUS, PermissionAction.VIEW)
     filter_hash = cursor_filter_hash(
         {
             "action": action,

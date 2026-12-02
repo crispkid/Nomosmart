@@ -19,6 +19,7 @@ from app.db.session import get_db
 from app.integrations.ldap_directory import LdapDirectory
 from app.security.auth_configuration import configuration, current_setting, read_secret
 from app.security.context import IdentityContext, get_identity_context
+from app.security.effective_permissions import user_is_system_admin
 from app.security.oidc_protocol import consume_flow, discard_failed_flow, resolve_oidc_user, safe_return_path, start_flow
 from app.security.session_auth import SESSION_COOKIE, FLOW_COOKIE, csrf_token, digest, issue_session, require_origin, require_session, revoke_session, session_expiration
 from app.services.audit import add_audit
@@ -176,7 +177,7 @@ def current_user(request: Request, response: Response, context: IdentityContext 
     user = session.get(User, context.user_id)
     row = request.state.auth_session
     response.headers["Cache-Control"] = "no-store"
-    return {"user_id": str(user.id), "subject": str(user.id), "employee_id": user.employee_id, "email": user.email, "given_name": user.given_name, "family_name": user.family_name, "display_name": user.display_name, "department": user.department, "groups": list(context.principal.groups), "permissions": [{"module_name": grant.module_name, "function_name": grant.function_name, "can_view": grant.can_view, "can_create": grant.can_create, "can_edit": grant.can_edit, "can_delete": grant.can_delete, "can_execute": grant.can_execute} for grant in context.grants], "visible_project_ids": [str(value) for value in sorted(context.visible_project_ids, key=str)], "mode": row.login_method, "csrf_token": csrf_token(request.cookies[SESSION_COOKIE]), "idle_expires_at": session_expiration(row, request.app.state.settings.auth_session_idle_seconds).isoformat()}
+    return {"user_id": str(user.id), "subject": str(user.id), "employee_id": user.employee_id, "email": user.email, "given_name": user.given_name, "family_name": user.family_name, "display_name": user.display_name, "department": user.department, "groups": list(context.principal.groups), "permissions": [{"module_name": grant.module_name, "function_name": grant.function_name, "can_view": grant.can_view, "can_create": grant.can_create, "can_edit": grant.can_edit, "can_delete": grant.can_delete, "can_execute": grant.can_execute} for grant in context.grants], "visible_project_ids": [str(value) for value in sorted(context.visible_project_ids, key=str)], "is_system_admin": user_is_system_admin(session, user.id), "mode": row.login_method, "csrf_token": csrf_token(request.cookies[SESSION_COOKIE]), "idle_expires_at": session_expiration(row, request.app.state.settings.auth_session_idle_seconds).isoformat()}
 
 
 @router.post("/activity")
