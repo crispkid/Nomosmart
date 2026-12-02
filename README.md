@@ -16,11 +16,13 @@ It is built for teams that need control over what becomes official knowledge: ed
 - **Import**: PDF, UTF-8 TXT and Markdown files, plus S3 and HTTP API data sources. Files whose content is already in the project are skipped by default.
 - **PDF recognition**: original PDFs are sent to a configured LLM document model that returns Markdown; TXT and Markdown are read directly.
 - **Four-station extraction**: full text, chunks, tags and references, and embeddings. Editors confirm every station, can go back, and keep unchanged work.
+- **Models and prompts**: separate Chat, Embedding, document recognition and Tagging models per project, chosen from compatible pairs. Prompts are layered (built-in, global, model, project, locked rules) and can be previewed and tried before saving. Changing a project's Embedding model rebuilds its vectors with a progress view.
 - **References between documents**: citations and "this rule replaces X" statements are detected, can be corrected, and appear in the knowledge graph.
 - **Review and publishing**: submit, return and publish under project permissions. Approvals are due 48 hours after submission and can be compared with the previously published version; the full review history is kept.
 - **Search and answers**: keyword, vector and hybrid search, knowledge graphs, and answers with source citations. Retrieval depth (Top K / Top P) and an optional reranker model are configurable.
 - **Answer testing**: single- or multi-turn chat tests and CSV batch validation with Judge scoring.
 - **Integration API**: an Open Responses compatible API with API keys scoped to projects.
+- **Permissions**: system roles are granted by settings area (people, identity, AI, documents, question answering, project settings, approvals, API keys, general, status, project roles); only system-admin changes permissions. Project members get role templates that switch ten project operations on or off.
 - **Administration**: directories, roles, each user's last sign-in, models, usage, API clients, reports (including the positive share of Public API feedback), audit records and per-project settings.
 
 ## Screenshots
@@ -32,6 +34,10 @@ Station 3 of knowledge extraction: chunks on the left, tags and references on th
 Chat test on published knowledge: the answer cites the source chunk and its section.
 
 ![Chat test with an answer and its source citation](docs/images/chat-test-en.png)
+
+Project role templates in System Management: each template switches project operations on or off for the members who get it.
+
+![Project role templates with their allowed operations and usage](docs/images/project-roles-en.png)
 
 ## Architecture
 

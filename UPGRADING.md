@@ -45,6 +45,7 @@ a newer format. Recover with retained snapshots and compatible versions.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.0 | 074 | `211231438` | V071–V074 |
 | 0.5.2 | 070 | `135363118` | none |
 | 0.5.1 | 070 | `135363118` | none |
 | 0.5.0 | 070 | `135363118` | V070 |
@@ -62,6 +63,37 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.6.0 (from 0.5.2)
+
+- Four migrations run in order. V071 adds the Tagging model type, project Tagging models and
+  project prompts; V072 adds the Embedding rebuild records; V073 splits the System management
+  permission into areas; V074 adds project role templates. Set `MIGRATION_REQUIRED_VERSION`
+  to `074` and `MIGRATION_REQUIRED_CHECKSUM` to `211231438` (the Compose template and Helm
+  values in the package already carry them).
+- **Re-grant system management access.** After the upgrade only the system-admin role holds
+  system management. Every other role keeps its other permissions (Knowledge Projects,
+  Reports, project archive, model and cost details, approval administration) but loses
+  System management. A system-admin member opens System Management → Members & roles → Permission Matrix
+  and grants each role the areas it needs (People, Identity, AI, Documents, Question
+  answering, Project settings, Approvals, API keys, General, Status, Project roles) and, if
+  needed, All-project report scope. The audit log entry
+  `migration.chg513.system_management_area_permissions` lists the roles that lost access and
+  what they had.
+- Only system-admin members can change the permission matrix. Administrators who manage
+  people cannot change roles or users that hold more than they do.
+- Project members keep exactly what they could do: Editors and Viewers move to the built-in
+  Editor and Viewer role templates. Owners can give members custom templates afterwards.
+- **Tagging needs a Tagging model.** Automatic tagging no longer uses the Chat model. Register
+  a Tagging model and set it as the system default (or per project) before documents are
+  processed again; otherwise tagging stops with `tagging_model_required`. Creating a project
+  now requires a Tagging model.
+- Changing a project's Embedding model rebuilds its vectors after the user agrees; the project
+  is locked while it runs. Plan Embedding changes outside working hours for large projects.
+- API changes are additive except for the permission checks above (see the CHANGELOG).
+  Existing API keys, sessions and data stay usable.
+- Verify the package with `--purpose signed-release`, update the image tags to 0.6.0 and
+  restart Frontend, Backend, Worker and Beat.
 
 ### Upgrading to 0.5.2 (from 0.5.1)
 

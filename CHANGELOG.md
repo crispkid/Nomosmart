@@ -12,7 +12,10 @@ image digests and known limitations.
 
 ## [Unreleased]
 
-Database migration target: **074**.
+## [0.6.0]
+
+Database migration target: **074** (V071–V074). Read the 0.6.0 notes in [UPGRADING.md](UPGRADING.md)
+before upgrading: after the upgrade only system-admin keeps system management access.
 
 ### Added
 
@@ -80,6 +83,8 @@ Database migration target: **074**.
 
 ### Fixed
 
+- Testing a Gemini model with a wrong API key now reports an authentication failure instead of a
+  connection failure.
 - The frontend image installs OpenSSL 3.5.10 (`openssl`, `libssl3`, `libcrypto3` 3.5.10-r0); the previous pinned version is no longer available from Alpine.
 - A Judge model reply wrapped in a Markdown code block is read correctly.
 - Switching the interface language no longer adds stray text to an error message that names projects
