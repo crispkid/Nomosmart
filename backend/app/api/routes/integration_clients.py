@@ -24,7 +24,7 @@ from app.db.models import IntegrationClient, IntegrationClientProjectScope, Proj
 from app.db.session import get_db
 from app.domain.integration_api_keys import generate_api_key
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
+from app.security.permissions import SYSTEM_API_KEYS, PermissionAction, require_system_permission
 from app.services.audit import add_audit
 
 
@@ -43,7 +43,7 @@ def list_integration_clients(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IntegrationClientPage:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.VIEW)
     filters = {"status": status, "project_id": str(project_id) if project_id else None, "name": name, "expiry": expiry}
     filter_hash = cursor_filter_hash(filters)
     statement = select(IntegrationClient)
@@ -97,7 +97,7 @@ def create_integration_client(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IntegrationClientCreateResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.CREATE)
+    require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.CREATE)
     project_ids = _validate_project_ids(session, payload.project_ids)
     token, token_hash, token_prefix = generate_api_key()
     now = datetime.now(UTC)
@@ -140,7 +140,7 @@ def create_integration_client(
 
 @router.get("/{client_id}", response_model=IntegrationClientResponse)
 def get_integration_client(client_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> IntegrationClientResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.VIEW)
     return _client_response(session, _get_client(session, client_id))
 
 
@@ -152,7 +152,7 @@ def update_integration_client(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IntegrationClientResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.EDIT)
     client = _get_client(session, client_id, for_update=True)
     _assert_lock(client, payload.lock_version)
     if client.status == "revoked":
@@ -192,7 +192,7 @@ def replace_integration_client_project_scopes(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IntegrationClientResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.EDIT)
     client = _get_client(session, client_id, for_update=True)
     _assert_lock(client, payload.lock_version)
     if client.status == "revoked":
@@ -215,7 +215,7 @@ def rotate_integration_client_key(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IntegrationClientCreateResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.EDIT)
     client = _get_client(session, client_id, for_update=True)
     _assert_lock(client, payload.lock_version)
     if client.status == "revoked":
@@ -280,7 +280,7 @@ def delete_integration_client(
 
 @router.get("/{client_id}/usage-summary", response_model=IntegrationClientUsageSummary)
 def get_integration_client_usage_summary(client_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> IntegrationClientUsageSummary:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.VIEW)
     client = _get_client(session, client_id)
     rows = list(session.scalars(select(PublicApiRequestLog).where(PublicApiRequestLog.integration_client_id == client.id).order_by(PublicApiRequestLog.created_at.desc()).limit(20)))
     return IntegrationClientUsageSummary(
@@ -316,7 +316,7 @@ def _set_client_status(
     *,
     required_action: PermissionAction = PermissionAction.EDIT,
 ) -> IntegrationClientResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, required_action)
+    require_system_permission(context.grants, SYSTEM_API_KEYS, required_action)
     client = _get_client(session, client_id, for_update=True)
     _assert_lock(client, payload.lock_version)
     now = datetime.now(UTC)

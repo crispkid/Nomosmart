@@ -20,7 +20,7 @@ from app.core.errors import AppError
 from app.db.models import FileProcessingPolicy, FileProcessingPolicyRevision, SystemParameter
 from app.security.auth import IdentityPrincipal
 from app.security.context import resolve_identity_context
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
+from app.security.permissions import SYSTEM_DOCUMENTS, PermissionAction, require_system_permission
 from app.services.audit import add_audit
 
 
@@ -204,9 +204,9 @@ def authorize_maintenance(session: Session, principal: IdentityPrincipal, *, wri
     if principal.expires_at <= datetime.now(UTC):
         raise policy_error("token_expired", 401)
     context = resolve_identity_context(session, principal)
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_DOCUMENTS, PermissionAction.VIEW)
     if write:
-        require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+        require_system_permission(context.grants, SYSTEM_DOCUMENTS, PermissionAction.EDIT)
     return context.user_id
 
 

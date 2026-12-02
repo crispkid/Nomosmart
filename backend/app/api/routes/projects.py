@@ -17,7 +17,16 @@ from app.security.context import IdentityContext, get_identity_context
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_response_projection as _project_response_projection, require_project_owner as _require_project_owner, resolve_project_models as _resolve_models
 from app.domain.project_archival import archive_impact, begin_project_archive, retry_project_archive_cleanup
 from app.domain.project_members import lock_project_for_member_mutation as _lock_project_for_member_mutation, reject_protected_owner_mutation as _reject_protected_owner_mutation, search_project_member_candidates as _search_project_member_candidates, validate_project_member_candidates as _validate_project_member_candidates
-from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, MENU_SYSTEM_MANAGEMENT, PROJECT_ARCHIVE, has_menu_permission, PROJECT_MODULE, PermissionAction, has_permission, require_menu_permission
+from app.security.permissions import (
+    MENU_KNOWLEDGE_PROJECTS,
+    PROJECT_ARCHIVE,
+    PROJECT_MODULE,
+    SYSTEM_PROJECT_SETTINGS,
+    PermissionAction,
+    has_permission,
+    has_system_permission,
+    require_menu_permission,
+)
 from app.security.project_roles import canonical_project_role, project_roles
 from app.domain.project_access import archive_authority, project_model_state_expressions
 from app.domain import project_overview as _overview
@@ -319,7 +328,7 @@ def project_model_change_impact(payload: ProjectModelChangeImpactRequest, contex
     A caller who neither sees the project nor manages the system gets 404 so the project's existence does not leak.
     """
     project_ids = list(dict.fromkeys(payload.project_ids))
-    system_editor = has_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    system_editor = has_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.EDIT)
     if not system_editor:
         if len(project_ids) > 1:
             raise AppError("system_management_permission_required", "Several projects need System Management edit permission", status_code=403)

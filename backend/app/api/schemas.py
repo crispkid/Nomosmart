@@ -100,6 +100,8 @@ class PermissionMatrixUpdate(BaseModel):
 class PermissionMatrixResponse(BaseModel):
     lock_version: int
     permissions: list[PermissionValue]
+    # CHG-513 SYSPERM513-004: true for system-admin, whose matrix always holds every permission.
+    fixed: bool = False
 
 
 class RoleUsersUpdate(BaseModel):

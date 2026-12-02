@@ -12,7 +12,7 @@ from app.core.errors import AppError
 from app.db.models import ExternalGroup, ExternalGroupRoleMapping, ExternalGroupUser, IdentitySyncRun
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
+from app.security.permissions import SYSTEM_IDENTITY, SYSTEM_PEOPLE, PermissionAction, has_system_permission, require_system_permission
 from app.services.identity_sync_jobs import (
     active_identity_run,
     create_identity_sync_run,
@@ -25,13 +25,20 @@ from app.services.identity_sync_jobs import (
 router = APIRouter(tags=["identity"])
 
 
+
+def _require_group_view(context: IdentityContext) -> None:
+    # CHG-513: LDAP groups and role mappings are shown in the People area (roles) and the Identity area (sync).
+    if not has_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.VIEW):
+        require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
+
+
 @router.post("/identity-sync/run", response_model=IdentitySyncRunResponse, status_code=202)
 def queue_identity_sync(
     request: Request,
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IdentitySyncRun:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.EDIT)
     settings = request.app.state.settings
     recovered = recover_stale_identity_runs(session, settings, request_id=request.state.request_id)
     if recovered:
@@ -73,7 +80,7 @@ def list_identity_sync_runs(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IdentitySyncRunPage:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.VIEW)
     filter_hash = cursor_filter_hash({"status": status})
     statement = select(IdentitySyncRun).options(selectinload(IdentitySyncRun.provider_results))
     if status:
@@ -113,7 +120,7 @@ def get_identity_sync_run(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IdentitySyncRun:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.VIEW)
     run = session.scalar(
         select(IdentitySyncRun)
         .options(selectinload(IdentitySyncRun.provider_results))
@@ -129,7 +136,7 @@ def list_external_groups(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> list[ExternalGroupResponse]:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    _require_group_view(context)
     member_counts = (
         select(ExternalGroupUser.external_group_id, func.count(ExternalGroupUser.user_id).label("member_count"))
         .group_by(ExternalGroupUser.external_group_id)
@@ -162,6 +169,6 @@ def list_external_group_role_mappings(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> list[ExternalGroupRoleMappingResponse]:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    _require_group_view(context)
     rows = list(session.scalars(select(ExternalGroupRoleMapping).order_by(ExternalGroupRoleMapping.external_group_id, ExternalGroupRoleMapping.role_id)))
     return [ExternalGroupRoleMappingResponse(external_group_id=row.external_group_id, role_id=row.role_id) for row in rows]

@@ -24,7 +24,7 @@ from app.domain.project_members import validate_project_member_candidates
 from app.domain.project_model_changes import MODEL_FIELDS, model_change_audit
 from app.domain.retrieval_tuning import system_rerank_available
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
+from app.security.permissions import SYSTEM_PROJECT_SETTINGS, PermissionAction, require_system_permission
 from app.security.project_roles import canonical_project_role
 from app.services.audit import add_audit
 
@@ -104,7 +104,7 @@ def list_project_settings(
     session: Session = Depends(get_db),
 ) -> ProjectSettingsPage:
     """PSET486-001: every project (no membership needed), names and settings only, never document content."""
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.VIEW)
     query = select(Project).where(Project.status == status)
     if q and q.strip():
         pattern = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
@@ -119,7 +119,7 @@ def list_project_settings(
 @router.get("/{project_id}", response_model=ProjectSettingsItem)
 def get_project_settings(project_id: UUID, context: IdentityContext = Depends(get_identity_context),
                          session: Session = Depends(get_db)) -> ProjectSettingsItem:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.VIEW)
     project = session.get(Project, project_id)
     if project is None:
         raise AppError("project_not_found", "Project was not found", status_code=404)
@@ -130,7 +130,7 @@ def get_project_settings(project_id: UUID, context: IdentityContext = Depends(ge
 def batch_project_settings(payload: ProjectSettingsBatch, request: Request, context: IdentityContext = Depends(get_identity_context),
                            session: Session = Depends(get_db)) -> ProjectSettingsBatchResponse:
     """PSET486-002..006: apply one change to each listed project; every project succeeds or fails on its own."""
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.EDIT)
     _validate_batch(session, payload)
     results: list[ProjectSettingsResult] = []
     for project_id in dict.fromkeys(payload.project_ids):

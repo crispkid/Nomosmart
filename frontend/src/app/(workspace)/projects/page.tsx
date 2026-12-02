@@ -41,7 +41,7 @@ export default function ProjectsPage() {
   const { apiFetch, can } = useAuth();
   const canView = can("Menu", "KnowledgeProjects", "view");
   const canCreate = can("Menu", "KnowledgeProjects", "create");
-  const canManageModels = can("Menu", "SystemManagement", "view");
+  const canManageModels = can("System", "AI", "view"); // CHG-513
   const [activeTab, setActiveTab] = useState<"active" | "archived">("active");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [actionError, setError] = useState<ApiError | Error | null>(null);

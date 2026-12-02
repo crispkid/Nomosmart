@@ -16,10 +16,38 @@ from pydantic import ValidationError
 from app.domain.ocr_token_settings import NativeOCRTokenSettings, NATIVE_KEYS as OCR_KEYS, legacy_page_from_rows, PAGE_KEY, NATIVE_POLICY
 from app.domain.operations import build_operations_status
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
+from app.security.permissions import (
+    SYSTEM_APPROVALS,
+    SYSTEM_DOCUMENTS,
+    SYSTEM_GENERAL,
+    SYSTEM_IDENTITY,
+    SYSTEM_QUESTION_ANSWERING,
+    SYSTEM_STATUS,
+    PermissionAction,
+    has_system_permission,
+    require_system_permission,
+)
 
 
 router = APIRouter(prefix="/system", tags=["system"])
+# CHG-513 SYSPERM513-002: each parameter section belongs to one system management area.
+SECTION_AREAS = {
+    "general": SYSTEM_GENERAL,
+    "documents": SYSTEM_DOCUMENTS,
+    "question_answering": SYSTEM_QUESTION_ANSWERING,
+    "approvals": SYSTEM_APPROVALS,
+}
+
+
+def _require_parameter_view(context: IdentityContext) -> None:
+    if not any(has_system_permission(context.grants, area, PermissionAction.VIEW) for area in SECTION_AREAS.values()):
+        require_system_permission(context.grants, SYSTEM_GENERAL, PermissionAction.VIEW)
+
+
+def _require_section_edit(context: IdentityContext, sections) -> None:
+    """Every changed section needs edit on its area; one missing area refuses the whole request (nothing is written)."""
+    for section in sections:
+        require_system_permission(context.grants, SECTION_AREAS[section], PermissionAction.EDIT)
 
 
 def _payload(session, settings):
@@ -63,14 +91,13 @@ async def _body(request):
 @router.get("/parameters", response_model=SystemParametersPayload)
 def get_parameters(request: Request, context: IdentityContext = Depends(get_identity_context),
                    session: Session = Depends(get_db)) -> SystemParametersPayload:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    _require_parameter_view(context)
     return _payload(session, request.app.state.settings)
 
 
 @router.patch("/parameters")
 async def patch_parameters(request: Request, context: IdentityContext = Depends(get_identity_context),
                            session: Session = Depends(get_db)):
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
     body = await _body(request)
     if "expected_revision" not in body:
         raise AppError("system_parameters_revision_required", "Reload settings before saving", status_code=428)
@@ -79,6 +106,7 @@ async def patch_parameters(request: Request, context: IdentityContext = Depends(
         or section not in store.SECTIONS or type(values) is not dict or not isinstance(expected, str)
         or len(expected) != 64 or any(c not in "0123456789abcdef" for c in expected)):
         raise AppError("invalid_system_parameters", "Invalid section update", status_code=422)
+    _require_section_edit(context, [section])
     return await run_in_threadpool(_patch_transaction, section, values, expected, request, context, session)
 
 
@@ -105,7 +133,7 @@ def get_status(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> OperationsStatusResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_STATUS, PermissionAction.VIEW)
     return build_operations_status(session, request.app.state.settings)
 
 
@@ -115,7 +143,7 @@ def get_break_glass_status(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> BreakGlassStatusResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.VIEW)
     now = datetime.now(UTC)
     settings = request.app.state.settings
     row = session.scalar(select(AuthEmergencyAccess).where(AuthEmergencyAccess.username == settings.auth_emergency_username))
@@ -129,7 +157,7 @@ def get_break_glass_status(
 @router.put("/parameters", response_model=SystemParametersPayload)
 async def update_parameters(request: Request, context: IdentityContext = Depends(get_identity_context),
                             session: Session = Depends(get_db)) -> SystemParametersPayload:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    _require_parameter_view(context)
     body = await _body(request)
     expected = body.get("expected_section_revisions")
     # CHG-445: a client may omit sections it does not change (older clients send only general and documents).
@@ -153,6 +181,10 @@ def _put_transaction(values, expected, payload, ocr_changed, request, context, s
         if values[PAGE_KEY] != legacy_page_from_rows(legacy_rows):
             raise AppError("ocr_page_token_setting_retired", "Per-page OCR output setting is retired; use the request output setting", status_code=422)
     changes = {section: {key: values[key] for key in keys if key in values} for section, keys in store.SECTIONS.items()}
+    # CHG-513 SYSPERM513-002: a section needs edit on its area only when a value in it actually changes
+    # (this endpoint always carries the general and documents fields).
+    current, *_ = store.snapshot(session)
+    _require_section_edit(context, [section for section, patch in changes.items() if any(current.get(key) != value for key, value in patch.items())])
     changes = {section: patch for section, patch in changes.items() if patch or section in ("general", "documents")}
     if set(changes) - set(expected):
         raise AppError("system_parameters_revision_required", "Reload settings before saving", status_code=428)

@@ -14,7 +14,7 @@ from app.db.session import get_db
 from app.domain.system_prompts import MAX_SYSTEM_PROMPT_LENGTH, SUPPORTED_PROMPT_MODEL_TYPES, system_prompt_hash
 from app.security.context import IdentityContext, get_identity_context
 from app.domain.prompt_workbench import preview_body, resolve_preview, run_trial, select_prompt_model
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission, require_project_scope
+from app.security.permissions import SYSTEM_AI, PermissionAction, require_project_scope, require_system_permission
 from app.services.audit import add_audit
 
 
@@ -27,7 +27,7 @@ def list_system_prompts(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> list[SystemPromptResponse]:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.VIEW)
     prompts = list(session.scalars(select(SystemPrompt).order_by(SystemPrompt.prompt_scope, SystemPrompt.model_type, SystemPrompt.created_at)))
     return [_prompt_response(session, prompt) for prompt in prompts]
 
@@ -39,7 +39,7 @@ def create_system_prompt(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> SystemPromptResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.CREATE)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.CREATE)
     _validate_prompt_payload(session, payload.prompt_scope, payload.model_type, payload.model_id, payload.content, allow_blank=not payload.is_active)
     existing = _find_prompt(session, prompt_scope=payload.prompt_scope, model_type=payload.model_type, model_id=payload.model_id)
     if existing is not None:
@@ -77,7 +77,7 @@ def list_system_prompt_versions(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> list[SystemPromptVersion]:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.VIEW)
     _get_prompt(session, prompt_id)
     return list(session.scalars(select(SystemPromptVersion).where(SystemPromptVersion.prompt_id == prompt_id).order_by(SystemPromptVersion.version_number.desc())))
 
@@ -90,7 +90,7 @@ def create_system_prompt_version(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> SystemPromptResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.EDIT)
     _validate_content(payload.content)
     prompt = _get_prompt(session, prompt_id, for_update=True)
     _reject_project_scope(prompt)
@@ -122,7 +122,7 @@ def activate_system_prompt(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> SystemPromptResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.EDIT)
     prompt = _get_prompt(session, prompt_id, for_update=True)
     _reject_project_scope(prompt)
     _assert_prompt_model_live(session, prompt)
@@ -151,7 +151,7 @@ def deactivate_system_prompt(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> SystemPromptResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.EDIT)
     prompt = _get_prompt(session, prompt_id, for_update=True)
     _reject_project_scope(prompt)
     _assert_prompt_model_live(session, prompt)
@@ -171,7 +171,7 @@ def get_model_system_prompt(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> SystemPromptResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.VIEW)
     model = session.get(AIModel, model_id)
     if model is None or model.deleted_at is not None:
         raise AppError("model_not_found", "Model was not found", status_code=404)
@@ -191,7 +191,7 @@ def upsert_model_system_prompt(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> SystemPromptResponse:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.EDIT)
     model = session.get(AIModel, model_id)
     if model is None or model.deleted_at is not None:
         raise AppError("model_not_found", "Model was not found", status_code=404)
@@ -237,7 +237,7 @@ def preview_system_prompt(
     session: Session = Depends(get_db),
 ) -> SystemPromptPreviewResponse:
     """CHG-510 PRMT510-005: the full prompt a model receives; administrators may read every project's layer."""
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.VIEW)
     if payload.draft_scope == "project":
         raise AppError("project_prompt_owner_only", "Project prompt drafts are previewed from the project", status_code=422)
     project = _optional_project(session, payload.project_id)
@@ -256,7 +256,7 @@ def trial_system_prompt(
     session: Session = Depends(get_db),
 ) -> SystemPromptTrialResponse:
     """CHG-510 PRMT510-006: try a global or model-specific draft once; writes no chat record or tags."""
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.EDIT)
     if payload.draft_scope == "project":
         raise AppError("project_prompt_owner_only", "Project prompt drafts are tried from the project", status_code=422)
     project = None

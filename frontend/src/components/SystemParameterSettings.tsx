@@ -1,5 +1,6 @@
 "use client";
 
+import { settingsSectionAreas } from "@/lib/systemRouteState";
 import { settingsUpdaterLabel } from "@/lib/settingsUpdater";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { DataTable } from "@/components/DataTable";
@@ -83,7 +84,7 @@ export default function SystemParameterSettings({ section, onDirtyChange }: {
   const restoredDraft = useRef<Partial<Record<Key, string>> | null>(null);
   const { guard, state, blocked } = useOperationGuard(`system.parameters:${currentUser?.user_id}:${section}`, operationGuards);
   const dirty = keys.some(key => draft[key] !== baseline[key]);
-  const editable = can("Menu", "SystemManagement", "edit");
+  const editable = can("System", settingsSectionAreas[section], "edit"); // CHG-513 SYSPERM513-002
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
   // OPT424-035: the editor is keyed by section; it reloads only on an explicit reload. Earlier values
   // stay visible while reloading or after a failed reload.

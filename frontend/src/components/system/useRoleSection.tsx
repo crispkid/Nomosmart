@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
+import { Fragment, useRef, useState, type Dispatch, type MutableRefObject, type ReactNode, type SetStateAction } from "react";
 import { DataTable } from "@/components/DataTable";
 import { Check, DatabaseZap, Ellipsis, Eye, Info, Link2, LoaderCircle, LockKeyhole, Pencil, Plus, Save, Search, ShieldCheck, Trash2, Unlink, UserRoundCog, UsersRound, X } from "lucide-react";
 import { DropdownSelect } from "@/components/DropdownSelect";
@@ -11,7 +11,7 @@ import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { createRole, deleteRole, getRoleUsers, replacePermissions, replaceRoleUsers, setRoleExternalGroupMapping, updateRole, type ApiError, type ApiFetch, type ExternalGroupResponse, type listExternalGroupMappings, type RoleResponse, type RoleUsersResponse } from "@/lib/api";
 import { identitySourceLabel } from "@/lib/identitySource";
 import { roleMemberCounts, roleRow, type RoleRow, type UserRow } from "@/lib/systemManagement";
-import { emptyPermissionState, permissionActionEnabled, permissionMenuRows, permissionPayload, permissionStateFromResponse, type GroupMappingRow, type PermissionAction, type PermissionState, type RoleStatusFilter } from "./permissionHelpers";
+import { emptyPermissionState, permissionActionEnabled, permissionGroupLabels, permissionMenuRows, permissionPayload, permissionStateFromResponse, type GroupMappingRow, type PermissionAction, type PermissionState, type RoleStatusFilter } from "./permissionHelpers";
 import { EmptyInlineState, SectionHeader, StateBadge } from "./SystemUi";
 import type { TranslationKey } from "@/lib/i18nClient";
 import type { ModalState, SystemReadState } from "./modalState";
@@ -120,7 +120,7 @@ export function createRoleActions(state: RoleState, deps: RoleDeps) {
 
   function togglePermission(key: string, action: PermissionAction) {
     const { canEditPermissions, selectedRoleReadOnly } = deps;
-    if (!canEditPermissions || selectedRoleReadOnly) return;
+    if (!canEditPermissions || selectedRoleReadOnly || liveRoles.find(role => role.id === selectedRole)?.isSystem) return;
     setPermissions((current) => ({
       ...current,
       [selectedRole]: {
@@ -365,14 +365,19 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
 
   function renderPermissionPanel() {
     const { canEditPermissions, filteredLocalRoles, format, renderListPager, requestSettingsLeave, sectionReady, selectedRoleReadOnly, t } = deps;
+    // CHG-513 SYSPERM513-004/008: system-admin always holds every permission; only system-admin members edit the matrix.
+    const selectedRoleFixed = liveRoles.find(role => role.id === selectedRole)?.isSystem === true;
+    const matrixLocked = !canEditPermissions || selectedRoleReadOnly || selectedRoleFixed;
     return (
       <SettingsCard panel="permissions">
-      <SectionHeader action={<div className="system-save-state"><span>{permissionSaved ? <><Check size={15} />{t("systemSaved")}</> : t("systemUnsavedChanges")}</span><button className="action-button" disabled={!canEditPermissions || selectedRoleReadOnly || !sectionReady("roles") || !permissions[selectedRole]} onClick={savePermissions} title={!canEditPermissions ? t("apiForbidden") : selectedRoleReadOnly ? t("systemRoleReadOnly") : undefined} type="button"><Save size={16} />{t("systemSavePermissions")}</button></div>} description={t("systemPermissionsDescription")} title={t("systemPermissions")} />
+      <SectionHeader action={<div className="system-save-state"><span>{permissionSaved ? <><Check size={15} />{t("systemSaved")}</> : t("systemUnsavedChanges")}</span><button className="action-button" disabled={matrixLocked || !sectionReady("roles") || !permissions[selectedRole]} onClick={savePermissions} title={!canEditPermissions ? t("systemPermissionsAdminOnly") : selectedRoleFixed ? t("systemAdminPermissionsFixed") : selectedRoleReadOnly ? t("systemRoleReadOnly") : undefined} type="button"><Save size={16} />{t("systemSavePermissions")}</button></div>} description={t("systemPermissionsDescription")} title={t("systemPermissions")} />
       <div className="system-toolbar"><label><Search size={16} /><input aria-label={t("systemSearchRoles")} maxLength={100} onChange={event => { setRoleQuery(event.target.value); setRolePage(1); }} value={roleQuery} /></label></div>
       {renderListPager("roles", rolePage, rolePageSize, roleTotal, () => setRolePage(page => page - 1), rolePage * rolePageSize < roleTotal ? () => setRolePage(page => page + 1) : null, size => { setRolePageSize(size); setRolePage(1); })}
       <div className="role-selector" aria-label={t("systemSelectRole")}>{filteredLocalRoles.map((role) => <button aria-pressed={selectedRole === role.id} className={`${selectedRole === role.id ? "active" : ""}${role.isActive === false ? " inactive" : ""}`} key={role.id} onClick={() => requestSettingsLeave(() => { setSelectedRole(role.id); setPermissionSaved(true); })} type="button"><span>{role.name}</span><small>{format("systemRoleSelectorSummary", { members: role.members ?? t("systemReadCountUnknown"), groups: role.groups ?? t("systemReadCountUnknown") })} · {role.isActive === false ? t("systemDisabled") : t("systemEnabled")}</small></button>)}</div>
+      {!canEditPermissions ? <FeedbackMessage tone="info"><div><strong>{t("systemPermissionsAdminOnly")}</strong><p>{t("systemPermissionsAdminOnlyHelp")}</p></div></FeedbackMessage> : null}
+      {selectedRoleFixed ? <FeedbackMessage tone="info"><div><strong>{t("systemAdminPermissionsFixed")}</strong><p>{t("systemAdminPermissionsFixedHelp")}</p></div></FeedbackMessage> : null}
       {selectedRoleReadOnly ? <FeedbackMessage tone="info"><div><strong>{t("systemRoleReadOnly")}</strong><p>{t("systemRolePermissionsReadOnlyHelp")}</p></div></FeedbackMessage> : null}
-      {liveRoles.length ? <div className="permission-matrix-wrap"><table className="permission-matrix-table"><thead><tr><th>{t("systemMenuPermission")}</th><th>{t("permissionActionView")}</th><th>{t("permissionActionCreate")}</th><th>{t("permissionActionEdit")}</th><th>{t("permissionActionDelete")}</th><th>{t("permissionActionExecute")}</th></tr></thead><tbody>{permissionMenuRows.map((row) => { const state = permissions[selectedRole]?.[row.key] ?? emptyPermissionState()[row.key]; return <tr key={row.key}><td><strong>{t(row.labelKey as TranslationKey)}</strong><small>{t(row.descriptionKey as TranslationKey)}</small></td>{(["view", "create", "edit", "delete", "execute"] as PermissionAction[]).map((action) => { const enabled = permissionActionEnabled(row, action); return <td key={action}>{!enabled ? <span aria-label={t("settingsNotApplicable")}>—</span> : <input aria-label={`${liveRoles.find((role) => role.id === selectedRole)?.name ?? t("systemRoleColumn")} ${t(row.labelKey as TranslationKey)} ${t(`permissionAction${action.charAt(0).toUpperCase()}${action.slice(1)}` as TranslationKey)}`} checked={enabled && state[action]} disabled={!canEditPermissions || selectedRoleReadOnly || !enabled || !sectionReady("roles") || !permissions[selectedRole]} onChange={() => togglePermission(row.key, action)} type="checkbox" />}</td>; })}</tr>; })}</tbody></table></div> : <EmptyInlineState />}
+      {liveRoles.length ? <div className="permission-matrix-wrap"><table className="permission-matrix-table"><thead><tr><th>{t("systemMenuPermission")}</th><th>{t("permissionActionView")}</th><th>{t("permissionActionCreate")}</th><th>{t("permissionActionEdit")}</th><th>{t("permissionActionDelete")}</th><th>{t("permissionActionExecute")}</th></tr></thead><tbody>{permissionMenuRows.map((row, index) => { const state = permissions[selectedRole]?.[row.key] ?? emptyPermissionState()[row.key]; const groupStart = index === 0 || permissionMenuRows[index - 1].group !== row.group; return <Fragment key={row.key}>{groupStart ? <tr className="permission-matrix-group"><th colSpan={6} scope="colgroup">{t(permissionGroupLabels[row.group])}</th></tr> : null}<tr><td><strong>{t(row.labelKey as TranslationKey)}</strong><small>{t(row.descriptionKey as TranslationKey)}</small></td>{(["view", "create", "edit", "delete", "execute"] as PermissionAction[]).map((action) => { const enabled = permissionActionEnabled(row, action); return <td key={action}>{!enabled ? <span aria-label={t("settingsNotApplicable")}>—</span> : <input aria-label={`${liveRoles.find((role) => role.id === selectedRole)?.name ?? t("systemRoleColumn")} ${t(row.labelKey as TranslationKey)} ${t(`permissionAction${action.charAt(0).toUpperCase()}${action.slice(1)}` as TranslationKey)}`} checked={enabled && state[action]} disabled={matrixLocked || !enabled || !sectionReady("roles") || !permissions[selectedRole]} onChange={() => togglePermission(row.key, action)} type="checkbox" />}</td>; })}</tr></Fragment>; })}</tbody></table></div> : <EmptyInlineState />}
     </SettingsCard>
     );
   }

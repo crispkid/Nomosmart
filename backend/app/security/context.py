@@ -9,9 +9,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import ProjectMember, ProjectOwner, Role, RolePermission, RoleUser, User
+from app.db.models import ProjectMember, ProjectOwner, User
 from app.db.session import get_db
 from app.security.auth import IdentityPrincipal, get_current_principal
+from app.security.effective_permissions import user_grants
 from app.security.permissions import PermissionGrant, require_application_access
 from app.services.audit import add_audit
 
@@ -39,24 +40,8 @@ def resolve_identity_context(session: Session, principal: IdentityPrincipal) -> 
         raise AppError("user_not_synchronized", "User has not been synchronized", status_code=403)
     if not user.is_active or user.locally_disabled or not user.directory_enabled:
         raise AppError("user_disabled", "User account is disabled", status_code=403)
-    permission_rows = session.execute(
-        select(RolePermission)
-        .join(RoleUser, RoleUser.role_id == RolePermission.role_id)
-        .join(Role, Role.id == RolePermission.role_id)
-        .where(RoleUser.user_id == user.id, Role.is_active.is_(True), Role.deleted_at.is_(None))
-    ).scalars()
-    grants = tuple(
-        PermissionGrant(
-            row.module_name,
-            row.function_name,
-            row.can_view,
-            row.can_create,
-            row.can_edit,
-            row.can_delete,
-            row.can_execute,
-        )
-        for row in permission_rows
-    )
+    # CHG-513: system-admin holds every managed permission; the retired SystemManagement row is ignored.
+    grants = user_grants(session, user.id)
     member_projects = session.scalars(select(ProjectMember.project_id).where(ProjectMember.user_id == user.id)).all()
     owner_projects = session.scalars(select(ProjectOwner.project_id).where(ProjectOwner.user_id == user.id)).all()
     return IdentityContext(user.id, principal, grants, frozenset((*member_projects, *owner_projects)))

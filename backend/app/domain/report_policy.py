@@ -11,11 +11,10 @@ from app.db.models import ApprovalTask, ProjectMember, ProjectOwner
 from app.security.context import IdentityContext
 from app.security.permissions import (
     MENU_REPORTS,
-    MENU_SYSTEM_MANAGEMENT,
+    REPORT_ALL_PROJECTS,
     REPORT_MODEL_REPORT,
     REPORT_MODULE,
     PermissionAction,
-    has_menu_permission,
     has_permission,
     require_menu_permission,
 )
@@ -54,7 +53,7 @@ class ReportScopePolicy:
             "accessible": set(context.visible_project_ids),
             "reviewer": reviewer_ids,
         }
-        if has_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW):
+        if has_permission(list(context.grants), REPORT_MODULE, REPORT_ALL_PROJECTS, PermissionAction.VIEW):
             scopes["system"] = None
         self.scopes = scopes
         self.can_view_model_detail = has_permission(

@@ -18,7 +18,14 @@ from app.domain.connection_probes import probe_ai_model
 from app.domain.model_usage import record_model_usage, validate_pricing_config
 from app.domain.reranking import RERANK_PROTOCOLS, RERANK_PROVIDERS
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, MENU_SYSTEM_MANAGEMENT, PermissionAction, has_menu_permission, require_menu_permission
+from app.security.permissions import (
+    MENU_KNOWLEDGE_PROJECTS,
+    SYSTEM_AI,
+    PermissionAction,
+    has_any_system_view,
+    has_menu_permission,
+    require_system_permission,
+)
 from app.services.audit import add_audit
 from app.security.secrets import validate_runtime_secret_reference
 
@@ -53,10 +60,11 @@ def list_models(
 ) -> list[AIModel]:
     grants = list(context.grants)
     if not (
-        has_menu_permission(grants, MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+        # CHG-513: model choices are needed by project members and by every system area that picks a model.
+        has_any_system_view(grants)
         or has_menu_permission(grants, MENU_KNOWLEDGE_PROJECTS, PermissionAction.VIEW)
     ):
-        require_menu_permission(grants, MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+        require_system_permission(grants, SYSTEM_AI, PermissionAction.VIEW)
     if model_type is not None and model_type not in SUPPORTED_MODEL_TYPES:
         raise AppError("invalid_model_type", "Model type is invalid", status_code=422)
     predicates = [AIModel.deleted_at.is_(None)]
@@ -81,7 +89,7 @@ def create_model(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> AIModel:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.CREATE)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.CREATE)
     if payload.model_type not in SUPPORTED_MODEL_TYPES:
         raise AppError("invalid_model_type", "Model type is invalid", status_code=422)
     if not payload.is_active and payload.is_default:
@@ -145,7 +153,7 @@ def delete_model(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> AIModel:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.DELETE)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.DELETE)
     model = session.scalar(
         select(AIModel)
         .where(AIModel.id == model_id, AIModel.deleted_at.is_(None))
@@ -207,7 +215,7 @@ def update_model(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> AIModel:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.EDIT)
     model = session.scalar(select(AIModel).where(AIModel.id == model_id, AIModel.deleted_at.is_(None)))
     if model is None:
         raise AppError("model_not_found", "Model was not found", status_code=404)
@@ -702,7 +710,7 @@ def set_default_model(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> AIModel:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.EDIT)
     model = session.scalar(select(AIModel).where(AIModel.id == model_id, AIModel.deleted_at.is_(None)))
     if model is None or not model.is_active:
         raise AppError("active_model_not_found", "Active model was not found", status_code=404)
@@ -728,7 +736,7 @@ def record_connection_test(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> AIModel:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_AI, PermissionAction.EDIT)
     model = session.scalar(select(AIModel).where(AIModel.id == model_id, AIModel.deleted_at.is_(None)))
     if model is None:
         raise AppError("model_not_found", "Model was not found", status_code=404)

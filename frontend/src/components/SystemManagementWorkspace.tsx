@@ -33,7 +33,7 @@ import { useFeedback } from "./FeedbackProvider";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { formatCount } from "@/lib/numberFormat";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Activity, ChevronRight, KeyRound, LockKeyhole, MessageSquareText, RefreshCw, Search, Settings2, Trash2, X } from "lucide-react";
 import { getBreakGlassStatus, getPermissions, getSystemStatus, listSystemPrompts, listExternalGroupMappings, listExternalGroups, listModels, listModelsPage, listUsersPage, listRolesPage, listProjectsPage, listIntegrationClientsPage, type ApiError, type ExternalGroupResponse, type OperationsStatusResponse, type ProjectResponse, type RoleResponse, listIdentitySyncRuns } from "@/lib/api";
 import { ForbiddenState } from "@/components/AppShell";
@@ -43,18 +43,36 @@ import { Pagination } from "@/components/Pagination";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { formatPersonName } from "@/lib/personName";
-import { settingsSections, settingsPositionUrl, legacySettingsPositions, type SettingsPosition, type SystemTabId } from "@/lib/systemRouteState";
+import { settingsSectionAreas, settingsSections, settingsPositionUrl, legacySettingsPositions, type SettingsPosition, type SystemTabId } from "@/lib/systemRouteState";
 
 type TabId = SystemTabId;
 
 type SystemManagementWorkspaceProps = { initialTab?: SystemTabId; initialPosition?: SettingsPosition };
+
+type CanFn = (moduleName: string, functionName: string, action: "view" | "create" | "edit" | "delete" | "execute") => boolean;
+
+/** CHG-513 SYSPERM513-003: a section is shown only with its area's view (approvals also with approval administration). */
+function sectionAllowed(can: CanFn, id: SettingsPosition["section"]) {
+  if (id === "approvals" && can("Approval", "ApprovalAdministration", "execute")) return true;
+  return can("System", settingsSectionAreas[id], "view");
+}
+
+function allowedPosition(can: CanFn, position: SettingsPosition): SettingsPosition {
+  if (sectionAllowed(can, position.section)) return position;
+  const first = settingsSections.find(section => sectionAllowed(can, section.id));
+  return first ? { section: first.id, panel: first.panels[0] } : position;
+}
 
 export default function SystemManagementWorkspace({
   initialTab = "users", initialPosition = legacySettingsPositions[initialTab]
 }: SystemManagementWorkspaceProps) {
   const { locale, t, format, localize } = useI18n();
   const { apiFetch, can, currentUser, operationGuards } = useAuth();
-  const [position, setPosition] = useState<SettingsPosition>(initialPosition);
+  const [requestedPosition, setPosition] = useState<SettingsPosition>(() => allowedPosition(can, initialPosition));
+  // A section whose view was revoked falls back to the first section still allowed (derived, never stored).
+  const visibleSections = settingsSections.filter(section => sectionAllowed(can, section.id)).map(section => section.id);
+  const visibleSectionKey = visibleSections.join(",");
+  const position = useMemo(() => allowedPosition(can, requestedPosition), [requestedPosition, visibleSectionKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeSection = position.section;
   const activeTab: TabId = activeSection === "people" ? "users" : activeSection === "ai" ? "models" : activeSection === "general" || activeSection === "documents" || activeSection === "question_answering" || activeSection === "approvals" || activeSection === "projects" ? "parameters" : activeSection;
   const [parameterDirty, setParameterDirty] = useState(false);
@@ -104,7 +122,7 @@ export default function SystemManagementWorkspace({
   const systemDialogRef = useSystemDialogFocus({ activeTab, apiKeyDialogRef, apiKeyOneTimeOpen: Boolean(apiKeyOneTime), modal, navigationRef, promptEditorOpen });
   const [modalError, setModalError] = useState("");
   const { guard: modalGuard, state: modalOperation, blocked: modalBlocked } = useOperationGuard(`${currentUser?.user_id}:${JSON.stringify(currentUser?.permissions ?? [])}:${modalScope(modal)}:${can("Menu", "SystemManagement", "view")}`, operationGuards);
-  const { guard: promptGuard, state: promptOperation, blocked: promptBlocked } = useOperationGuard(`${currentUser?.user_id}:prompts:${selectedPromptId}:${can("Menu", "SystemManagement", "edit")}`, operationGuards);
+  const { guard: promptGuard, state: promptOperation, blocked: promptBlocked } = useOperationGuard(`${currentUser?.user_id}:prompts:${selectedPromptId}:${can("System", "AI", "edit")}`, operationGuards);
   const { guard: quickGuard, state: quickOperation, blocked: quickBlocked } = useOperationGuard(`${currentUser?.user_id}:quick:${JSON.stringify(currentUser?.permissions ?? [])}`, operationGuards);
   const modalFeedbackError = modalError || (modalOperation.phase === "unknown" ? t("feedbackResultUnknown") : modalOperation.phase === "read_failed" ? t("feedbackAcceptedReadFailed") : "");
   const quickTarget = useRef<{ kind: "model" | "role"; id: string; field: "is_active" | "is_default"; value: boolean } | null>(null);
@@ -121,20 +139,19 @@ export default function SystemManagementWorkspace({
   const [projectTotal, setProjectTotal] = useState(0);
   const [projectCandidateIds, setProjectCandidateIds] = useState<string[]>([]);
   const canViewSystemManagement = can("Menu", "SystemManagement", "view");
-  const canCreateSystemManagement = can("Menu", "SystemManagement", "create");
-  const canEditSystemManagement = can("Menu", "SystemManagement", "edit");
-  const canDeleteSystemManagement = can("Menu", "SystemManagement", "delete");
+  // CHG-513 SYSPERM513-001..004: every control follows the permission row of its own settings area.
+  const canArea = (area: string, action: "view" | "create" | "edit" | "delete") => can("System", area, action);
   // CHG-495 WP2 (A1Settings): the open section is the page heading (AppShell), under a System Management breadcrumb.
   useSystemHeading(canViewSystemManagement ? t(settingsSections.find(section => section.id === activeSection)!.labelKey) : null);
-  const canEditPermissions = canEditSystemManagement;
+  const canEditPermissions = currentUser?.is_system_admin === true;
 
-  const canEditUsers = canEditSystemManagement;
-  const canEditRoles = canEditSystemManagement;
-  const canCreateRoles = canCreateSystemManagement;
-  const canDeleteRoles = canDeleteSystemManagement;
-  const canEditModels = canEditSystemManagement;
-  const canCreateModels = canCreateSystemManagement;
-  const canDeleteModels = canDeleteSystemManagement;
+  const canEditUsers = canArea("People", "edit");
+  const canEditRoles = canArea("People", "edit");
+  const canCreateRoles = canArea("People", "create");
+  const canDeleteRoles = canArea("People", "delete");
+  const canEditModels = canArea("AI", "edit");
+  const canCreateModels = canArea("AI", "create");
+  const canDeleteModels = canArea("AI", "delete");
   const errorMessage = useCallback((error: ApiError | Error | null) => operationalErrorMessage(error, t, format), [format, t]);
 
   const modelTableRequestRef = useRef(0);
@@ -525,7 +542,7 @@ export default function SystemManagementWorkspace({
 
   // Views receive event handlers that read refs only when the user acts, never during render.
   // eslint-disable-next-line react-hooks/refs
-  const { renderApiKeyPanel, renderApiKeyCreateForm, renderApiKeyManageForm } = createApiKeyView(apiKeyState, apiKeyActions, { activeProjects, canCreateSystemManagement, canDeleteSystemManagement, canEditSystemManagement, clientNextCursor, closeModal, discardModal, format, modal, modalBlocked, projectNameById, renderListPager, renderProjectSearch, renderSectionReadNotice, sectionReady, setModal, submitting, t });
+  const { renderApiKeyPanel, renderApiKeyCreateForm, renderApiKeyManageForm } = createApiKeyView(apiKeyState, apiKeyActions, { activeProjects, canCreateSystemManagement: canArea("ApiKeys", "create"), canDeleteSystemManagement: canArea("ApiKeys", "delete"), canEditSystemManagement: canArea("ApiKeys", "edit"), clientNextCursor, closeModal, discardModal, format, modal, modalBlocked, projectNameById, renderListPager, renderProjectSearch, renderSectionReadNotice, sectionReady, setModal, submitting, t });
   // Views receive event handlers that read refs only when the user acts, never during render.
   // eslint-disable-next-line react-hooks/refs
   const { renderModelPanel, renderModelForm, renderModelDeleteForm } = createModelView(modelState, modelActions, { activeEmbeddingModels, apiFetch, canCreateModels, canDeleteModels, canEditModels, closeModal, discardModal, format, locale, localize, localizedOperationStatus, localizedStatus, modal, modalBlocked, modelTableFirst, modelTableLast, modelTableTotalPages, quickBlocked, refreshModelTable, runQuickMutation, sectionReady, setModal, submitting, t });
@@ -536,7 +553,7 @@ export default function SystemManagementWorkspace({
   // Views receive event handlers that read refs only when the user acts, never during render.
   // eslint-disable-next-line react-hooks/refs
   const { renderUserPanel, renderUserForm } = createUserView(userState, userActions, { canEditUsers, closeModal, discardModal, filteredUsers, format, locale, localizedStatus, modal, modalBlocked, renderListPager, runIdentitySync, sectionReads, sectionReady, setModal, submitting, t, userRowName });
-  const { renderIdentityPanel } = createIdentityView(identityState, identityActions, { canEditSystemManagement, format, locale, renderSectionReadNotice, systemReadScope, t });
+  const { renderIdentityPanel } = createIdentityView(identityState, identityActions, { canEditSystemManagement: canArea("Identity", "edit"), format, locale, renderSectionReadNotice, systemReadScope, t });
   return (
     <section className="system-workspace">
       {systemLoading ? <div className="fixture-banner"><Settings2 size={17} /><div><strong>{t("loadingData")}</strong><span>{t("systemLoadingBackend")}</span></div></div> : null}
@@ -545,7 +562,7 @@ export default function SystemManagementWorkspace({
       {settingsLeave ? <div className="system-modal-backdrop"><section ref={leaveDialogRef} role="alertdialog" aria-modal="true" aria-labelledby="settings-leave-title" className="system-reauth-modal"><h2 id="settings-leave-title">{t("contentEditUnsaved")}</h2><FeedbackConfirm title={t("settingsLeaveHelp")} cancelLabel={t("continueEditing")} confirmLabel={t("discardAndClose")} onCancel={() => { setSettingsLeave(null); leaveFocus.current?.focus(); }} onConfirm={() => { const action = settingsLeave; setSettingsLeave(null); if (!permissionSaved) setPermissions(previous => { const next = { ...previous }; delete next[selectedRole]; return next; }); action(); }} /></section></div> : null}
       <button className="action-button secondary settings-menu-trigger" aria-expanded={navOpen} aria-controls="settings-navigation" onClick={() => setNavOpen(true)} type="button"><Settings2 size={18} />{t("settingsCategories")}</button>
       <div className="system-settings-layout">
-        <SettingsNavigation activeSection={activeSection} leaveOpen={Boolean(settingsLeave)} narrow={narrow} navOpen={navOpen} navigateSettings={navigateSettings} navigationRef={navigationRef} setNavOpen={setNavOpen} setSettingsSearch={setSettingsSearch} settingsSearch={settingsSearch} t={t} />
+        <SettingsNavigation activeSection={activeSection} visibleSections={visibleSections} leaveOpen={Boolean(settingsLeave)} narrow={narrow} navOpen={navOpen} navigateSettings={navigateSettings} navigationRef={navigationRef} setNavOpen={setNavOpen} setSettingsSearch={setSettingsSearch} settingsSearch={settingsSearch} t={t} />
         <div className="settings-main" inert={Boolean(settingsLeave) || narrow && navOpen}>
           {activeSection === "general" ? <button type="button" className="text-link" onClick={() => navigateSettings({ section: "documents", panel: "upload" })}>{t("settingsGoDocuments")}<ChevronRight size={16} /></button> : null}
           {(activeSection === "people" ? ["users", "roles", "groups", "mappings"] : activeSection === "ai" ? ["models", "prompts"] : activeSection === "apiKeys" ? ["clients", "projects"] : activeSection === "status" ? ["status"] : []).map(section => { const notice = renderSectionReadNotice(section); return notice ? <div key={section}>{notice}</div> : null; })}
@@ -563,7 +580,7 @@ export default function SystemManagementWorkspace({
             <div className="system-security-note"><LockKeyhole size={17} /><div><strong>{t("systemSecurityMasking")}</strong><p>{t("systemSecurityMaskingHelp")}</p></div></div>
           </> : null}
 
-          {activeSection === "general" || activeSection === "documents" || activeSection === "question_answering" || activeSection === "approvals" ? <SystemParameterSettings key={`${systemReadScope}:${activeSection}`} section={activeSection} onDirtyChange={setParameterDirty} /> : null}
+          {activeSection === "general" || activeSection === "documents" || activeSection === "question_answering" || (activeSection === "approvals" && canArea("Approvals", "view")) ? <SystemParameterSettings key={`${systemReadScope}:${activeSection}`} section={activeSection} onDirtyChange={setParameterDirty} /> : null}
           {activeSection === "approvals" ? <ApprovalAdministrationPanel /> : null}
           {activeSection === "projects" ? <ProjectSettingsAdminPanel /> : null}
           {activeSection === "projects" ? <EmbeddingChangePanel /> : null}

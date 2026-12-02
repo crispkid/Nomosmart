@@ -8216,6 +8216,8 @@ small {
 .system-table th, .system-table td, .permission-matrix-table th, .permission-matrix-table td { padding: 12px 14px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: middle; }
 .system-table th, .permission-matrix-table thead th { background: var(--surface2); color: var(--text2); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .system-table tbody tr:last-child td, .permission-matrix-table tbody tr:last-child td { border-bottom: 0; }
+/* CHG-513 SYSPERM513-008: group heading rows in the permission matrix. */
+.permission-matrix-table tbody tr.permission-matrix-group th { background: var(--surface2); color: var(--text2); font-size: 12px; font-weight: 600; padding: 8px 14px; }
 .system-table tbody tr:hover{ background: var(--bg); }
 .system-table tbody tr.selected-row { background: var(--accent-soft); }
 .system-table td strong, .system-table td small { display: block; }

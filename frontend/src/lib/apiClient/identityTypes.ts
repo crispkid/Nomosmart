@@ -43,7 +43,7 @@ type PermissionValue = {
   can_execute: boolean;
 };
 
-export type PermissionMatrixResponse = { lock_version: number; permissions: PermissionValue[] };
+export type PermissionMatrixResponse = { lock_version: number; permissions: PermissionValue[]; fixed?: boolean };
 export type RoleUsersResponse = { lock_version: number; users: { user_id: string; source: string }[] };
 export type CountedPage<T> = { items: T[]; total: number };
 export type SystemListOptions = { q?: string; offset?: number; limit?: number; isActive?: boolean; signal?: AbortSignal };

@@ -10,7 +10,8 @@ from app.core.errors import AppError
 from app.db.models import AuthSession, IdentityUnlockGrant, Role, RolePermission, RoleUser, User
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, MENU_MODULE, MENU_SYSTEM_MANAGEMENT, PermissionAction, has_menu_permission, require_menu_permission
+from app.security.effective_permissions import user_grants, user_is_system_admin
+from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, MENU_MODULE, SYSTEM_PEOPLE, PermissionAction, grants_within, has_system_permission, require_menu_permission, require_system_permission
 from app.services.audit import add_audit
 
 
@@ -19,7 +20,7 @@ router = APIRouter(prefix="/users", tags=["users"])
 
 def _user_summaries(session: Session, users: list[User], context: IdentityContext) -> list[UserSummary]:
     summaries = [UserSummary.model_validate(user) for user in users]
-    if not users or not has_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW):
+    if not users or not has_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW):
         return summaries
     grouped: dict[UUID, dict[UUID, tuple[str, set[str]]]] = {}
     rows = session.execute(
@@ -66,7 +67,7 @@ def list_users(
                 .distinct()
         )
     else:
-        require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+        require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
         statement = select(User)
     if q and q.strip():
         value = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -85,9 +86,18 @@ def list_users(
     return summaries
 
 
+def _require_user_within_actor(session: Session, user: User, context: IdentityContext, request: Request, operation: str) -> None:
+    """CHG-513 SYSPERM513-005: only system-admin members may change a user who holds more than they do."""
+    if user_is_system_admin(session, context.user_id) or grants_within(user_grants(session, user.id), context.grants):
+        return
+    add_audit(session, actor_user_id=context.user_id, action=f"{operation}.denied", resource_type="user", resource_id=user.id, result="denied", request_id=request.state.request_id, summary={"reason": "user_exceeds_actor_permissions"})
+    session.commit()
+    raise AppError("user_exceeds_actor_permissions", "The user holds more than your own permissions", status_code=403)
+
+
 @router.get("/{user_id}", response_model=UserSummary)
 def get_user(user_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> UserSummary:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
     user = session.get(User, user_id)
     if user is None:
         raise AppError("user_not_found", "User was not found", status_code=404)
@@ -102,10 +112,11 @@ def update_user_local_fields(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> UserSummary:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.EDIT)
     user = session.get(User, user_id)
     if user is None:
         raise AppError("user_not_found", "User was not found", status_code=404)
+    _require_user_within_actor(session, user, context, request, "user.local.update")
     changes = payload.model_dump(exclude_unset=True)
     for field, value in changes.items():
         setattr(user, field, value)
@@ -124,10 +135,11 @@ def update_user_status(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> UserSummary:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.EDIT)
     user = session.get(User, user_id)
     if user is None:
         raise AppError("user_not_found", "User was not found", status_code=404)
+    _require_user_within_actor(session, user, context, request, "user.status")
     if user.auth_source == "emergency":
         raise AppError("emergency_deployment_only", "Emergency access is controlled by deployment procedures", status_code=403)
     old = user.is_active

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.5.2",
-  "required_version": "072",
+  "required_version": "073",
   "targets": {
     "SQL": {
-      "file": "V072__project_embedding_rebuild_runs.sql",
-      "checksum": -813541370,
-      "sha256": "d6d58b80ec24c3f98147e4f1ef82edb23d200df9761446cca0616e7c47a65e76"
+      "file": "V073__system_management_area_permissions.sql",
+      "checksum": 687916044,
+      "sha256": "9f77db98c9ecced66ec6698df471a6d65d6b0c716229955d8f889fdb0fac83de"
     }
   }
 }

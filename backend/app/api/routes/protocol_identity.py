@@ -22,7 +22,7 @@ from app.integrations.ldap_directory import LdapDirectory
 from app.security.auth_configuration import ProtocolConfiguration, configuration, current_setting, read_secret, seal, stage_configuration, unseal
 from app.security.context import IdentityContext, get_identity_context, resolve_identity_context
 from app.security.oidc_protocol import metadata, oauth_client, start_flow
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
+from app.security.permissions import SYSTEM_IDENTITY, PermissionAction, require_system_permission
 from app.security.session_auth import digest, require_session
 from app.services.audit import add_audit
 
@@ -33,7 +33,7 @@ SCOPE = "identity-settings"
 
 
 def editor(context: IdentityContext) -> None:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.EDIT)
 
 
 def unlock(session: Session, context: IdentityContext) -> IdentityUnlockGrant:
@@ -119,7 +119,7 @@ class BindingRequest(BaseModel):
 
 @router.get("")
 def get_settings(request: Request, response: Response, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> dict:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.VIEW)
     current = current_setting(session)
     try:
         grant = unlock(session, context)
@@ -329,7 +329,7 @@ def bind_identity(payload: BindingRequest, request: Request, context: IdentityCo
 
 @router.get("/directory-providers")
 def directory_providers(context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> list[dict]:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.VIEW)
     row = current_setting(session)
     cfg = configuration(row)
     return [{"id": str(cfg.directory.source_id), "name": cfg.directory.name, "vendor": cfg.directory.schema_type, "enabled": cfg.sync_enabled, "custom_user_search_filter": cfg.directory.user_filter, "config_hash": digest(json.dumps(cfg.directory.model_dump(mode="json"), sort_keys=True)), "checked_at": datetime.now(UTC).isoformat()}]

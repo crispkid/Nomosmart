@@ -3,14 +3,28 @@ import type { RoleRow } from "@/lib/systemManagement";
 
 /** Permission matrix definitions and role list types for system management (OPT424-038). */
 export const permissionMenuRows = [
-  { key: "Menu.KnowledgeProjects", moduleName: "Menu", functionName: "KnowledgeProjects", labelKey: "systemMenuKnowledgeProjects", descriptionKey: "systemMenuKnowledgeProjectsHelp", actions: ["view", "create"] },
-  { key: "Menu.Reports", moduleName: "Menu", functionName: "Reports", labelKey: "systemMenuReports", descriptionKey: "systemMenuReportsHelp", actions: ["view"] },
-  { key: "Menu.SystemManagement", moduleName: "Menu", functionName: "SystemManagement", labelKey: "systemMenuSystemManagement", descriptionKey: "systemMenuSystemManagementHelp", actions: ["view", "create", "edit", "delete"] },
-  { key: "Project.ProjectArchive", moduleName: "Project", functionName: "ProjectArchive", labelKey: "systemProjectArchive", descriptionKey: "systemProjectArchiveHelp", actions: ["execute"] },
-  { key: "Report.ModelReport", moduleName: "Report", functionName: "ModelReport", labelKey: "systemReportModelReport", descriptionKey: "systemReportModelReportHelp", actions: ["view"] },
+  { key: "Menu.KnowledgeProjects", group: "general", moduleName: "Menu", functionName: "KnowledgeProjects", labelKey: "systemMenuKnowledgeProjects", descriptionKey: "systemMenuKnowledgeProjectsHelp", actions: ["view", "create"] },
+  { key: "Menu.Reports", group: "general", moduleName: "Menu", functionName: "Reports", labelKey: "systemMenuReports", descriptionKey: "systemMenuReportsHelp", actions: ["view"] },
+  // CHG-513 SYSPERM513-007: all-project report scope, formerly implied by system management.
+  { key: "Report.AllProjects", group: "general", moduleName: "Report", functionName: "AllProjects", labelKey: "systemReportAllProjects", descriptionKey: "systemReportAllProjectsHelp", actions: ["view"] },
+  { key: "Report.ModelReport", group: "general", moduleName: "Report", functionName: "ModelReport", labelKey: "systemReportModelReport", descriptionKey: "systemReportModelReportHelp", actions: ["view"] },
+  { key: "Project.ProjectArchive", group: "general", moduleName: "Project", functionName: "ProjectArchive", labelKey: "systemProjectArchive", descriptionKey: "systemProjectArchiveHelp", actions: ["execute"] },
   // CHG-467 REVROUTE467-008: independent; no other permission implies it.
-  { key: "Approval.ApprovalAdministration", moduleName: "Approval", functionName: "ApprovalAdministration", labelKey: "systemApprovalAdministration", descriptionKey: "systemApprovalAdministrationHelp", actions: ["execute"] }
+  { key: "Approval.ApprovalAdministration", group: "general", moduleName: "Approval", functionName: "ApprovalAdministration", labelKey: "systemApprovalAdministration", descriptionKey: "systemApprovalAdministrationHelp", actions: ["execute"] },
+  // CHG-513 SYSPERM513-001: one row per system management settings area.
+  { key: "System.People", group: "system", moduleName: "System", functionName: "People", labelKey: "systemAreaPeople", descriptionKey: "systemAreaPeopleHelp", actions: ["view", "create", "edit", "delete"] },
+  { key: "System.Identity", group: "system", moduleName: "System", functionName: "Identity", labelKey: "systemAreaIdentity", descriptionKey: "systemAreaIdentityHelp", actions: ["view", "edit"] },
+  { key: "System.AI", group: "system", moduleName: "System", functionName: "AI", labelKey: "systemAreaAI", descriptionKey: "systemAreaAIHelp", actions: ["view", "create", "edit", "delete"] },
+  { key: "System.Documents", group: "system", moduleName: "System", functionName: "Documents", labelKey: "systemAreaDocuments", descriptionKey: "systemAreaDocumentsHelp", actions: ["view", "edit"] },
+  { key: "System.QuestionAnswering", group: "system", moduleName: "System", functionName: "QuestionAnswering", labelKey: "systemAreaQuestionAnswering", descriptionKey: "systemAreaQuestionAnsweringHelp", actions: ["view", "edit"] },
+  { key: "System.ProjectSettings", group: "system", moduleName: "System", functionName: "ProjectSettings", labelKey: "systemAreaProjectSettings", descriptionKey: "systemAreaProjectSettingsHelp", actions: ["view", "edit"] },
+  { key: "System.Approvals", group: "system", moduleName: "System", functionName: "Approvals", labelKey: "systemAreaApprovals", descriptionKey: "systemAreaApprovalsHelp", actions: ["view", "edit"] },
+  { key: "System.ApiKeys", group: "system", moduleName: "System", functionName: "ApiKeys", labelKey: "systemAreaApiKeys", descriptionKey: "systemAreaApiKeysHelp", actions: ["view", "create", "edit", "delete"] },
+  { key: "System.General", group: "system", moduleName: "System", functionName: "General", labelKey: "systemAreaGeneral", descriptionKey: "systemAreaGeneralHelp", actions: ["view", "edit"] },
+  { key: "System.Status", group: "system", moduleName: "System", functionName: "Status", labelKey: "systemAreaStatus", descriptionKey: "systemAreaStatusHelp", actions: ["view"] },
 ] as const;
+
+export const permissionGroupLabels = { general: "systemPermissionGroupGeneral", system: "systemPermissionGroupSystem" } as const;
 
 export type PermissionAction = "view" | "create" | "edit" | "delete" | "execute";
 

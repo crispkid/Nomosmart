@@ -8,11 +8,11 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.db.models import ApprovalRequest, ApprovalTask, ProjectMember, ProjectOwner, ReviewRecord, Role, RolePermission, RoleUser, User
 from app.security.context import IdentityContext
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, has_menu_permission
+from app.security.permissions import SYSTEM_APPROVALS, PermissionAction, has_system_permission
 
 
 def is_approval_auditor(session: Session, context: IdentityContext) -> bool:
-    if not has_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW):
+    if not has_system_permission(context.grants, SYSTEM_APPROVALS, PermissionAction.VIEW):
         return False
     return session.scalar(
         select(Role.id)

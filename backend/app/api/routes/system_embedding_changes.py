@@ -23,7 +23,7 @@ from app.domain.embedding_rebuild import blocking_documents, open_run, run_view,
 from app.domain.project_access import resolve_project_models
 from app.domain.project_model_changes import model_change_audit, model_change_impact
 from app.security.context import IdentityContext, get_identity_context
-from app.security.permissions import MENU_SYSTEM_MANAGEMENT, PermissionAction, require_menu_permission
+from app.security.permissions import SYSTEM_PROJECT_SETTINGS, PermissionAction, require_system_permission
 from app.services.audit import add_audit
 
 router = APIRouter(prefix="/system/embedding-changes", tags=["system"])
@@ -66,7 +66,7 @@ class EmbeddingChangeResult(BaseModel):
 
 @router.get("", response_model=EmbeddingChangeOverview)
 def embedding_change_overview(context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> EmbeddingChangeOverview:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.VIEW)
+    require_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.VIEW)
     projects = list(session.scalars(select(Project).where(Project.status == "active").order_by(Project.name, Project.id)))
     model_ids = {value for project in projects for value in (project.llm_model_id, project.embedding_model_id) if value}
     models = {model.id: model for model in session.scalars(select(AIModel).where(AIModel.id.in_(model_ids)))} if model_ids else {}
@@ -86,7 +86,7 @@ def embedding_change_overview(context: IdentityContext = Depends(get_identity_co
 @router.post("/impact", response_model=ProjectModelChangeImpactItem)
 def embedding_change_impact(payload: EmbeddingChangeRequest, context: IdentityContext = Depends(get_identity_context),
                             session: Session = Depends(get_db)) -> ProjectModelChangeImpactItem:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.EDIT)
     project = _active_project(session, payload.project_id)
     return ProjectModelChangeImpactItem(**model_change_impact(session, project, {"embedding_model_id": payload.embedding_model_id},
                                                               visible_project_ids=None))
@@ -95,7 +95,7 @@ def embedding_change_impact(payload: EmbeddingChangeRequest, context: IdentityCo
 @router.post("", response_model=EmbeddingChangeResult)
 def change_project_embedding(payload: EmbeddingChangeRequest, request: Request, context: IdentityContext = Depends(get_identity_context),
                              session: Session = Depends(get_db)) -> EmbeddingChangeResult:
-    require_menu_permission(list(context.grants), MENU_SYSTEM_MANAGEMENT, PermissionAction.EDIT)
+    require_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.EDIT)
     project = session.scalar(select(Project).where(Project.id == payload.project_id).with_for_update())
     if project is None:
         raise AppError("project_not_found", "Project was not found", status_code=404)
