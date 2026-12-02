@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.5.2",
-  "required_version": "073",
+  "required_version": "074",
   "targets": {
     "SQL": {
-      "file": "V073__system_management_area_permissions.sql",
-      "checksum": 687916044,
-      "sha256": "9f77db98c9ecced66ec6698df471a6d65d6b0c716229955d8f889fdb0fac83de"
+      "file": "V074__project_role_templates.sql",
+      "checksum": 211231438,
+      "sha256": "5cde11182c65fb2381ec6f8d400b83f6f0a61e131b7c8124045500467203a9e5"
     }
   }
 }

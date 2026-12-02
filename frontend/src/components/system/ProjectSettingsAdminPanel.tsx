@@ -10,7 +10,7 @@ import { SettingsCard } from "@/components/SettingsCard";
 import { useAuth } from "@/components/AuthProvider";
 import { StateBadge } from "@/components/system/SystemUi";
 import {
-  batchProjectSettings, getProjectModelChangeImpact, getProjectSettings, listModels, listProjectSettings, listUsersPage,
+  batchProjectSettings, getProjectModelChangeImpact, getProjectSettings, listModels, listProjectRoleTemplates, listProjectSettings, listUsersPage, type ProjectRoleTemplate,
   type AIModelResponse, type ApiFetch, type ProjectModelChangeImpactItem, type ProjectSettingsBatch, type ProjectSettingsItem, type ProjectSettingsResult, type UserSummary
 } from "@/lib/api";
 import { ModelChangeImpact, impactCodes } from "@/components/projectModels/ModelChangeImpact";
@@ -116,7 +116,7 @@ export function ProjectSettingsAdminPanel() {
     </div> : null}
     {dialog === "models" ? <ModelsDialog apiFetch={apiFetch} projectIds={selected} busy={busy} onClose={() => setDialog(null)} onSubmit={models => void run({ action: "set_models", project_ids: selected, ...models })} /> : null}
     {dialog === "put_member" || dialog === "remove_member" ? <MemberDialog apiFetch={apiFetch} mode={dialog} count={selected.length} busy={busy} onClose={() => setDialog(null)}
-      onSubmit={(userId, role) => void run(dialog === "put_member" ? { action: "put_member", project_ids: selected, user_id: userId, role: role! } : { action: "remove_member", project_ids: selected, user_id: userId })} /> : null}
+      onSubmit={(userId, role, templateId) => void run(dialog === "put_member" ? { action: "put_member", project_ids: selected, user_id: userId, role: role!, role_template_id: templateId ?? null } : { action: "remove_member", project_ids: selected, user_id: userId })} /> : null}
     {detail ? <MembersDialog project={detail} onClose={() => setDetail(null)} /> : null}
   </SettingsCard>;
 }
@@ -172,14 +172,19 @@ export function ModelsDialog({ apiFetch, projectIds, busy, onClose, onSubmit }: 
   </Modal>;
 }
 
-export function MemberDialog({ apiFetch, mode, count, busy, onClose, onSubmit }: { apiFetch: ApiFetch; mode: "put_member" | "remove_member"; count: number; busy: boolean; onClose: () => void; onSubmit: (userId: string, role?: string) => void }) {
+export function MemberDialog({ apiFetch, mode, count, busy, onClose, onSubmit }: { apiFetch: ApiFetch; mode: "put_member" | "remove_member"; count: number; busy: boolean; onClose: () => void; onSubmit: (userId: string, role?: string, templateId?: string) => void }) {
   const { t, format } = useI18n();
   const [query, setQuery] = useState("");
   const [users, setUsers] = useState<UserSummary[]>([]);
   const [userId, setUserId] = useState("");
   const [role, setRole] = useState<string>("viewer");
+  const [templateId, setTemplateId] = useState("");
   const [searching, setSearching] = useState(false);
   const adding = mode === "put_member";
+  // CHG-514 PROLE514-003: a non-Owner member may get a custom role template instead of the built-in one.
+  const readTemplates = useCallback((signal: AbortSignal) => listProjectRoleTemplates(apiFetch, { includeInactive: false, signal }), [apiFetch]);
+  const templates = useReadResource<ProjectRoleTemplate[]>(readTemplates, "project-settings-role-templates", adding);
+  const customTemplates = (templates.data ?? []).filter(template => !template.builtin_key);
   async function find() {
     if (!query.trim()) return;
     setSearching(true);
@@ -191,7 +196,7 @@ export function MemberDialog({ apiFetch, mode, count, busy, onClose, onSubmit }:
   return <Modal aria-labelledby="project-settings-member-title" className="modal-panel modal-compact" onBackdropMouseDown={() => { if (!busy) onClose(); }} onEscape={() => { if (!busy) onClose(); }}>
     <div className="modal-header"><div><p className="eyebrow">{format("projectSettingsSelected", { count })}</p><h2 id="project-settings-member-title">{t(title)}</h2></div>
       <button aria-label={t("close")} className="icon-button" disabled={busy} onClick={onClose} type="button"><X size={18} /></button></div>
-    <form onSubmit={event => { event.preventDefault(); if (userId) onSubmit(userId, adding ? role : undefined); }}>
+    <form onSubmit={event => { event.preventDefault(); if (userId) onSubmit(userId, adding ? role : undefined, adding && role !== "owner" && templateId ? templateId : undefined); }}>
       <p className="field-note">{t(adding ? "projectSettingsPutMemberHelp" : "projectSettingsRemoveMemberHelp")}</p>
       <div className="project-settings-user-search">
         <label className="field-stack"><span>{t("projectsSearchUsers")}</span><input type="search" value={query} disabled={busy} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void find(); } }} placeholder={t("projectsSearchUsersPlaceholder")} /></label>
@@ -205,6 +210,11 @@ export function MemberDialog({ apiFetch, mode, count, busy, onClose, onSubmit }:
       {adding ? <label className="field-stack"><span>{t("projectSettingsRole")}</span>
         <DropdownSelect disabled={busy} value={role} onChange={event => setRole(event.target.value)}>
           {ROLES.map(item => <option key={item} value={item}>{t(item === "owner" ? "projectRoleOwner" : item === "editor" ? "projectRoleEditor" : "projectRoleViewer")}</option>)}
+        </DropdownSelect></label> : null}
+      {adding && role !== "owner" && customTemplates.length ? <label className="field-stack"><span>{t("projectMemberTemplate")}</span>
+        <DropdownSelect disabled={busy} value={templateId} onChange={event => setTemplateId(event.target.value)}>
+          <option value="">{t(role === "editor" ? "projectRoleEditor" : "projectRoleViewer")}</option>
+          {customTemplates.map(template => <option key={template.id} value={template.id}>{template.name}</option>)}
         </DropdownSelect></label> : null}
       <div className="modal-actions"><button className="action-button secondary" disabled={busy} onClick={onClose} type="button">{t("cancel")}</button>
         <button className={`action-button${adding ? "" : " danger"}`} disabled={busy || !userId} type="submit">{busy ? t("loadingData") : t("projectSettingsApply")}</button></div>
@@ -221,6 +231,8 @@ export function MembersDialog({ project, onClose }: { project: ProjectSettingsIt
     {project.members?.length ? <DataTable rows={project.members} rowKey={member => member.user_id} columns={[
       { key: "name", header: t("projectSettingsUser"), rowHeader: true, cell: member => <><strong>{member.display_name}</strong><small>{member.email ?? ""}</small></> },
       { key: "role", header: t("projectSettingsRole"), cell: member => label(member.role) },
+      { key: "template", header: t("projectMemberTemplate"), cell: member => member.role === "owner" ? "-"
+        : member.role_template_builtin_key ? label(member.role_template_builtin_key) : member.role_template_name ?? "-" },
     ]} /> : <p className="field-note">{t("projectSettingsNoMembers")}</p>}
   </Modal>;
 }

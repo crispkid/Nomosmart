@@ -53,3 +53,75 @@ def require_project_role(
     if has_project_role(session, project_id, user_id, allowed_roles):
         return
     raise AppError(code, message, status_code=403)
+
+
+# CHG-514 PROLE514-001: project operations a role template switches on or off. Viewing project content is
+# always allowed to members and is not part of a template; Owner governance is never part of one (D514-01).
+PROJECT_OPERATIONS = (
+    "upload",
+    "update_source",
+    "extract",
+    "edit_content",
+    "references",
+    "submit_review",
+    "manage_documents",
+    "validation_questions",
+    "chat_test",
+    "view_graph",
+)
+# Operations that do not write project content; a template with only these makes a viewer-class member (D514-03).
+READ_ONLY_OPERATIONS = frozenset({"chat_test", "view_graph"})
+
+
+def member_class_for_operations(operations) -> str:
+    return "viewer" if set(operations) <= READ_ONLY_OPERATIONS else "editor"
+
+
+def project_operations(session: Session, project_id: UUID, user_id: UUID) -> frozenset[str]:
+    """Operations the user may perform in the project: every operation for an Owner, the member's template
+    (or the built-in template of its editor/viewer row, D514-04), nothing for a non-member."""
+    from app.db.models import ProjectRoleTemplate
+
+    if session.get(ProjectOwner, (project_id, user_id)) is not None:
+        return frozenset(PROJECT_OPERATIONS)
+    rows = session.execute(
+        select(ProjectMember.project_role, ProjectMember.role_template_id).where(
+            ProjectMember.project_id == project_id, ProjectMember.user_id == user_id
+        )
+    ).all()
+    if not rows:
+        return frozenset()
+    if any(role == "owner" for role, _ in rows):
+        return frozenset(PROJECT_OPERATIONS)
+    role, template_id = rows[0]
+    template = (
+        session.get(ProjectRoleTemplate, template_id)
+        if template_id is not None
+        else session.scalar(select(ProjectRoleTemplate).where(ProjectRoleTemplate.builtin_key == role))
+    )
+    if template is None or template.deleted_at is not None:
+        return frozenset()
+    return frozenset(template.operations) & frozenset(PROJECT_OPERATIONS)
+
+
+def has_project_operation(session: Session, project_id: UUID, user_id: UUID, operation: str) -> bool:
+    if operation not in PROJECT_OPERATIONS:
+        raise ValueError(f"unknown project operation: {operation}")
+    return operation in project_operations(session, project_id, user_id)
+
+
+def require_project_operation(
+    session: Session,
+    project_id: UUID,
+    user_id: UUID,
+    visible_project_ids: set[UUID],
+    operation: str,
+    *,
+    code: str = "project_editor_required",
+    message: str = "Your project role does not allow this operation",
+) -> None:
+    """CHG-514 D514-05: the single check for project operations; existing endpoints keep their 403 codes."""
+    require_project_scope(project_id, visible_project_ids)
+    if has_project_operation(session, project_id, user_id, operation):
+        return
+    raise AppError(code, message, status_code=403)

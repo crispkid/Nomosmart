@@ -95,3 +95,7 @@ export type {
   EmbeddingRebuildConsent, EmbeddingRebuildDocument, EmbeddingRebuildEstimate, EmbeddingRebuildPlan, EmbeddingRebuildRun,
   ProjectEmbeddingRebuildStatus, EmbeddingChangeProject, EmbeddingChangeOverview, EmbeddingChangeRequest
 } from "./apiClient/embeddingRebuildRequests";
+export {
+  projectOperations, listProjectRoleTemplates, createProjectRoleTemplate, updateProjectRoleTemplate, deleteProjectRoleTemplate, memberClassFor
+} from "./apiClient/projectRoleTemplateRequests";
+export type { ProjectOperation, ProjectRoleTemplate, ProjectRoleTemplateInput, ProjectRoleTemplateUpdate } from "./apiClient/projectRoleTemplateRequests";

@@ -1,15 +1,15 @@
 "use client";
 
 import type { RefObject } from "react";
-import { Activity, Bot, ClipboardCheck, FolderCog, KeyRound, Layers3, MessagesSquare, Search, ShieldCheck, SlidersHorizontal, UsersRound, X, type LucideIcon } from "lucide-react";
+import { Activity, Bot, ClipboardCheck, FolderCog, KeyRound, Layers3, MessagesSquare, Search, ShieldCheck, SlidersHorizontal, UserCog, UsersRound, X, type LucideIcon } from "lucide-react";
 import type { TranslationKey } from "@/lib/i18nClient";
 import { settingsSections, type SettingsPosition } from "@/lib/systemRouteState";
 
 const settingsPanelLabels: Record<string, TranslationKey> = {
-  users: "systemUsers", roles: "systemRoles", permissions: "systemPermissions", login: "protocolSignInMethod", directory: "protocolDirectoryTitle", credentials: "protocolCredentials", sync: "protocolScheduleTitle", "sync-history": "protocolSyncHistory", emergency: "identityEmergencyAccess", models: "systemModels", prompts: "systemPrompts", upload: "settingsUpload", retention: "settingsRetention", ocr: "settingsOCR", clients: "settingsApiKeys", time: "settingsTime", drafts: "settingsDrafts", runtime: "settingsRuntime", routing: "settingsReferenceRouting", expansion: "settingsReferenceExpansion", subquestions: "settingsSubquestions", retrieval: "settingsRetrievalDepth", rerank: "settingsRerank", "project-settings": "settingsProjectSettings", "embedding-change": "embeddingChangeTitle", fallback: "settingsApprovalFallback", administration: "settingsApprovalAdministration", dependencies: "systemDependencies", providers: "systemAiProviders", errors: "systemRecentErrors"
+  users: "systemUsers", roles: "systemRoles", permissions: "systemPermissions", login: "protocolSignInMethod", directory: "protocolDirectoryTitle", credentials: "protocolCredentials", sync: "protocolScheduleTitle", "sync-history": "protocolSyncHistory", emergency: "identityEmergencyAccess", models: "systemModels", prompts: "systemPrompts", upload: "settingsUpload", retention: "settingsRetention", ocr: "settingsOCR", clients: "settingsApiKeys", time: "settingsTime", drafts: "settingsDrafts", runtime: "settingsRuntime", routing: "settingsReferenceRouting", expansion: "settingsReferenceExpansion", subquestions: "settingsSubquestions", retrieval: "settingsRetrievalDepth", rerank: "settingsRerank", "project-settings": "settingsProjectSettings", "embedding-change": "embeddingChangeTitle", "project-role-templates": "projectRoleTemplatesTitle", fallback: "settingsApprovalFallback", administration: "settingsApprovalAdministration", dependencies: "systemDependencies", providers: "systemAiProviders", errors: "systemRecentErrors"
 };
 const settingsPanelHelp: Record<string, TranslationKey> = {
-  users: "systemUserManagementDescription", roles: "systemRolesDescription", permissions: "systemPermissionsDescription", login: "protocolSettingsHelp", directory: "protocolDirectoryHelp", credentials: "protocolCredentialsHelp", sync: "protocolDailyDelayHelp", models: "systemModelsDescription", prompts: "systemPromptsDescription", upload: "settingsUploadHelp", retention: "settingsRetentionHelp", ocr: "ocrRequestTokenSettingHelp", clients: "systemApiKeysDescription", time: "settingsTimezoneHelp", drafts: "systemSessionDraftTtlHelp", runtime: "systemStatusDescription", routing: "referenceRoutingEnabledHelp", expansion: "referenceExpansionEnabledHelp", subquestions: "subquestionEnabledHelp", retrieval: "retrievalTopKHelp", rerank: "rerankEnabledHelp", "project-settings": "projectSettingsHelp", "embedding-change": "embeddingChangeHelp", fallback: "approvalOwnerFallbackHelp", administration: "approvalAdministrationHelp"
+  users: "systemUserManagementDescription", roles: "systemRolesDescription", permissions: "systemPermissionsDescription", login: "protocolSettingsHelp", directory: "protocolDirectoryHelp", credentials: "protocolCredentialsHelp", sync: "protocolDailyDelayHelp", models: "systemModelsDescription", prompts: "systemPromptsDescription", upload: "settingsUploadHelp", retention: "settingsRetentionHelp", ocr: "ocrRequestTokenSettingHelp", clients: "systemApiKeysDescription", time: "settingsTimezoneHelp", drafts: "systemSessionDraftTtlHelp", runtime: "systemStatusDescription", routing: "referenceRoutingEnabledHelp", expansion: "referenceExpansionEnabledHelp", subquestions: "subquestionEnabledHelp", retrieval: "retrievalTopKHelp", rerank: "rerankEnabledHelp", "project-settings": "projectSettingsHelp", "embedding-change": "embeddingChangeHelp", "project-role-templates": "projectRoleTemplatesHelp", fallback: "approvalOwnerFallbackHelp", administration: "approvalAdministrationHelp"
 };
 
 const settingsSearchFields: Record<string, TranslationKey[]> = {
@@ -28,13 +28,14 @@ const settingsSearchFields: Record<string, TranslationKey[]> = {
   rerank: ["rerankEnabledLabel", "rerankModelLabel", "rerankMinScoreLabel"],
   "project-settings": ["projectSettingsSetModels", "projectSettingsPutMember", "projectSettingsRemoveMember", "projectSettingsRerank"],
   "embedding-change": ["embeddingChangeAction", "rebuildTitle"],
+  "project-role-templates": ["projectRoleTemplateCreate", "projectRoleEditor", "projectRoleViewer"],
   fallback: ["approvalOwnerFallbackLabel"],
   administration: ["approvalAdministrationUnattended", "approvalAdministrationReassign", "approvalAdministrationReturn"]
 };
 
 // Icons are keyed by section id so adding a section cannot shift or drop them (CHG-445).
 const sectionIcons: Record<SettingsPosition["section"], LucideIcon> = {
-  people: UsersRound, identity: ShieldCheck, ai: Bot, documents: Layers3, question_answering: MessagesSquare, projects: FolderCog, approvals: ClipboardCheck, apiKeys: KeyRound, general: SlidersHorizontal, status: Activity
+  people: UsersRound, identity: ShieldCheck, ai: Bot, documents: Layers3, question_answering: MessagesSquare, projects: FolderCog, projectRoles: UserCog, approvals: ClipboardCheck, apiKeys: KeyRound, general: SlidersHorizontal, status: Activity
 };
 
 type SettingsNavigationProps = {

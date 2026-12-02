@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.schemas import ProjectEmbeddingRebuildStatus, ProjectModelChangeImpactRequest, ProjectModelChangeImpactResponse, ProjectStatusCounts, ProjectArchiveImpactResponse, ProjectArchiveRequest, ProjectCreate, ProjectMemberCandidate, ProjectMemberCandidatePage, ProjectMemberResponse, ProjectMemberUpdate, ProjectResponse, ProjectRetrievalSettingsResponse, ProjectRetrievalSettingsUpdate, ProjectUpdate
 from app.domain.retrieval_tuning import system_rerank_available
 from app.core.errors import AppError
-from app.db.models import AIModel, Document, DocumentVersion, Project, ProjectArchiveRun, ProjectMember, ProjectOwner, User
+from app.db.models import AIModel, Document, DocumentVersion, Project, ProjectArchiveRun, ProjectMember, ProjectOwner, User, ProjectRoleTemplate
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_response_projection as _project_response_projection, require_project_owner as _require_project_owner, resolve_project_models as _resolve_models
@@ -33,6 +33,7 @@ from app.domain import project_overview as _overview
 from app.domain.project_model_changes import MODEL_FIELDS, model_change_audit, model_change_impact
 from app.domain.embedding_rebuild import latest_run, run_view, start_embedding_change
 from app.services.audit import add_audit
+from app.domain.project_role_templates import member_assignment, template_labels
 
 
 router = APIRouter(prefix="/projects", tags=["projects"])
@@ -500,9 +501,13 @@ def list_project_members(project_id: UUID, context: IdentityContext = Depends(ge
     _get_scoped_project(session, project_id, context)
     rows = session.execute(select(ProjectMember, User).join(User, User.id == ProjectMember.user_id).where(ProjectMember.project_id == project_id).order_by(User.display_name, ProjectMember.project_role)).all()
     grouped: dict[UUID, ProjectMemberResponse] = {}
+    # CHG-514: each non-Owner member shows its role template (null on an editor/viewer row: the built-in one).
+    builtins = {template.builtin_key: template for template in session.scalars(select(ProjectRoleTemplate).where(ProjectRoleTemplate.builtin_key.is_not(None)))}
+    labels = template_labels(session, {membership.role_template_id for membership, _ in rows if membership.role_template_id})
     for membership, user in rows:
         existing = grouped.get(user.id)
         if existing is None:
+            template = None if membership.project_role == "owner" else (labels.get(membership.role_template_id) if membership.role_template_id else builtins.get(membership.project_role))
             grouped[user.id] = ProjectMemberResponse(
                 user_id=user.id,
                 given_name=user.given_name,
@@ -510,6 +515,9 @@ def list_project_members(project_id: UUID, context: IdentityContext = Depends(ge
                 display_name=user.display_name,
                 email=user.email,
                 roles=[membership.project_role],
+                role_template_id=template.id if template else None,
+                role_template_name=template.name if template else None,
+                role_template_builtin_key=template.builtin_key if template else None,
             )
         else:
             canonical = canonical_project_role(set(existing.roles) | {membership.project_role})
@@ -569,14 +577,16 @@ def replace_project_member(project_id: UUID, user_id: UUID, payload: ProjectMemb
         )
     )
     previous_role = canonical_project_role(previous_roles)
+    # CHG-514 PROLE514-003: a non-Owner member gets a role template (the built-in one of its role by default).
+    stored_role, template_id = member_assignment(session, role, payload.role_template_id)
     session.execute(delete(ProjectMember).where(ProjectMember.project_id == project_id, ProjectMember.user_id == user_id))
     session.execute(delete(ProjectOwner).where(ProjectOwner.project_id == project_id, ProjectOwner.user_id == user_id))
     now = datetime.now(UTC)
-    session.add(ProjectMember(project_id=project_id, user_id=user_id, project_role=role, created_at=now))
-    if role == "owner":
+    session.add(ProjectMember(project_id=project_id, user_id=user_id, project_role=stored_role, role_template_id=template_id, created_at=now))
+    if stored_role == "owner":
         session.add(ProjectOwner(project_id=project_id, user_id=user_id, created_at=now))
     project.lock_version += 1
-    add_audit(session, actor_user_id=context.user_id, action="project.member.replace", resource_type="project", resource_id=project_id, result="success", request_id=request.state.request_id, summary={"user_id": str(user_id), "before_role": previous_role, "after_role": role, "roles": [role]})
+    add_audit(session, actor_user_id=context.user_id, action="project.member.replace", resource_type="project", resource_id=project_id, result="success", request_id=request.state.request_id, summary={"user_id": str(user_id), "before_role": previous_role, "after_role": stored_role, "roles": [stored_role], "role_template_id": str(template_id) if template_id else None})
     session.commit()
     return list_project_members(project_id, context, session)
 

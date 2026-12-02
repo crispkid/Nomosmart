@@ -33,6 +33,7 @@ from app.domain.conversation_history import ConversationContext, chat_test_conte
 from app.domain.model_usage import record_model_usage
 from app.domain.retrieval_tuning import resolve_retrieval_tuning
 from app.domain.project_access import get_scoped_project
+from app.security.project_roles import require_project_operation
 from app.domain.project_retrieval import (
     _resolve_document_staging_scope,
     _resolve_retrieval_scope,
@@ -64,6 +65,9 @@ def create_internal_response(
 ):
     parsed = parse_create_request(body, channel="internal")
     payload = _chat_payload(parsed)
+    # CHG-514 PROLE514-001: asking questions in the project chat test needs the chat_test operation.
+    project = get_scoped_project(session, parsed.project_id, context)
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")
     if not parsed.stream:
         created_at = datetime.now(UTC)
         result = run_chat_test_query(parsed.project_id, payload, context, session)

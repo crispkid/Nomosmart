@@ -5,7 +5,8 @@ import { useCallback, useState } from "react";
 import { AlertTriangle, Clock3, ShieldCheck, Trash2, UserPlus, UserRoundCog, X } from "lucide-react";
 import { ProjectMemberAutocomplete } from "@/components/ProjectMemberAutocomplete";
 import { ProjectMemberRoleSelector } from "@/components/ProjectMemberRoleSelector";
-import { getProject, listProjectMembers, removeProjectMember, replaceProjectMember, searchProjectMemberCandidates, type ApiError, type ProjectMemberCandidate, type ProjectMemberResponse } from "@/lib/api";
+import { getProject, listProjectMembers, listProjectRoleTemplates, removeProjectMember, replaceProjectMember, searchProjectMemberCandidates, type ApiError, type ProjectMemberCandidate, type ProjectMemberResponse, type ProjectRoleTemplate } from "@/lib/api";
+import { templateName } from "@/components/system/ProjectRoleTemplatesPanel";
 import { formatPersonName } from "@/lib/personName";
 import { availableProjectMemberCandidates, projectMemberOwnerProtection } from "@/lib/projectPermissions";
 import { useDebouncedProjectMemberCandidateSearch } from "@/lib/useDebouncedProjectMemberCandidateSearch";
@@ -30,6 +31,9 @@ export function useProjectPermissionState(deps: ProjectPermissionStateDeps) {
   const [permissionError, setPermissionError] = useState<ApiError | Error | null>(null);
   const [permissionSavingUserId, setPermissionSavingUserId] = useState<string | null>(null);
   const [permissionRemovingUserId, setPermissionRemovingUserId] = useState<string | null>(null);
+  // CHG-514 PROLE514-003: active role templates a non-Owner member can be given ("" = the built-in one of the tab).
+  const [roleTemplates, setRoleTemplates] = useState<ProjectRoleTemplate[]>([]);
+  const [pendingTemplateId, setPendingTemplateId] = useState("");
   const permissionRoleLabel = (role: ProjectMemberRole) => t(projectMemberRoles.find((item) => item.id === role)?.labelKey ?? "projectRoleViewer");
   const membersForActiveRole = projectMembers.filter((member) => member.roles.includes(activePermissionRole));
   const searchPermissionCandidates = useCallback(
@@ -58,20 +62,22 @@ export function useProjectPermissionState(deps: ProjectPermissionStateDeps) {
             ? t("projectImportPermissionSearchMissingAccess")
             : t("projectImportPermissionSearchNoResults")
         : "";
-  return { permissionPanelOpen, setPermissionPanelOpen, projectMembers, setProjectMembers, permissionQuery, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, permissionLoading, setPermissionLoading, permissionError, setPermissionError, permissionSavingUserId, setPermissionSavingUserId, permissionRemovingUserId, setPermissionRemovingUserId, permissionRoleLabel, membersForActiveRole, searchPermissionCandidates, permissionCandidateSearch, permissionUsers, filteredPermissionUsers, permissionSearchMessage };
+  return { roleTemplates, setRoleTemplates, pendingTemplateId, setPendingTemplateId, permissionPanelOpen, setPermissionPanelOpen, projectMembers, setProjectMembers, permissionQuery, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, permissionLoading, setPermissionLoading, permissionError, setPermissionError, permissionSavingUserId, setPermissionSavingUserId, permissionRemovingUserId, setPermissionRemovingUserId, permissionRoleLabel, membersForActiveRole, searchPermissionCandidates, permissionCandidateSearch, permissionUsers, filteredPermissionUsers, permissionSearchMessage };
 }
 
 /** Project member permission actions, created each render once workspace dependencies exist. */
 export function createProjectPermissionActions(state: ProjectPermissionState, deps: ProjectPermissionDeps) {
-  const { setPermissionPanelOpen, projectMembers, setProjectMembers, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, setPermissionLoading, setPermissionError, permissionSavingUserId, setPermissionSavingUserId, permissionRemovingUserId, setPermissionRemovingUserId } = state;
+  const { setRoleTemplates, pendingTemplateId, setPendingTemplateId, setPermissionPanelOpen, projectMembers, setProjectMembers, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, setPermissionLoading, setPermissionError, permissionSavingUserId, setPermissionSavingUserId, permissionRemovingUserId, setPermissionRemovingUserId } = state;
 
   async function loadProjectPermissions() {
     const { apiFetch, params, setProject, setProjectAccess } = deps;
     setPermissionLoading(true);
     setPermissionError(null);
     try {
-      const [members, freshProject] = await Promise.all([listProjectMembers(apiFetch, params.id), getProject(apiFetch, params.id)]);
+      const [members, freshProject, templates] = await Promise.all([listProjectMembers(apiFetch, params.id), getProject(apiFetch, params.id),
+        listProjectRoleTemplates(apiFetch, { includeInactive: false }).catch(() => [] as ProjectRoleTemplate[])]);
       setProjectMembers(members);
+      setRoleTemplates(templates);
       setProject(freshProject);
       setProjectAccess("granted");
     } catch (error) {
@@ -88,8 +94,26 @@ export function createProjectPermissionActions(state: ProjectPermissionState, de
     setPermissionPanelOpen(true);
     setPermissionQuery("");
     setPendingPermissionUsers([]);
+    setPendingTemplateId("");
     setActivePermissionRole("owner");
     void loadProjectPermissions();
+  }
+
+  async function saveProjectMemberTemplate(userId: string, templateId: string) {
+    const { apiFetch, canManageProjectPermissions, params, project, setProject } = deps;
+    if (!project || !canManageProjectPermissions || permissionSavingUserId || permissionRemovingUserId || !templateId) return;
+    setPermissionSavingUserId(userId);
+    setPermissionError(null);
+    try {
+      // The backend decides the member's editor/viewer class from the template (CHG-514 D514-03).
+      const members = await replaceProjectMember(apiFetch, params.id, userId, { roles: ["editor"], role_template_id: templateId, lock_version: project.lock_version });
+      setProjectMembers(members);
+      setProject(await getProject(apiFetch, params.id));
+    } catch (error) {
+      setPermissionError(error as ApiError | Error);
+    } finally {
+      setPermissionSavingUserId(null);
+    }
   }
 
   async function saveProjectMemberRole(userId: string, role: ProjectMemberRole) {
@@ -126,7 +150,9 @@ export function createProjectPermissionActions(state: ProjectPermissionState, de
       let currentMembers = projectMembers;
       for (const user of pendingPermissionUsers) {
         if (currentMembers.some((member) => member.user_id === user.id)) continue;
-        currentMembers = await replaceProjectMember(apiFetch, params.id, user.id, { roles: [activePermissionRole], lock_version: currentProject.lock_version });
+        currentMembers = await replaceProjectMember(apiFetch, params.id, user.id, activePermissionRole !== "owner" && pendingTemplateId
+          ? { roles: ["editor"], role_template_id: pendingTemplateId, lock_version: currentProject.lock_version }
+          : { roles: [activePermissionRole], lock_version: currentProject.lock_version });
         currentProject = await getProject(apiFetch, params.id);
       }
       setProjectMembers(currentMembers);
@@ -159,15 +185,15 @@ export function createProjectPermissionActions(state: ProjectPermissionState, de
     }
   }
 
-  return { loadProjectPermissions, openPermissionPanel, saveProjectMemberRole, stagePermissionCandidate, commitPendingPermissionCandidates, removeProjectPermissionMember };
+  return { saveProjectMemberTemplate, loadProjectPermissions, openPermissionPanel, saveProjectMemberRole, stagePermissionCandidate, commitPendingPermissionCandidates, removeProjectPermissionMember };
 }
 
 type ProjectPermissionActions = ReturnType<typeof createProjectPermissionActions>;
 
 /** Project member permission view (OPT424-038); CHG-495 M13 shows it as the project page members tab instead of a dialog. */
 export function createProjectPermissionView(state: ProjectPermissionState, actions: ProjectPermissionActions, deps: Pick<ImportPageDeps, "canManageProjectPermissions" | "currentUser" | "format" | "locale" | "project" | "t">) {
-  const { projectMembers, permissionQuery, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, permissionLoading, permissionError, permissionSavingUserId, permissionRemovingUserId, permissionRoleLabel, membersForActiveRole, filteredPermissionUsers, permissionSearchMessage } = state;
-  const { loadProjectPermissions, saveProjectMemberRole, stagePermissionCandidate, commitPendingPermissionCandidates, removeProjectPermissionMember } = actions;
+  const { roleTemplates, pendingTemplateId, setPendingTemplateId, projectMembers, permissionQuery, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, permissionLoading, permissionError, permissionSavingUserId, permissionRemovingUserId, permissionRoleLabel, membersForActiveRole, filteredPermissionUsers, permissionSearchMessage } = state;
+  const { saveProjectMemberTemplate, loadProjectPermissions, saveProjectMemberRole, stagePermissionCandidate, commitPendingPermissionCandidates, removeProjectPermissionMember } = actions;
 
   function renderProjectPermissionPanel() {
     const { canManageProjectPermissions, currentUser, format, locale, project, t } = deps;
@@ -199,6 +225,11 @@ export function createProjectPermissionView(state: ProjectPermissionState, actio
                     statusMessage={permissionSearchMessage}
                     value={permissionQuery}
                   />
+                  {activePermissionRole !== "owner" ? <label className="project-member-template"><span>{t("projectMemberTemplate")}</span>
+                    <select disabled={!canManageProjectPermissions || Boolean(permissionSavingUserId || permissionRemovingUserId)} value={pendingTemplateId} onChange={(event) => setPendingTemplateId(event.target.value)}>
+                      <option value="">{permissionRoleLabel(activePermissionRole)}</option>
+                      {roleTemplates.filter((template) => !template.builtin_key).map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
+                    </select></label> : null}
                   <button className="action-button secondary" disabled={!canManageProjectPermissions || !pendingPermissionUsers.length || Boolean(permissionSavingUserId || permissionRemovingUserId)} onClick={() => { void commitPendingPermissionCandidates(); }} type="button"><UserPlus size={16} /> {t("projectsAddMember")}</button>
                   {pendingPermissionUsers.length ? (
                     <div className="project-permission-selected-users">
@@ -237,6 +268,13 @@ export function createProjectPermissionView(state: ProjectPermissionState, actio
                           options={projectMemberRoles.map((role) => ({ id: role.id, label: permissionRoleLabel(role.id) }))}
                           role={currentRole}
                         />
+                        {currentRole !== "owner" ? <label className="project-member-template"><span>{t("projectMemberTemplate")}</span>
+                          <select aria-describedby={protectionId} disabled={!canManageProjectPermissions || busy || Boolean(protection)} value={member.role_template_id ?? ""}
+                            onChange={(event) => { void saveProjectMemberTemplate(member.user_id, event.target.value); }}>
+                            {member.role_template_id && !roleTemplates.some((template) => template.id === member.role_template_id)
+                              ? <option value={member.role_template_id}>{member.role_template_builtin_key ? permissionRoleLabel(member.role_template_builtin_key) : member.role_template_name ?? ""}</option> : null}
+                            {roleTemplates.map((template) => <option key={template.id} value={template.id}>{templateName(template, t)}</option>)}
+                          </select></label> : null}
                         {protection ? null : <button className="icon-button danger" disabled={!canManageProjectPermissions || busy} onClick={() => { void removeProjectPermissionMember(member.user_id); }} title={t("projectImportRemoveMember")} type="button" aria-label={t("projectImportRemoveMember")}><Trash2 size={17} /></button>}
                       </article>
                     );

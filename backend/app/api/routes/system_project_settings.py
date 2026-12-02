@@ -16,7 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import AIModel, Project, ProjectMember, ProjectOwner, User
+from app.db.models import AIModel, Project, ProjectMember, ProjectOwner, User, ProjectRoleTemplate
 from app.db.session import get_db
 from app.domain.embedding_rebuild import require_project_not_rebuilding
 from app.domain.project_access import resolve_project_models
@@ -27,6 +27,7 @@ from app.security.context import IdentityContext, get_identity_context
 from app.security.permissions import SYSTEM_PROJECT_SETTINGS, PermissionAction, require_system_permission
 from app.security.project_roles import canonical_project_role
 from app.services.audit import add_audit
+from app.domain.project_role_templates import member_assignment, template_labels
 
 router = APIRouter(prefix="/system/project-settings", tags=["system"])
 AUDIT_SOURCE = "system_project_settings"
@@ -39,6 +40,10 @@ class ProjectSettingsMember(BaseModel):
     display_name: str
     email: str | None = None
     role: str
+    # CHG-514: the member's role template (Owners have none).
+    role_template_id: UUID | None = None
+    role_template_name: str | None = None
+    role_template_builtin_key: str | None = None
 
 
 class ProjectSettingsModel(BaseModel):
@@ -81,6 +86,7 @@ class ProjectSettingsBatch(BaseModel):
     acknowledged_impacts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=20)
     user_id: UUID | None = None
     role: str | None = None
+    role_template_id: UUID | None = None  # CHG-514 D514-08
     rerank_enabled: bool | None = None
 
 
@@ -181,7 +187,7 @@ def _apply(session: Session, payload: ProjectSettingsBatch, project_id: UUID, *,
         _audit(session, project.id, "project.rerank.update", {"rerank_enabled": project.rerank_enabled}, actor, request_id)
         return True
     if payload.action == "put_member":
-        return _put_member(session, project, payload.user_id, payload.role, actor=actor, request_id=request_id)
+        return _put_member(session, project, payload.user_id, payload.role, payload.role_template_id, actor=actor, request_id=request_id)
     return _remove_member(session, project, payload.user_id, actor=actor, request_id=request_id)
 
 
@@ -211,24 +217,29 @@ def _set_models(session: Session, project: Project, payload: ProjectSettingsBatc
     return True
 
 
-def _put_member(session: Session, project: Project, user_id: UUID, role: str, *, actor: UUID, request_id: str | None) -> bool:
-    previous = canonical_project_role(set(session.scalars(select(ProjectMember.project_role).where(
-        ProjectMember.project_id == project.id, ProjectMember.user_id == user_id))))
+def _put_member(session: Session, project: Project, user_id: UUID, role: str, template_id: UUID | None, *, actor: UUID, request_id: str | None) -> bool:
+    current = session.execute(select(ProjectMember.project_role, ProjectMember.role_template_id).where(
+        ProjectMember.project_id == project.id, ProjectMember.user_id == user_id)).all()
+    previous = canonical_project_role({row[0] for row in current})
     if session.get(ProjectOwner, (project.id, user_id)) is not None:
         previous = "owner"
-    if previous == role:
+    # CHG-514 PROLE514-003: non-Owner members get a role template (the built-in one of the role by default).
+    stored_role, stored_template = member_assignment(session, role, template_id)
+    previous_template = current[0][1] if len(current) == 1 and previous != "owner" else None
+    if previous == stored_role and (previous == "owner" or previous_template == stored_template):
         return False
     if previous == "owner":
         _require_other_owner(session, project.id, user_id)
     session.execute(delete(ProjectMember).where(ProjectMember.project_id == project.id, ProjectMember.user_id == user_id))
     session.execute(delete(ProjectOwner).where(ProjectOwner.project_id == project.id, ProjectOwner.user_id == user_id))
     now = datetime.now(UTC)
-    session.add(ProjectMember(project_id=project.id, user_id=user_id, project_role=role, created_at=now))
-    if role == "owner":
+    session.add(ProjectMember(project_id=project.id, user_id=user_id, project_role=stored_role, role_template_id=stored_template, created_at=now))
+    if stored_role == "owner":
         session.add(ProjectOwner(project_id=project.id, user_id=user_id, created_at=now))
     project.lock_version += 1
-    _audit(session, project.id, "project.member.replace", {"user_id": str(user_id), "before_role": previous, "after_role": role,
-                                                           "roles": [role]}, actor, request_id)
+    _audit(session, project.id, "project.member.replace", {"user_id": str(user_id), "before_role": previous, "after_role": stored_role,
+                                                           "roles": [stored_role], "role_template_id": str(stored_template) if stored_template else None},
+           actor, request_id)
     return True
 
 
@@ -267,7 +278,7 @@ def _items(session: Session, projects: list[Project], *, with_members: bool) -> 
     model_ids = {value for project in projects for value in (project.llm_model_id, project.embedding_model_id, project.ocr_model_id, project.tagging_model_id) if value}
     models = {model.id: model for model in session.scalars(select(AIModel).where(AIModel.id.in_(model_ids)))} if model_ids else {}
     member_rows = session.execute(
-        select(ProjectMember.project_id, ProjectMember.project_role, User.id, User.display_name, User.email)
+        select(ProjectMember.project_id, ProjectMember.project_role, User.id, User.display_name, User.email, ProjectMember.role_template_id)
         .join(User, User.id == ProjectMember.user_id).where(ProjectMember.project_id.in_(ids))
         .order_by(User.display_name, User.id)).all()
     owner_rows = session.execute(select(ProjectOwner.project_id, User.id, User.display_name, User.email)
@@ -275,9 +286,19 @@ def _items(session: Session, projects: list[Project], *, with_members: bool) -> 
                                  .order_by(User.display_name, User.id)).all()
     roles: dict[UUID, dict[UUID, set[str]]] = {}
     people: dict[UUID, tuple[str, str | None]] = {}
-    for project_id, role, user_id, name, email in member_rows:
+    member_templates: dict[tuple[UUID, UUID], UUID | None] = {}
+    for project_id, role, user_id, name, email, template_id in member_rows:
         roles.setdefault(project_id, {}).setdefault(user_id, set()).add(role)
         people[user_id] = (name, email)
+        member_templates[(project_id, user_id)] = template_id
+    builtins = {template.builtin_key: template for template in session.scalars(select(ProjectRoleTemplate).where(ProjectRoleTemplate.builtin_key.is_not(None)))}
+    labels = template_labels(session, {value for value in member_templates.values() if value})
+
+    def template_of(project_id: UUID, user_id: UUID, role: str):
+        if role == "owner":
+            return None
+        template_id = member_templates.get((project_id, user_id))
+        return labels.get(template_id) if template_id else builtins.get(role)
     for project_id, user_id, name, email in owner_rows:
         roles.setdefault(project_id, {}).setdefault(user_id, set()).add("owner")
         people[user_id] = (name, email)
@@ -288,9 +309,14 @@ def _items(session: Session, projects: list[Project], *, with_members: bool) -> 
 
     items: list[ProjectSettingsItem] = []
     for project in projects:
-        members = [ProjectSettingsMember(user_id=user_id, display_name=people[user_id][0], email=people[user_id][1],
-                                         role=canonical_project_role(user_roles) or "viewer")
-                   for user_id, user_roles in roles.get(project.id, {}).items()]
+        members = []
+        for user_id, user_roles in roles.get(project.id, {}).items():
+            role = canonical_project_role(user_roles) or "viewer"
+            template = template_of(project.id, user_id, role)
+            members.append(ProjectSettingsMember(user_id=user_id, display_name=people[user_id][0], email=people[user_id][1], role=role,
+                                                 role_template_id=template.id if template else None,
+                                                 role_template_name=template.name if template else None,
+                                                 role_template_builtin_key=template.builtin_key if template else None))
         members.sort(key=lambda member: (member.display_name.lower(), str(member.user_id)))
         items.append(ProjectSettingsItem(
             id=project.id, name=project.name, status=project.status,

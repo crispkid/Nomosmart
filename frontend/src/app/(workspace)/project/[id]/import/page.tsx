@@ -482,7 +482,10 @@ function ProjectImportPage() {
   const { renderProjectVersionModals } = createProjectVersionView(projectVersionState, projectVersionActions, { canEditLifecycle, format, locale, localize, syncRunLoading, refreshDataSourceSyncRuns, syncNow, t });
   const { renderProjectPermissionPanel } = createProjectPermissionView(projectPermissionState, projectPermissionActions, { canManageProjectPermissions, currentUser, format, locale, project, t });
   const projectTitle = project?.name ?? t("projectImportFallbackProjectTitle");
-  const visibleTabs = projectTabs.filter((tab) => tab !== "members" || canManageProjectPermissions);
+  // CHG-514 PROLE514-004: the graph and chat tabs follow the member's role template (older servers omit the chat key).
+  const canViewGraph = project?.capabilities?.can_view_graph !== false;
+  const canChatTest = project?.capabilities?.can_chat_test !== false;
+  const visibleTabs = projectTabs.filter((tab) => (tab !== "members" || canManageProjectPermissions) && (tab !== "graph" || canViewGraph) && (tab !== "chat" || canChatTest));
   const loadingCount = documentLoadState === "loading" ? "…" : null;
   const ownerNames = projectReady ? (project?.owners ?? []).map((owner) => owner.display_name).filter(Boolean) : [];
   const headerSummary = projectReady && project ? [
@@ -500,7 +503,7 @@ function ProjectImportPage() {
       actions={<div className="project-context-actions">
         {projectReady ? <ProjectRerankSwitch apiFetch={apiFetch} projectId={params.id} t={t} /> : null}
         {canUpload ? <button className="action-button secondary project-import-trigger" onClick={() => openUploadModal()} type="button"><Upload size={16} /> {t("projectImportDocuments")}</button> : null}
-        <Link className="action-button" href={tabHref("chat")} scroll={false}><MessageSquareText size={16} /> {t("projectStartChat")}</Link>
+        {canChatTest ? <Link className="action-button" href={tabHref("chat")} scroll={false}><MessageSquareText size={16} /> {t("projectStartChat")}</Link> : null}
       </div>}
     >
       <div className="project-import-page">
@@ -524,6 +527,7 @@ function ProjectImportPage() {
 
       {canUpload ? <KnowledgeSourceDropZone
           active={projectDropActive}
+          canReference={project?.capabilities?.can_create_reference === true}
           dragDepthRef={projectDragDepth}
           onActiveChange={setProjectDropActive}
           onOpenDataService={() => setDataServiceModalOpen(true)}
@@ -598,8 +602,8 @@ function ProjectImportPage() {
       </section>
       </> : null}
 
-      {activeTab === "graph" ? <ProjectGraphTab t={t} /> : null}
-      {activeTab === "chat" ? <ProjectChatTab fixedChatVersion={fixedChatVersion} projectId={params.id} t={t} /> : null}
+      {activeTab === "graph" && canViewGraph ? <ProjectGraphTab t={t} /> : null}
+      {activeTab === "chat" && canChatTest ? <ProjectChatTab fixedChatVersion={fixedChatVersion} projectId={params.id} t={t} /> : null}
       {activeTab === "members" ? (canManageProjectPermissions ? renderProjectPermissionPanel()
         : projectAccess === "loading" ? <div className="empty-state compact" role="status"><Clock3 size={24} /><p>{t("loadingData")}</p></div>
         : <ForbiddenState description={t("projectImportPermissionOwnerOnly")} />) : null}

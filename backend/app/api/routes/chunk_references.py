@@ -22,14 +22,14 @@ from app.db.session import get_db
 from app.db.models import ChunkReference
 from app.domain.chunk_references import reference_key, reference_summary, require_target_document, version_reference_rows
 from app.security.context import IdentityContext, get_identity_context
-from app.security.project_roles import PROJECT_EDITOR_ROLES, has_project_role
+from app.security.project_roles import has_project_operation
 from app.services.audit import add_audit
 
 router = APIRouter(prefix="/projects/{project_id}/documents/{document_id}/versions/{version_id}/chunk-references", tags=["chunk-references"])
 
 
 def _editable(session: Session, project, version, context: IdentityContext) -> bool:
-    if project.id not in set(context.visible_project_ids) or not has_project_role(session, project.id, context.user_id, PROJECT_EDITOR_ROLES):
+    if project.id not in set(context.visible_project_ids) or not has_project_operation(session, project.id, context.user_id, "edit_content"):
         return False
     return not (version.published_at is not None or version.status in {"active", "inactive", "pending_manager_review",
                                                                         "pending_owner_review", "approved", "publishing"})
