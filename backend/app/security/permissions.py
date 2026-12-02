@@ -42,6 +42,8 @@ SYSTEM_APPROVALS = "Approvals"
 SYSTEM_API_KEYS = "ApiKeys"
 SYSTEM_GENERAL = "General"
 SYSTEM_STATUS = "Status"
+# CHG-514 D514-07: project role templates.
+SYSTEM_PROJECT_ROLES = "ProjectRoles"
 
 _VIEW_EDIT = frozenset({PermissionAction.VIEW, PermissionAction.EDIT})
 _CRUD = frozenset({PermissionAction.VIEW, PermissionAction.CREATE, PermissionAction.EDIT, PermissionAction.DELETE})
@@ -57,6 +59,7 @@ SYSTEM_AREA_ACTIONS: dict[str, frozenset[PermissionAction]] = {
     SYSTEM_API_KEYS: _CRUD,
     SYSTEM_GENERAL: _VIEW_EDIT,
     SYSTEM_STATUS: frozenset({PermissionAction.VIEW}),
+    SYSTEM_PROJECT_ROLES: _CRUD,
 }
 
 MENU_PERMISSION_ACTIONS: dict[str, frozenset[PermissionAction]] = {

@@ -12,7 +12,7 @@ image digests and known limitations.
 
 ## [Unreleased]
 
-Database migration target: **073**.
+Database migration target: **074**.
 
 ### Added
 
@@ -40,6 +40,12 @@ Database migration target: **073**.
 
 ### Changed
 
+- **Project role templates.** System administrators create project role templates under System
+  Management → Project roles, choosing which of ten project operations a member may perform (upload,
+  update sources, extract, edit chunks and tags, cross-project references, submit for review, manage
+  documents, add validation questions, chat test, view the knowledge graph). Project Owners pick a
+  template for each member. The built-in Editor and Viewer templates keep today's behavior and can be
+  copied; a template in use cannot be deleted, only disabled. Owner governance is unchanged.
 - **System management permissions by area.** The single System management permission is split into
   ten areas that match the settings sections (people, identity, AI, documents, question answering,
   project settings, approvals, API keys, general, status), each with its own view, create, edit and

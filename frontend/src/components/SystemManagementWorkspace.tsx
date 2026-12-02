@@ -5,6 +5,7 @@ import SystemParameterSettings from "./SystemParameterSettings";
 import { ApprovalAdministrationPanel } from "./system/ApprovalAdministrationPanel";
 import { ProjectSettingsAdminPanel } from "./system/ProjectSettingsAdminPanel";
 import { EmbeddingChangePanel } from "./system/EmbeddingChangePanel";
+import { ProjectRoleTemplatesPanel } from "./system/ProjectRoleTemplatesPanel";
 import { SectionHeader, StateBadge, operationStatusLabel } from "./system/SystemUi";
 import { SystemStatusPanel } from "./system/SystemStatusPanel";
 import { modalScope, type ModalState, type ModelRow, type PromptRow, type SystemReadState } from "./system/modalState";
@@ -74,7 +75,7 @@ export default function SystemManagementWorkspace({
   const visibleSectionKey = visibleSections.join(",");
   const position = useMemo(() => allowedPosition(can, requestedPosition), [requestedPosition, visibleSectionKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const activeSection = position.section;
-  const activeTab: TabId = activeSection === "people" ? "users" : activeSection === "ai" ? "models" : activeSection === "general" || activeSection === "documents" || activeSection === "question_answering" || activeSection === "approvals" || activeSection === "projects" ? "parameters" : activeSection;
+  const activeTab: TabId = activeSection === "people" ? "users" : activeSection === "ai" ? "models" : activeSection === "general" || activeSection === "documents" || activeSection === "question_answering" || activeSection === "approvals" || activeSection === "projects" || activeSection === "projectRoles" ? "parameters" : activeSection;
   const [parameterDirty, setParameterDirty] = useState(false);
   const identityState = useIdentityState();
   const { identityDirty, setIdentityDirty, setSyncRuns, setBreakGlassStatus } = identityState;
@@ -286,7 +287,7 @@ export default function SystemManagementWorkspace({
     setUserPage(1); setRolePage(1); setClientCursors([undefined]); setProjectOffset(0); setMemberOffset(0);
     }
     setSystemLoading(true); setSystemError(null);
-    const resources: Record<SettingsPosition["section"], string[]> = { people: ["users", "roles", "groups", "mappings"], identity: ["breakGlass"], ai: ["models", "prompts"], apiKeys: ["projects", "clients"], status: ["status"], general: [], documents: [], question_answering: [], approvals: [], projects: [] };
+    const resources: Record<SettingsPosition["section"], string[]> = { people: ["users", "roles", "groups", "mappings"], identity: ["breakGlass"], ai: ["models", "prompts"], apiKeys: ["projects", "clients"], status: ["status"], general: [], documents: [], question_answering: [], approvals: [], projects: [], projectRoles: [] };
     await Promise.all(resources[activeSection].map(section => reloadSystemSection(section)));
     if (systemReadScopeRef.current !== scope) return;
     setLoadedSystemScope(scope); setLiveReady(true); setSystemLoading(false);
@@ -584,6 +585,7 @@ export default function SystemManagementWorkspace({
           {activeSection === "approvals" ? <ApprovalAdministrationPanel /> : null}
           {activeSection === "projects" ? <ProjectSettingsAdminPanel /> : null}
           {activeSection === "projects" ? <EmbeddingChangePanel /> : null}
+          {activeSection === "projectRoles" ? <ProjectRoleTemplatesPanel /> : null}
         </div>
       </div>
       {activePromptEditor ? <div className="system-modal-backdrop" onKeyDown={handlePromptDialogKey} onMouseDown={(event) => { if (event.target === event.currentTarget) requestPromptLeave(() => setPromptEditorOpen(false)); }} role="presentation">

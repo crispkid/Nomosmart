@@ -93,6 +93,9 @@ class ProjectCapability(StrEnum):
     MANAGE_LIFECYCLE = "can_manage_lifecycle"
     ARCHIVE_PROJECT = "can_archive_project"
     RETRY_ARCHIVE_CLEANUP = "can_retry_archive_cleanup"
+    # CHG-514 D514-06: additive keys computed from the member's role template.
+    CHAT_TEST = "can_chat_test"
+    ADD_VALIDATION_QUESTIONS = "can_add_validation_questions"
 
 
 PROJECT_CAPABILITY_KEYS = tuple(capability.value for capability in ProjectCapability)

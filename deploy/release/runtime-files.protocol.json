@@ -106,6 +106,7 @@
     "deploy/helm/nomosmart/files/sql/V071__tagging_models_and_project_prompts.sql",
     "deploy/helm/nomosmart/files/sql/V072__project_embedding_rebuild_runs.sql",
     "deploy/helm/nomosmart/files/sql/V073__system_management_area_permissions.sql",
+    "deploy/helm/nomosmart/files/sql/V074__project_role_templates.sql",
     "deploy/helm/nomosmart/templates/_auth-keyring.tpl",
     "deploy/helm/nomosmart/templates/_bootstrap-init.tpl",
     "deploy/helm/nomosmart/templates/_helpers.tpl",
@@ -293,6 +294,7 @@
     "sql/migrations/V070__user_last_login.sql",
     "sql/migrations/V071__tagging_models_and_project_prompts.sql",
     "sql/migrations/V072__project_embedding_rebuild_runs.sql",
-    "sql/migrations/V073__system_management_area_permissions.sql"
+    "sql/migrations/V073__system_management_area_permissions.sql",
+    "sql/migrations/V074__project_role_templates.sql"
   ]
 }

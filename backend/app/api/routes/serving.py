@@ -66,6 +66,7 @@ from app.domain.system_prompts import resolve_system_prompt
 from app.security.context import IdentityContext, get_identity_context
 from app.services.audit import add_audit
 from app.db.models import User
+from app.security.project_roles import require_project_operation
 
 
 router = APIRouter(tags=["serving"])
@@ -74,6 +75,7 @@ router = APIRouter(tags=["serving"])
 @router.get("/projects/{project_id}/graph", response_model=ProjectGraphResponse)
 def get_project_graph(project_id: UUID, node_limit: int = Query(default=120, ge=10, le=500), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
     project = _get_scoped_project(session, project_id, context)
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
     active_ids = _active_version_ids(session, project.id)
     if not active_ids:
         return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit,
@@ -89,6 +91,7 @@ def get_project_graph(project_id: UUID, node_limit: int = Query(default=120, ge=
 @router.get("/projects/{project_id}/graph/neighbors", response_model=ProjectGraphResponse)
 def get_project_graph_neighbors(project_id: UUID, node_id: str, node_limit: int = Query(default=80, ge=10, le=200), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
     project = _get_scoped_project(session, project_id, context)
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
     active_ids = _active_version_ids(session, project.id)
     if not active_ids:
         return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit)
@@ -100,6 +103,7 @@ def get_project_graph_neighbors(project_id: UUID, node_id: str, node_limit: int 
 @router.get("/projects/{project_id}/graph/paths", response_model=ProjectGraphResponse)
 def get_project_graph_paths(project_id: UUID, source_id: str, target_id: str, max_depth: int = Query(default=4, ge=1, le=8), node_limit: int = Query(default=120, ge=10, le=500), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
     project = _get_scoped_project(session, project_id, context)
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
     active_ids = _active_version_ids(session, project.id)
     if not active_ids:
         return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit)
@@ -635,6 +639,7 @@ def delete_project_chat_conversation(
 @router.post("/projects/{project_id}/chat/records/{record_id}/feedback", response_model=ProjectChatRecordResponse)
 def update_project_chat_feedback(project_id: UUID, record_id: UUID, payload: ProjectChatFeedbackPayload, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectChatRecordResponse:
     project = _get_scoped_project(session, project_id, context)
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
     record = session.get(ChatRecord, record_id)
     if record is None or record.project_id != project.id or record.created_by != context.user_id:
         raise AppError("chat_record_not_found", "Chat record was not found", status_code=404)
@@ -674,6 +679,7 @@ def update_project_chat_feedback(project_id: UUID, record_id: UUID, payload: Pro
 @router.post("/projects/{project_id}/chat/validation-runs", response_model=ValidationRunResponse, status_code=201)
 def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunCreatePayload, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ValidationRunResponse:
     project = _get_scoped_project(session, project_id, context)
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
     if payload.scope_mode == "document_staging":
         selected_ids = _resolve_document_staging_scope(session, project.id, payload.selected_document_version_ids)
         if len(selected_ids) != 1:
@@ -1002,6 +1008,7 @@ def cancel_project_chat_validation_run(
     session: Session = Depends(get_db),
 ) -> ValidationCancellationResponse:
     project = _get_scoped_project(session, project_id, context)
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
     run = session.scalar(select(ValidationRun).where(ValidationRun.id == run_id).with_for_update())
     if run is None or run.project_id != project.id:
         raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
@@ -1059,6 +1066,7 @@ def cancel_project_chat_validation_run(
 @router.post("/projects/{project_id}/chat/validation-runs/{run_id}/retry-failed", response_model=ValidationRunResponse)
 def retry_failed_project_chat_validation_items(project_id: UUID, run_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ValidationRunResponse:
     project = _get_scoped_project(session, project_id, context)
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
     run = session.get(ValidationRun, run_id)
     if run is None or run.project_id != project.id:
         raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)

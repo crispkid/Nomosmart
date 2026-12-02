@@ -37,7 +37,7 @@ from app.domain.review_publish import restore_cancelled_review_pipeline
 from app.domain.public_api_controls import begin_idempotent_operation, complete_idempotent_operation
 from app.security.context import IdentityContext, get_identity_context
 from app.security.permissions import SYSTEM_STATUS, PermissionAction, require_system_permission
-from app.security.project_roles import PROJECT_EDITOR_ROLES, PROJECT_OWNER_ROLES, require_project_role
+from app.security.project_roles import PROJECT_OWNER_ROLES, require_project_operation, require_project_role
 from app.services.audit import add_audit
 
 
@@ -310,7 +310,7 @@ def list_validation_questions(project_id: UUID, offset: int = Query(default=0, g
 @router.post("/validation-questions", response_model=ValidationQuestionResponse, status_code=201)
 def create_validation_question(payload: ValidationQuestionCreate, request: Request, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ValidationQuestion:
     project = _get_scoped_project(session, payload.project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "validation_questions", code="project_editor_required", message="Owner or Editor role is required")
     question = ValidationQuestion(project_id=project.id, question=payload.question.strip(), expected_answer=payload.expected_answer, expected_keywords=payload.expected_keywords, category=payload.category, priority=payload.priority, created_by=context.user_id, created_at=datetime.now(UTC))
     session.add(question)
     session.flush()

@@ -238,6 +238,8 @@ class ProjectModelChangeImpactResponse(BaseModel):
 class ProjectMemberUpdate(BaseModel):
     roles: list[str]
     lock_version: int = Field(ge=1)
+    # CHG-514 D514-08: the role template for a non-Owner member (null: the built-in template of the role).
+    role_template_id: UUID | None = None
 
 
 class ProjectMemberResponse(BaseModel):
@@ -247,6 +249,38 @@ class ProjectMemberResponse(BaseModel):
     display_name: str
     email: str | None
     roles: list[str]
+    role_template_id: UUID | None = None
+    role_template_name: str | None = None
+    role_template_builtin_key: str | None = None
+
+
+class ProjectRoleTemplateResponse(BaseModel):
+    """CHG-514 PROLE514-002: a project role template with how many members and projects use it."""
+    id: UUID
+    name: str
+    description: str | None = None
+    operations: list[str]
+    builtin_key: str | None = None
+    is_active: bool
+    lock_version: int
+    member_count: int = 0
+    project_count: int = 0
+    created_at: datetime
+    updated_at: datetime
+
+
+class ProjectRoleTemplateCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=1000)
+    operations: list[str] = Field(max_length=20)
+
+
+class ProjectRoleTemplateUpdate(BaseModel):
+    lock_version: int = Field(ge=1)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    description: str | None = Field(default=None, max_length=1000)
+    operations: list[str] | None = Field(default=None, max_length=20)
+    is_active: bool | None = None
 
 
 class ProjectMemberCandidate(BaseModel):

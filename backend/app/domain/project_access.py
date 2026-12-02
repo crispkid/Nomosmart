@@ -10,7 +10,7 @@ from app.core.contracts import empty_project_capabilities
 from app.db.models import AIModel, Project, ProjectMember, ProjectOwner
 from app.security.context import IdentityContext
 from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, PROJECT_ARCHIVE, PROJECT_MODULE, PermissionAction, PermissionGrant, has_permission, require_menu_permission, require_project_scope
-from app.security.project_roles import PROJECT_EDITOR_ROLES, PROJECT_VIEWER_ROLES, canonical_project_role, project_roles
+from app.security.project_roles import canonical_project_role, project_operations, project_roles
 
 
 PROJECT_MODEL_GROUP_KEYS = (
@@ -205,20 +205,22 @@ def project_capabilities(
     capabilities["can_retry_archive_cleanup"] = can_archive and project.status == "archived" and getattr(project, "archive_cleanup_status", None) == "failed"
     if project.status != "active":
         return capabilities
-    can_view = bool(roles & PROJECT_VIEWER_ROLES)
-    can_edit = bool(roles & PROJECT_EDITOR_ROLES)
+    # CHG-514 PROLE514-004: every capability comes from the member's role template (Owner: every operation).
+    operations = project_operations(session, project.id, user_id) if roles else frozenset()
     capabilities.update(
         {
-            "can_upload": can_edit,
-            "can_update_source": can_edit,
-            "can_start_extraction": can_edit,
-            "can_reextract": can_edit,
-            "can_edit_chunks": can_edit,
-            "can_create_reference": can_edit,
-            "can_sync_source": can_edit,
-            "can_view_graph": can_view,
-            "can_submit_review": can_edit,
-            "can_manage_lifecycle": can_edit,
+            "can_upload": "upload" in operations,
+            "can_update_source": "update_source" in operations,
+            "can_start_extraction": "extract" in operations,
+            "can_reextract": "extract" in operations,
+            "can_edit_chunks": "edit_content" in operations,
+            "can_create_reference": "references" in operations,
+            "can_sync_source": "update_source" in operations,
+            "can_view_graph": "view_graph" in operations,
+            "can_submit_review": "submit_review" in operations,
+            "can_manage_lifecycle": "manage_documents" in operations,
+            "can_chat_test": "chat_test" in operations,
+            "can_add_validation_questions": "validation_questions" in operations,
         }
     )
     return capabilities

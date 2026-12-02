@@ -27,7 +27,7 @@ from app.domain.document_imports import _title_from_filename
 from app.domain.document_codes import allocate_document_code
 from app.domain.uploads import canonical_extension, sanitize_original_filename, validate_source_extension
 from app.security.context import IdentityContext, get_identity_context
-from app.security.project_roles import PROJECT_EDITOR_ROLES, require_project_role
+from app.security.project_roles import require_project_operation
 from app.services.audit import add_audit
 from app.security.secrets import validate_runtime_secret_reference, validate_runtime_secret_mount
 
@@ -55,7 +55,7 @@ def _lock_enqueue_project(session: Session, project_id: UUID) -> Project:
 @router.get("/connection-options", response_model=DataSourceConnectionOptions)
 def data_source_connection_options(project_id: UUID, request: Request, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> DataSourceConnectionOptions:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required for data source configuration")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "upload", code="project_editor_required", message="Owner or Editor role is required for data source configuration")
     modes = ["secret_reference"]
     if request.app.state.settings.app_env != "production":
         modes.append("inline")
@@ -71,7 +71,7 @@ def validate_data_source_connection(
     session: Session = Depends(get_db),
 ) -> DataSourceConnectionTestResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required for data source configuration")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "upload", code="project_editor_required", message="Owner or Editor role is required for data source configuration")
     _validate_data_source_payload(payload, settings=request.app.state.settings)
     return DataSourceConnectionTestResponse(status="configuration_valid", detail_code="configuration_valid", message="Data source configuration is valid; no network connection was attempted.", credential_configured=bool(payload.credential or payload.credential_secret_ref))
 
@@ -85,7 +85,7 @@ def test_data_source_connection(
     session: Session = Depends(get_db),
 ) -> DataSourceConnectionTestResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required for data source configuration")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "upload", code="project_editor_required", message="Owner or Editor role is required for data source configuration")
     if "timezone" not in payload.model_fields_set:
         payload = payload.model_copy(update={"timezone": read_values(session, ("default_timezone",))["default_timezone"]})
     _validate_data_source_payload(payload, settings=request.app.state.settings)
@@ -111,7 +111,7 @@ def test_saved_data_source_connection(
     session: Session = Depends(get_db),
 ) -> DataSourceConnectionTestResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required for data source testing")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "upload", code="project_editor_required", message="Owner or Editor role is required for data source testing")
     connection = session.get(DataConnection, data_source_id)
     if connection is None or connection.project_id != project.id:
         raise AppError("data_source_not_found", "Data source was not found", status_code=404)
@@ -149,7 +149,7 @@ def create_data_source(
     session: Session = Depends(get_db),
 ) -> DataSourceCreateResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required for data source creation")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "upload", code="project_editor_required", message="Owner or Editor role is required for data source creation")
     if "timezone" not in payload.model_fields_set:
         payload = payload.model_copy(update={"timezone": read_values(session, ("default_timezone",))["default_timezone"]})
     _validate_data_source_payload(payload, settings=request.app.state.settings)
@@ -255,7 +255,7 @@ def queue_data_source_sync(
     session: Session = Depends(get_db),
 ) -> DataSyncRun:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project_id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to sync data sources")
+    require_project_operation(session, project_id, context.user_id, set(context.visible_project_ids), "update_source", code="project_editor_required", message="Owner or Editor role is required to sync data sources")
     project = _lock_enqueue_project(session, project.id)
     connection = session.get(DataConnection, data_source_id)
     if connection is None or connection.project_id != project_id:

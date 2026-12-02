@@ -43,6 +43,8 @@ export const settingsSections = [
   { id: "question_answering", labelKey: "settingsQuestionAnswering", panels: ["routing", "expansion", "subquestions", "retrieval", "rerank"] },
   // CHG-486 PSET486-001
   { id: "projects", labelKey: "settingsProjectSettings", panels: ["project-settings", "embedding-change"] },
+  // CHG-514 PROLE514-002 / D514-07
+  { id: "projectRoles", labelKey: "settingsProjectRoles", panels: ["project-role-templates"] },
   // CHG-467 REVROUTE467-005/009
   { id: "approvals", labelKey: "settingsApprovals", panels: ["fallback", "administration"] },
   { id: "apiKeys", labelKey: "settingsApiKeys", panels: ["clients"] },
@@ -53,7 +55,7 @@ type SettingsSection = (typeof settingsSections)[number]["id"];
 /** CHG-513 SYSPERM513-001: the permission row (module "System") that governs each settings section. */
 export const settingsSectionAreas: Record<SettingsSection, string> = {
   people: "People", identity: "Identity", ai: "AI", documents: "Documents", question_answering: "QuestionAnswering",
-  projects: "ProjectSettings", approvals: "Approvals", apiKeys: "ApiKeys", general: "General", status: "Status"
+  projects: "ProjectSettings", projectRoles: "ProjectRoles", approvals: "Approvals", apiKeys: "ApiKeys", general: "General", status: "Status"
 };
 export type SettingsPosition = { section: SettingsSection; panel: string };
 export const legacySettingsPositions: Record<SystemTabId, SettingsPosition> = {

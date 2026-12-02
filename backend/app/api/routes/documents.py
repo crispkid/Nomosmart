@@ -60,7 +60,7 @@ from app.domain.submission_evidence import build_submission_evidence
 from app.domain.system_prompts import resolve_system_prompt
 from app.integrations.s3_storage import S3ObjectStorage
 from app.security.context import IdentityContext, get_identity_context
-from app.security.project_roles import PROJECT_EDITOR_ROLES, PROJECT_OWNER_ROLES, has_project_role, require_project_role
+from app.security.project_roles import has_project_operation, require_project_operation
 from app.services.audit import add_audit
 
 
@@ -163,7 +163,6 @@ def cancel_document_content(project_id: UUID, document_id: UUID, version_id: UUI
 
 
 REVIEW_LOCKED_VERSION_STATUSES = {"pending_manager_review", "pending_owner_review", "approved"}
-PROCESSING_DEBUG_ROLES = PROJECT_EDITOR_ROLES | PROJECT_OWNER_ROLES
 
 
 class _CompensatingStorage:
@@ -237,7 +236,7 @@ def _process_upload_item(
             project = item_session.get(Project, project_id)
             if project is None or project.status != "active":
                 raise AppError("project_archived", "Archived projects cannot accept uploads", status_code=409)
-            require_project_role(item_session, project.id, actor_user_id, visible_project_ids, PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required for document import")
+            require_project_operation(item_session, project.id, actor_user_id, visible_project_ids, "upload", code="project_editor_required", message="Owner or Editor role is required for document import")
             replay, item_record = begin_idempotent_operation(
                 item_session,
                 settings,
@@ -443,7 +442,7 @@ def _upload_settings_before_stream(session: Session, settings):
 
 def _authorize_upload(session: Session, project_id: UUID, context: IdentityContext) -> Project:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required for document import")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "upload", code="project_editor_required", message="Owner or Editor role is required for document import")
     return project
 
 
@@ -524,7 +523,7 @@ async def update_uploaded_document_file(
 
 def _authorize_update_file(session: Session, project_id: UUID, document_id: UUID, context: IdentityContext) -> tuple[Project, Document]:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required for document update")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "update_source", code="project_editor_required", message="Owner or Editor role is required for document update")
     document = session.get(Document, document_id)
     if document is None or document.project_id != project.id:
         raise AppError("document_not_found", "Document was not found", status_code=404)
@@ -603,7 +602,7 @@ def reextract_document(
     session: Session = Depends(get_db),
 ) -> DocumentReextractResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to re-extract a document")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "extract", code="project_editor_required", message="Owner or Editor role is required to re-extract a document")
     replay, record = begin_idempotent_operation(
         session,
         request.app.state.settings,
@@ -659,7 +658,7 @@ def start_extraction(
     session: Session = Depends(get_db),
 ) -> StartExtractionResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to start extraction")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "extract", code="project_editor_required", message="Owner or Editor role is required to start extraction")
     document = session.get(Document, document_id)
     version = session.get(DocumentVersion, version_id)
     if document is None or version is None or document.project_id != project.id or version.document_id != document.id:
@@ -686,7 +685,7 @@ def submit_document_version_review(
     session: Session = Depends(get_db),
 ):
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_submit_review_role_required", message="Owner or Editor role is required to submit review")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "submit_review", code="project_submit_review_role_required", message="Owner or Editor role is required to submit review")
     raw_key = require_idempotency_key(idempotency_key)
     replay, record = begin_idempotent_operation(
         session,
@@ -705,7 +704,7 @@ def submit_document_version_review(
     if version is None or version.document_id != document.id or version.project_id != project.id:
         raise AppError("document_version_not_found", "Document version was not found", status_code=404)
     version = session.scalar(select(DocumentVersion).where(DocumentVersion.id == version.id).with_for_update())
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_submit_review_role_required", message="Owner or Editor role is required to submit review")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "submit_review", code="project_submit_review_role_required", message="Owner or Editor role is required to submit review")
     if version.lock_version != payload.lock_version:
         raise AppError("submission_evidence_stale", "Submission evidence changed; reload before submitting", status_code=409)
     projection = build_submission_evidence(session, project=project, document=document, version=version)
@@ -880,7 +879,7 @@ def update_document_lifecycle(
     session: Session = Depends(get_db),
 ) -> DocumentSummary:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Project Owner or Editor relationship is required for document lifecycle changes")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "manage_documents", code="project_editor_required", message="Project Owner or Editor relationship is required for document lifecycle changes")
     document = session.get(Document, document_id)
     if document is None or document.project_id != project.id:
         raise AppError("document_not_found", "Document was not found", status_code=404)
@@ -949,7 +948,7 @@ def confirm_extraction_station(
 ) -> KnowledgeDetailResponse:
     """CHG-442 STAGE442-002: confirm stations 1-3; the next station's steps start only after this."""
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to confirm an extraction station")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "edit_content", code="project_editor_required", message="Owner or Editor role is required to confirm an extraction station")
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
     session.refresh(version, with_for_update=True)
     already = {row.station: row.status for row in station_rows(session, version.id).values()}.get(station) == "confirmed"
@@ -975,7 +974,7 @@ def reopen_extraction_station(
 ) -> KnowledgeDetailResponse:
     """CHG-442 STAGE442-009: return to a finished station; later stations wait to be done and confirmed again."""
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to reopen an extraction station")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "edit_content", code="project_editor_required", message="Owner or Editor role is required to reopen an extraction station")
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
     session.refresh(version, with_for_update=True)
     summary = reopen_station(session, project=project, document=document, version=version, station=station, lock_version=payload.lock_version)
@@ -997,7 +996,7 @@ def create_extraction_station_revision(
 ) -> KnowledgeDetailResponse:
     """CHG-442 STAGE442-010: a rejected (or published) version gets a new revision that starts at station 1."""
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to start a revision")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "edit_content", code="project_editor_required", message="Owner or Editor role is required to start a revision")
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
     session.refresh(document, with_for_update=True)
     session.refresh(version, with_for_update=True)
@@ -1021,7 +1020,7 @@ def rename_document(
     """CHG-442 REN442-001/003/004: rename a document; content, versions and review state are unchanged."""
     project = _get_scoped_project(session, project_id, context)
     visible = set(context.visible_project_ids)
-    require_project_role(session, project.id, context.user_id, visible, PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to rename a document")
+    require_project_operation(session, project.id, context.user_id, visible, "manage_documents", code="project_editor_required", message="Owner or Editor role is required to rename a document")
     document = session.scalar(select(Document).where(Document.id == document_id).with_for_update())
     if document is None or document.project_id != project.id or document.is_deleted:
         raise AppError("document_not_found", "Document was not found", status_code=404)
@@ -1088,12 +1087,12 @@ def get_processing_debug(
     session: Session = Depends(get_db),
 ) -> ProcessingDebugResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(
+    require_project_operation(
         session,
         project.id,
         context.user_id,
         set(context.visible_project_ids),
-        PROCESSING_DEBUG_ROLES,
+        "extract",
         code="processing_debug_role_required",
         message="Owner or Editor role is required to inspect processing diagnostics",
     )
@@ -1169,7 +1168,7 @@ def create_manual_chunk(
     session: Session = Depends(get_db),
 ) -> KnowledgeDetailResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to edit chunks")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "edit_content", code="project_editor_required", message="Owner or Editor role is required to edit chunks")
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
     _ensure_manual_edit_allowed(session, version, payload.lock_version)
     content = payload.content.strip()
@@ -1287,7 +1286,7 @@ def edit_chunk(
     session: Session = Depends(get_db),
 ) -> KnowledgeDetailResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to edit chunks")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "edit_content", code="project_editor_required", message="Owner or Editor role is required to edit chunks")
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
     _ensure_manual_edit_allowed(session, version, payload.lock_version)
     chunk = session.scalar(
@@ -1436,7 +1435,7 @@ def _delete_chunk_transaction(project_id: UUID, document_id: UUID, version_id: U
                               chunk_id: UUID, lock_version: int, request: Request,
                               context: IdentityContext, session: Session) -> KnowledgeDetailResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to delete chunks")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "edit_content", code="project_editor_required", message="Owner or Editor role is required to delete chunks")
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
     # Governance parents first, then Version before Chunk. Never hold Version
     # while waiting for Project owned by a tag/review/archive transaction.
@@ -1731,7 +1730,7 @@ def retry_pipeline(
     session: Session = Depends(get_db),
 ) -> PipelineRunDetail:
     project = _get_scoped_project(session, project_id, context)
-    require_project_role(session, project.id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to retry extraction")
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "extract", code="project_editor_required", message="Owner or Editor role is required to retry extraction")
     document, version, pipeline = _scoped_document_version_pipeline(session, project.id, document_id, version_id, pipeline_id)
     _ensure_not_review_locked(version, "document.pipeline.retry")
     if pipeline.run_type == "document_content_update":
@@ -1823,7 +1822,7 @@ def _manual_edit_state(session: Session, version: DocumentVersion, pipeline: Pip
         return False, stop_code
     if _is_review_locked(version):
         return False, "review_locked"
-    if not has_project_role(session, version.project_id, context.user_id, PROJECT_EDITOR_ROLES):
+    if not has_project_operation(session, version.project_id, context.user_id, "edit_content"):
         return False, "permission_denied"
     at_station_two = paused_station(session, version.id) == 2
     if not at_station_two and uses_stations(session, version.id):
@@ -2010,7 +2009,7 @@ def _refresh_tag_preview(session: Session, project: Project, document: Document,
 
 
 def _require_tag_edit_permission(session: Session, project_id: UUID, context: IdentityContext) -> None:
-    require_project_role(session, project_id, context.user_id, set(context.visible_project_ids), PROJECT_EDITOR_ROLES, code="project_editor_required", message="Owner or Editor role is required to edit tags")
+    require_project_operation(session, project_id, context.user_id, set(context.visible_project_ids), "edit_content", code="project_editor_required", message="Owner or Editor role is required to edit tags")
 
 
 def _get_or_create_tag(session: Session, project_id: UUID, tag_text: str) -> Tag:

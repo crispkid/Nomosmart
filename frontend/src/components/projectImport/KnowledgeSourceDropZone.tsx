@@ -11,11 +11,13 @@ type KnowledgeSourceDropZoneProps = Pick<ImportPageDeps, "t"> & {
   onActiveChange: (active: boolean) => void;
   onOpenDataService: () => void;
   onOpenReference: () => void;
+  /** CHG-514: shown only when the member's role template allows cross-project references. */
+  canReference?: boolean;
   onOpenUpload: (files?: File[]) => void;
 };
 
 /** Drop zone and source buttons for adding knowledge sources to a project (OPT424-038). */
-export function KnowledgeSourceDropZone({ active, dragDepthRef, onActiveChange, onOpenDataService, onOpenReference, onOpenUpload, t }: KnowledgeSourceDropZoneProps) {
+export function KnowledgeSourceDropZone({ active, canReference = true, dragDepthRef, onActiveChange, onOpenDataService, onOpenReference, onOpenUpload, t }: KnowledgeSourceDropZoneProps) {
   return (
     <Panel title={t("projectImportAddKnowledgeSource")}>
       <div
@@ -59,7 +61,7 @@ export function KnowledgeSourceDropZone({ active, dragDepthRef, onActiveChange, 
         <div className="drop-actions">
           <button className="action-button" onClick={(event) => { event.stopPropagation(); onOpenUpload(); }} type="button"><FilePlus2 size={17} /> {t("projectImportChooseFiles")}</button>
           <button className="action-button secondary" onClick={(event) => { event.stopPropagation(); onOpenDataService(); }} type="button"><Database size={17} /> {t("projectImportDataService")}</button>
-          <button className="action-button secondary" title={t("projectImportReferenceOtherProject")} onClick={(event) => { event.stopPropagation(); onOpenReference(); }} type="button"><Layers3 size={17} /> {t("projectImportReferenceOtherProject")}</button>
+          {canReference ? <button className="action-button secondary" title={t("projectImportReferenceOtherProject")} onClick={(event) => { event.stopPropagation(); onOpenReference(); }} type="button"><Layers3 size={17} /> {t("projectImportReferenceOtherProject")}</button> : null}
         </div>
       </div>
     </Panel>

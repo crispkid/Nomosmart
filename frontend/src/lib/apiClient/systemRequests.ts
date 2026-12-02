@@ -133,7 +133,7 @@ export async function patchSystemParameters(apiFetch: ApiFetch, section: SystemP
 }
 
 // CHG-486 PSET486-001..006: System Management project settings (every project; System Management permission).
-export type ProjectSettingsPerson = { user_id: string; display_name: string; email: string | null; role: string };
+export type ProjectSettingsPerson = { user_id: string; display_name: string; email: string | null; role: string; role_template_id?: string | null; role_template_name?: string | null; role_template_builtin_key?: "editor" | "viewer" | null };
 export type ProjectSettingsItem = {
   id: string; name: string; status: string;
   llm_model: { id: string; name: string } | null; embedding_model: { id: string; name: string } | null; ocr_model: { id: string; name: string } | null;
@@ -145,7 +145,7 @@ export type ProjectSettingsPage = { items: ProjectSettingsItem[]; total: number;
 export type ProjectSettingsBatch =
   | { action: "set_models"; project_ids: string[]; llm_model_id?: string; embedding_model_id?: string; ocr_model_id?: string; tagging_model_id?: string;
       /** CHG-510 PMOD510-005 (D510-16) */ impact_acknowledged?: boolean; acknowledged_impacts?: string[] }
-  | { action: "put_member"; project_ids: string[]; user_id: string; role: string }
+  | { action: "put_member"; project_ids: string[]; user_id: string; role: string; role_template_id?: string | null }
   | { action: "remove_member"; project_ids: string[]; user_id: string }
   | { action: "set_rerank"; project_ids: string[]; rerank_enabled: boolean };
 export type ProjectSettingsResult = { project_id: string; status: "updated" | "unchanged" | "failed"; error_code: string | null };

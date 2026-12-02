@@ -38,10 +38,10 @@ from app.domain.reference_copy import copy_chunks, complete_copied_steps
 from app.security.context import IdentityContext, get_identity_context
 from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, PermissionAction, require_menu_permission, require_project_scope
 from app.services.audit import add_audit
+from app.security.project_roles import has_project_operation
 
 
 router = APIRouter(tags=["document-references"])
-REFERENCE_TARGET_WRITE_ROLES = frozenset({"owner", "editor"})
 
 
 @router.get("/projects/{project_id}/document-references", response_model=list[DocumentReferenceResponse])
@@ -599,17 +599,8 @@ def _next_document_code(session: Session, project_id: UUID) -> str:
 
 def _require_target_reference_write(session: Session, target_project_id: UUID, context: IdentityContext) -> None:
     _get_scoped_project(session, target_project_id, context)
-    roles = set(
-        session.scalars(
-            select(ProjectMember.project_role).where(
-                ProjectMember.project_id == target_project_id,
-                ProjectMember.user_id == context.user_id,
-            )
-        )
-    )
-    if session.get(ProjectOwner, (target_project_id, context.user_id)) is not None:
-        roles.add("owner")
-    if roles & REFERENCE_TARGET_WRITE_ROLES:
+    # CHG-514: the target project's role template must allow cross-project references.
+    if has_project_operation(session, target_project_id, context.user_id, "references"):
         return
     raise AppError("project_reference_role_required", "Owner or Editor role on the target project is required for this operation", status_code=403)
 

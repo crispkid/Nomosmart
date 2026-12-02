@@ -58,6 +58,9 @@ export type ProjectCapabilities = {
   can_manage_lifecycle: boolean;
   can_archive_project?: boolean;
   can_retry_archive_cleanup?: boolean;
+  /** CHG-514 D514-06 */
+  can_chat_test?: boolean;
+  can_add_validation_questions?: boolean;
 };
 
 export type ProjectListOptions = {
@@ -151,6 +154,10 @@ export type ProjectMemberResponse = {
   display_name: string;
   email: string | null;
   roles: string[];
+  /** CHG-514: the member's project role template (Owners have none). */
+  role_template_id?: string | null;
+  role_template_name?: string | null;
+  role_template_builtin_key?: "editor" | "viewer" | null;
 };
 
 export type ProjectMemberCandidate = {
@@ -174,4 +181,5 @@ export type ProjectMemberCandidatePage = {
 export type ProjectMemberUpdatePayload = {
   roles: string[];
   lock_version: number;
+  role_template_id?: string | null;
 };
