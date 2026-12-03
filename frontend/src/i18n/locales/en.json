@@ -3104,7 +3104,7 @@
   "projectRoleTemplateName": "Template name",
   "projectRoleTemplateOperations": "Project operations allowed",
   "projectRoleTemplateUsage": "In use",
-  "projectRoleTemplateUsageValue": "{members} members · {projects} projects",
+  "projectRoleTemplateUsageValue": "Members: {members} · Projects: {projects}",
   "projectRoleTemplateBuiltin": "Built-in",
   "projectRoleTemplateDisable": "Disable",
   "projectRoleTemplateEnable": "Enable",

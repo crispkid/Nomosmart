@@ -53,7 +53,7 @@ The Compose generator no longer creates product-specific identity credentials or
 
 ## Web management and session behavior
 
-System management → Identity sources → Verify identity and edit. The settings unlock lasts ten minutes. Validate a candidate using real connections; mode/OIDC identity/client-secret changes additionally require the same administrator to sign in using that candidate. Apply within five minutes. Failure preserves the active configuration. Sensitive activation revokes previous sessions. Changing only the daily schedule preserves sessions.
+System management → Identity sources → Verify identity and edit (requires edit permission on the Identity area). The settings unlock lasts ten minutes. Validate a candidate using real connections; mode/OIDC identity/client-secret changes additionally require the same administrator to sign in using that candidate. Apply within five minutes. Failure preserves the active configuration. Sensitive activation revokes previous sessions. Changing only the daily schedule preserves sessions.
 
 Credentials are write-only: keep, replace or clear. Required credentials cannot be cleared on activation. End-user login passwords are never saved. Encryption keys and emergency activation remain deployment-only.
 
@@ -75,6 +75,6 @@ Monitor last successful directory sync, failed runs, auth/emergency audit and al
 
 ## Effective roles and AD maintenance
 
-System user responses expose active, nondeleted system roles, merging manual and synchronized sources per role. Knowledge Owner and Project Owner remain separate relationships. Callers without system-management read permission receive no global-role projection.
+System user responses expose active, nondeleted system roles, merging manual and synchronized sources per role. Knowledge Owner and Project Owner remain separate relationships. Callers without view permission on the People area of System Management receive no global-role projection.
 
 On the AD host, `backend/scripts/ad_readiness.ps1` takes Domain, ExpectedHost and ExpectedNamingContext and checks NTDS/Netlogon/DNS, DC discovery and synchronized RootDSE before reporting readiness. An optional restricted-ACL CredentialFile plus SentinelDn/ExpectedGuid enables one strict LDAPS bind and stable-identity readback. Keep passwords off the command line; rejected credentials are never retried automatically. See scoped evidence.

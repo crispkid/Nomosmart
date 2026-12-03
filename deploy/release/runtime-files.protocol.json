@@ -216,6 +216,8 @@
     "docs/images/chat-test-zh.png",
     "docs/images/knowledge-extraction-en.png",
     "docs/images/knowledge-extraction-zh.png",
+    "docs/images/project-roles-en.png",
+    "docs/images/project-roles-zh.png",
     "frontend/.env.example",
     "nomosmart",
     "sql/migrations/B051__nomosmart_0_1_0.sql",
