@@ -18,7 +18,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.db.models import AIModel
 from app.domain.model_credentials import resolve_model_credential
-from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json
+from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, verify_tls_setting
 
 RERANK_PROTOCOLS = ("cohere", "tei")
 RERANK_PROVIDERS = ("vllm", "custom")
@@ -55,8 +55,11 @@ def rerank_scores(model: AIModel, query: str, texts: list[str], settings: Settin
     api_key = resolve_model_credential(settings, model)
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
-    timeout = max(1, min(int(config.get("timeout_seconds") or 30), 300))
-    verify_tls = bool(config["verify_tls"]) if config.get("verify_tls") is not None else True
+    try:  # FIX516-005: a non-numeric timeout falls back to the default instead of failing the request.
+        timeout = max(1, min(int(config.get("timeout_seconds") or 30), 300))
+    except (TypeError, ValueError):
+        timeout = 30
+    verify_tls = verify_tls_setting(config)
     try:
         payload = post_provider_json(rerank_url(model_endpoint(model)), body, headers=headers, timeout_seconds=timeout, verify_tls=verify_tls)
     except ProviderRejectedError as exc:

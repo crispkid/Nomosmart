@@ -12,6 +12,23 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+### Fixed
+
+- Editing only the title of a knowledge chunk while its document is at station 2 now saves instead of
+  failing.
+- Publishing a document version now stops with an error when the search index rejects any of its
+  chunks, instead of reporting the version as published.
+- Streamed answers from Gemini Chat models authenticate with the model's API key as Google expects.
+- Streamed answers from OpenAI Chat models now use the model's configured temperature, like
+  non-streamed answers.
+- Rerank models and connection tests read the model setting `verify_tls` the same way as Chat and
+  Embedding models (for example the text `"false"`). A rerank timeout that is not a number falls back to
+  30 seconds.
+- Removing a document version's knowledge graph removes only the Tags that version alone used. Tags that
+  other versions or other relationships still use are kept.
+- The project chat test shows the template category, priority and retrieval method in the interface
+  language.
+
 ## [0.6.0]
 
 Database migration target: **074** (V071–V074). Read the 0.6.0 notes in [UPGRADING.md](UPGRADING.md)

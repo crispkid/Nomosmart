@@ -12,7 +12,7 @@ import httpx
 
 from app.api.schemas import ProjectChatCitation
 from app.core.config import Settings, get_settings
-from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json
+from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, verify_tls_setting
 from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel
@@ -115,13 +115,7 @@ async def _stream_provider(model: AIModel, messages: list[dict[str, str]], setti
     config = model.config or {}
     headers = _auth_headers(model, settings)
     if provider == "openai":
-        body: dict[str, Any] = {
-            "model": _model_name(model),
-            "instructions": messages[0]["content"],
-            "input": _openai_responses_input(messages),
-            "max_output_tokens": _openai_max_output_tokens(config, settings),
-            "stream": True,
-        }
+        body: dict[str, Any] = _openai_responses_body(model, messages, settings, stream=True)
         async for chunk in _stream_sse_json(_openai_responses_url(config.get("base_url") or model.endpoint), body, headers, model, "responses"):
             yield chunk
         return
@@ -153,9 +147,7 @@ async def _stream_provider(model: AIModel, messages: list[dict[str, str]], setti
         return
     if provider == "gemini":
         base_url = _string(config.get("base_url") or model.endpoint or settings.provider_gemini_base_url).rstrip("/")
-        api_key = _resolve_api_key(model, settings)
-        if api_key:
-            headers["x-goog-api-key"] = api_key
+        headers = _gemini_headers(model, settings)
         body = {
             "systemInstruction": {"parts": [{"text": messages[0]["content"]}]},
             "contents": _gemini_contents(messages),
@@ -491,6 +483,19 @@ def _invoke_openai_compatible(model: AIModel, messages: list[dict[str, str]], se
 def _invoke_openai_responses(model: AIModel, messages: list[dict[str, str]], settings: Settings) -> dict[str, Any]:
     config = model.config or {}
     url = _openai_responses_url(config.get("base_url") or model.endpoint)
+    body = _openai_responses_body(model, messages, settings, stream=False)
+    return _post_json(
+        url,
+        body,
+        headers=_auth_headers(model, settings),
+        timeout_seconds=_timeout(config),
+        verify_tls=_verify_tls(config),
+    )
+
+
+def _openai_responses_body(model: AIModel, messages: list[dict[str, str]], settings: Settings, *, stream: bool) -> dict[str, Any]:
+    """One request body for streamed and non-streamed OpenAI answers (CHG-516 FIX516-004)."""
+    config = model.config or {}
     body: dict[str, Any] = {
         "model": _model_name(model),
         "instructions": messages[0]["content"],
@@ -500,13 +505,16 @@ def _invoke_openai_responses(model: AIModel, messages: list[dict[str, str]], set
     temperature = config.get("temperature")
     if temperature is not None:
         body["temperature"] = _float(temperature, default=0.1)
-    return _post_json(
-        url,
-        body,
-        headers=_auth_headers(model, settings),
-        timeout_seconds=_timeout(config),
-        verify_tls=_verify_tls(config),
-    )
+    if stream:
+        body["stream"] = True
+    return body
+
+
+def _gemini_headers(model: AIModel, settings: Settings) -> dict[str, str]:
+    """Gemini takes the key only as x-goog-api-key (CHG-516 FIX516-003): Google reads an Authorization
+    header as an OAuth token and rejects the call, so it is never sent to Gemini."""
+    api_key = _resolve_api_key(model, settings)
+    return {"x-goog-api-key": api_key} if api_key else {}
 
 
 def _openai_max_output_tokens(config: dict[str, Any], settings: Settings) -> int:
@@ -535,9 +543,8 @@ def _invoke_gemini(model: AIModel, messages: list[dict[str, str]], settings: Set
     config = model.config or {}
     model_name = _model_name(model)
     base_url = _string(config.get("base_url") or model.endpoint or settings.provider_gemini_base_url).rstrip("/")
-    api_key = _resolve_api_key(model, settings)
     url = f"{base_url}/models/{urllib.parse.quote(model_name, safe='')}:generateContent"
-    headers = {"x-goog-api-key": api_key} if api_key else {}
+    headers = _gemini_headers(model, settings)
     body = {
         "systemInstruction": {"parts": [{"text": messages[0]["content"]}]},
         "contents": _gemini_contents(messages),
@@ -713,5 +720,4 @@ def _timeout(config: dict[str, Any]) -> int:
 
 
 def _verify_tls(config: dict[str, Any]) -> bool:
-    raw = config.get("verify_tls")
-    return bool(raw) if raw is not None else True
+    return verify_tls_setting(config)

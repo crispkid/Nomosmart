@@ -33,6 +33,24 @@ _CLIENT_LOCK = threading.Lock()
 _CLIENTS: dict[tuple[int, bool], httpx.Client] = {}
 
 
+FALSE_WORDS = frozenset({"0", "false", "no", "off"})
+
+
+def verify_tls_setting(config: object) -> bool:
+    """A model's `verify_tls` flag, read the same way by every provider call (CHG-516 FIX516-005).
+
+    Model config is free-form JSON: a boolean is used as is; text such as "false", "0", "no" or
+    "off" turns verification off; a missing value keeps verification on."""
+    value = config.get("verify_tls") if isinstance(config, dict) else None
+    if value is None:
+        return True
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in FALSE_WORDS
+    return bool(value)
+
+
 def _tls_verification(verify_tls: bool) -> ssl.SSLContext | bool:
     if not verify_tls:
         return ssl._create_unverified_context()  # noqa: S323 - operator-configured per model

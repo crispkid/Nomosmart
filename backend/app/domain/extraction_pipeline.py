@@ -142,8 +142,14 @@ class StagingEvidenceError(AppError):
 
 def validate_staging_bulk_result(payload: object, *, index: str, document_ids: list[str]) -> None:
     """A bulk HTTP 200 can contain partial failures. Accept only exact receipts."""
+    validate_bulk_result(payload, index=index, document_ids=document_ids,
+                         error_code="opensearch_staging_write_failed", message="OpenSearch staging write failed")
+
+
+def validate_bulk_result(payload: object, *, index: str, document_ids: list[str], error_code: str, message: str) -> None:
+    """Shared by the staging and published writers (CHG-516 FIX516-002): every item must be indexed."""
     def reject() -> None:
-        raise AppError("opensearch_staging_write_failed", "OpenSearch staging write failed", status_code=502)
+        raise AppError(error_code, message, status_code=502)
 
     if not isinstance(payload, dict) or payload.get("errors") is not False:
         reject()

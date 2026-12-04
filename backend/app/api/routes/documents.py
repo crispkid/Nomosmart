@@ -1400,7 +1400,7 @@ def edit_chunk(
         resource_id=replacement.id,
         result="success",
         request_id=request.state.request_id,
-        summary={"parent_chunk_id": str(chunk.id), "lineage_id": str(replacement.lineage_id), "revision": replacement.revision, "reconciliation_id": str(reconciliation.id)},
+        summary={"parent_chunk_id": str(chunk.id), "lineage_id": str(replacement.lineage_id), "revision": replacement.revision, "reconciliation_id": str(reconciliation.id) if reconciliation else None},
     )
     session.commit()
     return _knowledge_detail_response(session, project, document, version, context)

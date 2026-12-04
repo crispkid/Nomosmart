@@ -211,7 +211,12 @@ class LiveOpenSearchPublishedAdapter:
                 )
             )
         # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
-        self._request("POST", f"{base}/_bulk?refresh=wait_for", ("\n".join(lines) + "\n").encode("utf-8"), context=context, content_type="application/x-ndjson")
+        payload = self._request("POST", f"{base}/_bulk?refresh=wait_for", ("\n".join(lines) + "\n").encode("utf-8"), context=context,
+                                content_type="application/x-ndjson", read_json=True)
+        # FIX516-002: a bulk HTTP 200 can still hold failed items; publish only when every chunk was indexed.
+        from app.domain.extraction_pipeline import validate_bulk_result
+        validate_bulk_result(payload, index=index, document_ids=list(document_ids),
+                             error_code="opensearch_published_write_failed", message="OpenSearch published operation failed")
         return PublishedIndexResult(index_name=index, document_ids=document_ids, checksum=checksum)
 
     def delete_staging_documents(self, *, version: DocumentVersion) -> None:
@@ -249,7 +254,8 @@ class LiveOpenSearchPublishedAdapter:
         content_type: str,
         allow_existing_index: bool = False,
         allow_missing: bool = False,
-    ) -> None:
+        read_json: bool = False,
+    ) -> object:
         request = urllib.request.Request(url, data=body, method=method, headers={"content-type": content_type})
         username = self.settings.opensearch_username.get_secret_value()
         password = self.settings.opensearch_password.get_secret_value()
@@ -260,11 +266,17 @@ class LiveOpenSearchPublishedAdapter:
             with urllib.request.urlopen(request, timeout=10, context=context) as response:  # noqa: S310 - operator-configured Development endpoint
                 if response.status >= 400:
                     raise AppError("opensearch_published_write_failed", "OpenSearch published operation failed", status_code=502)
+                if read_json:
+                    try:
+                        return json.loads(response.read().decode("utf-8"))
+                    except (ValueError, UnicodeError) as exc:
+                        raise AppError("opensearch_published_write_failed", "OpenSearch published operation failed", status_code=502) from exc
+                return None
         except urllib.error.HTTPError as exc:
             if allow_existing_index and exc.code == 400:
-                return
+                return None
             if allow_missing and exc.code == 404:
-                return
+                return None
             raise AppError("opensearch_published_write_failed", "OpenSearch published operation failed", status_code=502) from exc
         except OSError as exc:
             raise AppError("opensearch_published_unavailable", "OpenSearch published endpoint is unavailable", status_code=503) from exc
@@ -332,6 +344,18 @@ class LiveNeo4jGraphSyncAdapter:
 
 
 def _delete_version_chunks(tx, version_id: UUID) -> None:
+    # FIX516-006 (GRRES-001): only Tags this version used are candidates, and only a Tag left with no
+    # relationship at all is removed (plain DELETE). Tags of other versions, documents or projects stay.
+    candidates = tx.run(
+        """
+        MATCH (v:DocumentVersion {id: $version_id})
+        OPTIONAL MATCH (v)-[:VERSION_HAS_TAG]->(vt:Tag)
+        OPTIONAL MATCH (v)-[:VERSION_HAS_CHUNK]->(:Chunk)-[:CHUNK_HAS_TAG]->(ct:Tag)
+        RETURN collect(DISTINCT vt.id) + collect(DISTINCT ct.id) AS ids
+        """,
+        version_id=str(version_id),
+    ).single()
+    tag_ids = sorted({str(value) for value in (candidates["ids"] if candidates else []) if value})
     tx.run(
         """
         MATCH (v:DocumentVersion {id: $version_id})-[:VERSION_HAS_CHUNK]->(c:Chunk)
@@ -346,7 +370,8 @@ def _delete_version_chunks(tx, version_id: UUID) -> None:
         """,
         version_id=str(version_id),
     )
-    tx.run("MATCH (t:Tag) WHERE NOT ()-[:CHUNK_HAS_TAG|VERSION_HAS_TAG]->(t) DETACH DELETE t")
+    if tag_ids:
+        tx.run("MATCH (t:Tag) WHERE t.id IN $tag_ids AND NOT (t)--() DELETE t", tag_ids=tag_ids)
 
 
 def _delete_version_graph(tx, version_id: UUID) -> None:
