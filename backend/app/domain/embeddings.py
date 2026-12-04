@@ -13,7 +13,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_client
+from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_client, verify_tls_setting
 from app.core.errors import AppError
 from app.domain.model_credentials import MODEL_CREDENTIAL_ERRORS, resolve_model_credential
 from app.db.models import AIModel, Chunk, DocumentVersion, EmbeddingBuild, EmbeddingBuildVector, EmbeddingProfile, Project
@@ -725,12 +725,7 @@ def _timeout(config: dict[str, object], *, default: int = 60) -> int:
 
 
 def _verify_tls(config: dict[str, object]) -> bool:
-    value = config.get("verify_tls", True)
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, str):
-        return value.strip().lower() not in {"0", "false", "no", "off"}
-    return True
+    return verify_tls_setting(config)
 
 
 def _string(value: object) -> str:

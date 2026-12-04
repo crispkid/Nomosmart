@@ -14,6 +14,7 @@ from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel, DataConnection
 from app.domain.connection_evidence import ai_model_connection_fingerprint, data_connection_fingerprint
+from app.integrations.provider_http import verify_tls_setting
 from app.integrations.remote_sources import HTTPRemoteSourceClient
 from app.integrations.s3_storage import S3ClientConfig, S3ObjectStorage
 from app.security.secrets import resolve_runtime_secret
@@ -185,7 +186,7 @@ def _probe_http_model(model: AIModel, api_key: str | None, settings: Settings) -
     provider = model.provider.strip().lower()
     model_name = str(config.get("model_name") or model.name).strip()
     timeout = max(1, min(int(config.get("timeout_seconds") or config.get("timeout") or 30), 120))
-    verify_tls = bool(config.get("verify_tls", True))
+    verify_tls = verify_tls_setting(config)
     if provider == "gemini":
         if not api_key:
             raise AppError("model_credential_required", "Model provider credential is required", status_code=422)

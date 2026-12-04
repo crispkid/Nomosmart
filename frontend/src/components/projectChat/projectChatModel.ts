@@ -85,11 +85,11 @@ export function retrievalErrorMessage(error: unknown, t: Translate, format: Form
   return operationalErrorMessage(error, t, format, "projectChatRetrievalFailed");
 }
 
-export function retrievalLabel(strategy?: string) {
-  if (strategy === "hybrid") return "Hybrid Retrieval";
-  if (strategy === "vector") return "Vector Retrieval";
-  if (strategy === "keyword") return "Keyword Retrieval";
-  return "Live RAG";
+export function retrievalLabel(strategy: string | undefined, t: Translate) {
+  if (strategy === "hybrid") return t("projectChatRetrievalHybrid");
+  if (strategy === "vector") return t("projectChatRetrievalVector");
+  if (strategy === "keyword") return t("projectChatRetrievalKeyword");
+  return t("projectChatRetrievalLive");
 }
 
 export function newConversationId() {

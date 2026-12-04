@@ -28,7 +28,7 @@ export function ProjectChatEntryPair({ access, authorName, entry, judgments, per
       <article aria-busy={entry.loading || undefined} className="chat-message assistant-message">
         <div className="message-avatar"><Bot size={17} /></div>
         <div className="assistant-message-body">
-          <small>NomoSmart · {retrievalLabel(entry.retrievalStrategy)}</small>
+          <small>NomoSmart · {retrievalLabel(entry.retrievalStrategy, t)}</small>
           {entry.loading ? (entry.answer ? <p className="chat-streaming-answer">{entry.answer}</p> : <ChatWaitingIndicator label={t("projectChatQueryingPublishedKnowledge")} />) : entry.error ? <FeedbackField>{localize(entry.error)}</FeedbackField> : (
             <ChatResponseEvidence
               answer={entry.answer}

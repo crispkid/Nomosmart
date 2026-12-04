@@ -474,7 +474,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
 
   function downloadQuestionTemplate() {
     const template = "\uFEFFquestion,expected_answer,expected_keywords,selected_document_ids,category,priority,conversation_key,turn\n"
-      + `"${t("projectChatTemplateQuestion")}","${t("projectChatTemplateExpectedAnswer")}","${t("projectChatTemplateKeywords")}","${scopeIds.join(";")}","Model Risk","High","",""\n`;
+      + `"${t("projectChatTemplateQuestion")}","${t("projectChatTemplateExpectedAnswer")}","${t("projectChatTemplateKeywords")}","${scopeIds.join(";")}","${t("projectChatTemplateCategory")}","${t("projectChatTemplatePriority")}","",""\n`;
     downloadCsv(template, "nomosmart-project-chat-test-template.csv");
   }
 
