@@ -22,8 +22,9 @@ image digests and known limitations.
 ### Changed
 
 - Editing a document's full text follows the member's project role template: a member whose template does
-  not include "Edit chunks and tags" can no longer edit the full text. Owner members and members with the
-  built-in Editor template keep this ability.
+  not include "Edit chunks and tags" can no longer edit the full text. Project Owners hold every permission in
+  their project and can edit the full text, also when their member role is Viewer; members with the built-in
+  Editor template keep this ability.
 - Saving identity settings checks the directory user and group filters: each must be an LDAP filter in
   parentheses, at most 2,048 bytes, for example `(objectClass=inetOrgPerson)`. The settings page names the
   filter to fix. Settings already in use keep working.

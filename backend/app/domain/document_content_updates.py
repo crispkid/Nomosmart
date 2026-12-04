@@ -15,7 +15,7 @@ from app.db.models import (ApprovalRequest, Chunk, ChunkTag, Document, DocumentC
 from app.domain.content_diff import equal_source_ranges, rebase_range, text_digest
 from app.domain.markdown_artifacts import resolve_markdown_artifact
 from app.domain.project_access import get_scoped_project
-from app.security.project_roles import project_operations
+from app.security.project_roles import has_project_operation
 from app.services.audit import add_audit
 
 CONTENT_UPDATE_TOPIC = "document.content_update.requested"
@@ -57,14 +57,14 @@ def recoverable_failed_update(session, project, version):
 
 def can_edit_content(session, project_id, user_id):
     """Whole-document content editing (CHG-518 PERM518-001): an active account, a role with Knowledge
-    projects view, and the member's role template allows edit_content (an owner member always does)."""
+    projects view, and the project operation edit_content (every project Owner holds it, CHG-519)."""
     permission = select(RolePermission.role_id).join(RoleUser,RoleUser.role_id == RolePermission.role_id).join(Role,Role.id == RolePermission.role_id).where(
         RoleUser.user_id == user_id,Role.is_active.is_(True),Role.deleted_at.is_(None),
         RolePermission.module_name == "Menu",RolePermission.function_name == "KnowledgeProjects",RolePermission.can_view.is_(True)).exists()
     if session.scalar(select(User.id).where(User.id == user_id,User.is_active.is_(True),permission)) is None:
         return False
-    # CHG-315: the Owner governance relationship alone does not let a viewer member edit (D518-10).
-    return "edit_content" in project_operations(session,project_id,user_id,governance_owner=False)
+    # CHG-519 OWNER519-001: a project Owner holds every project operation, whatever its member row says.
+    return has_project_operation(session,project_id,user_id,"edit_content")
 
 
 def scoped_content(session, project_id, document_id, version_id, context, *, write=False):

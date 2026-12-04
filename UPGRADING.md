@@ -75,7 +75,8 @@ and the migration path; use the contract shipped in that version's package.
   place does no harm. Directory sync timing stays in System Management → Identity.
 - **Full-text editing follows role templates.** Members whose custom template lacks "Edit chunks and tags"
   can no longer edit a document's full text. Give that operation to the templates of members who should
-  keep it; Owner members and the built-in Editor template are unchanged.
+  keep it. Project Owners can edit the full text, also when their member role is Viewer; the built-in Editor
+  template is unchanged.
 - **Directory filters.** The next time identity settings are saved, the user and group filters must be LDAP
   filters in parentheses (for example `(objectClass=inetOrgPerson)`). Sign-in and sync with the settings in
   use are unaffected.
