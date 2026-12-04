@@ -3,8 +3,6 @@ from __future__ import annotations
 from app.db.models import OCRDocumentReceipt
 
 import asyncio
-import csv
-import io
 import math
 from dataclasses import dataclass
 from collections.abc import Callable
@@ -27,6 +25,7 @@ from app.api.schemas import (
     ReportScopeOption,
     ReportSummaryResponse,
 )
+from app.core.csv_export import csv_row
 from app.core.errors import AppError
 from app.core.config import get_settings
 from app.db.models import AIModel, AIModelUsageEvent, ApprovalRequest, ChatFeedbackEvent, ChatRecord, Document, DocumentVersionStation, DocumentReference, DocumentReferenceEvent, DocumentVersion, Notification, PipelineRun, PipelineRunStep, Project, ValidationRun, ValidationRunItem
@@ -2186,9 +2185,7 @@ def _csv_value(value) -> str | int | float:
 
 
 def _report_csv_row(values: list) -> str:
-    output = io.StringIO()
-    csv.writer(output, lineterminator="\r\n").writerow(values)
-    return output.getvalue()
+    return csv_row(values)
 
 
 def _report_filename(topic: str, date_from: datetime | None, date_to: datetime | None) -> str:

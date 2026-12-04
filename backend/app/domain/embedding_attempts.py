@@ -48,8 +48,10 @@ def require_no_pending_embedding_attempt(version: DocumentVersion) -> None:
 
 
 def begin_embedding_attempt(session: Session, project: Project, version: DocumentVersion,
-                            model: AIModel, fingerprint: str) -> dict:
-    """Caller holds governance locks; commit the intent before any dispatch."""
+                            model: AIModel, fingerprint: str, *, request_count: int = 1) -> dict:
+    """Caller holds governance locks; commit the intent before any dispatch.
+
+    The deadline covers every provider request of the build and its usage write (EMB517-002)."""
     metadata = artifact_metadata(version)
     prior = attempt_metadata(version)
     if prior:
@@ -58,7 +60,9 @@ def begin_embedding_attempt(session: Session, project: Project, version: Documen
                        "Embedding attempt cannot be automatically replayed", status_code=409,
                        details={"automatic_retry_allowed": False})
     from app.domain.embeddings import _timeout
-    deadline = datetime.now(UTC) + timedelta(seconds=_timeout(model.config or {}, default=60) + 2 * get_settings().model_usage_write_timeout_seconds)
+    usage_write = get_settings().model_usage_write_timeout_seconds
+    requests = max(1, request_count)
+    deadline = datetime.now(UTC) + timedelta(seconds=requests * (_timeout(model.config or {}, default=60) + usage_write) + usage_write)
     attempt = {"attempt_id": str(uuid4()), "revision": version.lock_version,
                "project_generation": project.work_generation, "embedding_model_id": str(model.id),
                "model_config_version": model.config_version, "input_fingerprint": fingerprint,

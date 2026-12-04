@@ -16,6 +16,7 @@ import { ChatResponseEvidence } from "@/components/ChatResponseEvidence";
 import { getDocumentVersionSubmissionEvidence, getKnowledgeDetail, submitDocumentVersionReview, type ApprovalRequestResponse, type KnowledgeDetailResponse, type ProjectChatCitation, type ProjectChatRecordResponse, type SubmissionEvidenceResponse } from "@/lib/api";
 import { t as translate } from "@/lib/i18n";
 import { formatShortDateTime as formatDateTime } from "@/lib/dateFormat";
+import { csvCell } from "@/lib/csvExport";
 import { useReadResource } from "@/lib/useReadResource";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
@@ -124,7 +125,6 @@ export default function SubmitReviewPage() {
   function downloadSubmissionChatRecords() {
     if (!chatRecords.length) return;
     const headers = ["conversation_id", "conversation_title", "question", "answer", "asked_at", "answered_at", "citations", "evaluation", "suggested_correction"];
-    const escapeCsv = (value: string) => `"${value.replaceAll('"', '""')}"`;
     const rows = chatRecords.map((record) => [
       record.conversation_id,
       record.conversation_title ?? "",
@@ -135,7 +135,7 @@ export default function SubmitReviewPage() {
       citationSummary(record),
       record.evaluation,
       record.revision_suggestion ?? ""
-    ].map(escapeCsv).join(","));
+    ].map(csvCell).join(","));
     downloadTextFile(`\uFEFF${headers.join(",")}\n${rows.join("\n")}`, `nomosmart-submission-chat-${new Date().toISOString().slice(0, 10)}.csv`);
   }
 

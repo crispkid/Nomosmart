@@ -28,8 +28,13 @@ image digests and known limitations.
   other versions or other relationships still use are kept.
 - The project chat test shows the template category, priority and retrieval method in the interface
   language.
+- Large documents are embedded in requests of at most 32 chunks, so they stay within each model
+  provider's per-request limit. Model usage shows one entry per request.
+- Text in exported CSV files that starts with `=`, `+`, `-` or `@` opens as text in spreadsheet programs:
+  the cell starts with a single quote. This applies to conversation, validation, approval, submission and
+  report exports; plain numbers are unchanged.
 
-## [0.6.0]
+## [0.6.0] - 2026-12-04
 
 Database migration target: **074** (V071–V074). Read the 0.6.0 notes in [UPGRADING.md](UPGRADING.md)
 before upgrading: after the upgrade only system-admin keeps system management access.
