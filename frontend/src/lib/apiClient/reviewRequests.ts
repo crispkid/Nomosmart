@@ -245,6 +245,15 @@ export async function createProjectChatValidationRun(apiFetch: ApiFetch, project
 export async function getProjectChatValidationRun(apiFetch: ApiFetch, projectId: string, runId: string, signal?: AbortSignal) {
   return apiJson<ValidationRunResponse>(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}`, { signal });
 }
+// CHG-518 API518-001: run state with every current item's id and status, without item content.
+export async function getProjectChatValidationRunProgress(apiFetch: ApiFetch, projectId: string, runId: string, signal?: AbortSignal) {
+  return apiJson<ValidationRunResponse>(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}?view=progress`, { signal });
+}
+// CHG-518 API518-001: the full content of up to 50 chosen items of a run.
+export async function getProjectChatValidationRunItems(apiFetch: ApiFetch, projectId: string, runId: string, itemIds: string[], signal?: AbortSignal) {
+  const query = new URLSearchParams({ item_ids: itemIds.join(",") });
+  return apiJson<{ items: ValidationRunResponse["items"] }>(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}/items?${query}`, { signal });
+}
 export async function retryFailedProjectChatValidationItems(apiFetch: ApiFetch, projectId: string, runId: string) {
   return apiJson<ValidationRunResponse>(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}/retry-failed`, { method: "POST" });
 }

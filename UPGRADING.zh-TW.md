@@ -54,6 +54,23 @@
 
 ## 各版注意事項
 
+### 升級到下一版（未發佈）
+
+- 沒有資料庫移轉；移轉目標維持 074。
+- **沒有作用的設定。** `APP_HOST`、`APP_PORT`、`S3_PATH_STYLE_ACCESS`、`OIDC_DISCOVERY_URL`、`OIDC_CLIENT_ID`、
+  `OIDC_FRONTEND_CLIENT_ID`、`AUTH_MODE`、`AUTH_DISPLAY_NAME`、`AUTH_ACTIVITY_INTERVAL_SECONDS`、
+  `BREAK_GLASS_USERNAME`、`BREAK_GLASS_SYSTEM_ADMIN_GROUP`、`IDENTITY_SYNC_ENABLED`、`IDENTITY_SYNC_SCHEDULE`、
+  `DEFAULT_TIMEZONE`、`STAGING_INDEX_TTL_DAYS` 已不再讀取，可以從 `nomosmart.env` 與 Helm values 覆寫檔刪除；
+  留著也沒有影響。目錄同步時間照舊在「系統管理 → 身分」設定。
+- **全文編輯改依角色範本。** 自訂範本沒有「編輯切片與標籤」的成員，不能再編輯文件全文。需要保留這項能力的成員，
+  請在其範本加上這項操作；擁有者成員與內建「編輯者」範本不變。
+- **目錄篩選條件。** 下次儲存身分驗證設定時，使用者與群組篩選條件必須是以括號包住的 LDAP 篩選
+  （例如 `(objectClass=inetOrgPerson)`）。使用中的設定照常登入與同步。
+- **Helm。** `imagePullSecrets`、`nodeSelector`、`tolerations` 現在會套用到所有 Pod，包含內建資料服務與 Job；
+  `podAnnotations`、`affinity` 套用到應用程式 Deployment 與 Job。若這些值原本只想用在部分工作負載，升級前請先檢查。
+- **API。** 文件與版本回應不再包含 `storage_bucket`、`storage_key`。新增驗證執行的進度檢視與題目讀取端點；
+  既有讀取方式不變。
+
 ### 升級到 0.6.0（從 0.5.2）
 
 - 依序執行四個移轉。V071 新增貼標模型類型、專案貼標模型與專案提示詞；V072 新增向量重建紀錄；V073

@@ -3,8 +3,8 @@
 This is a wheel-derived downstream build, **not an official AnyIO release**.
 Upstream wheel, every input/output member, builder/validator, two-site patch and
 MIT license hashes are recorded in `provenance.json`. The upstream license is
-also included inside the wheel. The rejected `.1` artifact in the parent directory
-is historical only; the application lock and Docker COPY select this `.2` folder.
+also included inside the wheel. The application lock and Docker COPY select this
+`.2` folder; the earlier `.1` build was rejected and is no longer in the repository.
 
 Changes are limited to worker stderr → DEVNULL and an optional-stderr guard in
 forced asyncio shutdown. Worker kill/watcher cleanup, stdin/stdout protocol,

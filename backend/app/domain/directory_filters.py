@@ -36,3 +36,17 @@ def validate_directory_filter(value: str) -> str:
     return normalized
 
 
+
+
+def validate_configured_filter(field: str, value: str) -> str:
+    """CHG-518 LDAP518-001: the user and group filters of a new identity configuration are non-empty,
+    parenthesized RFC 4515 filters; searches join them as (&{filter}{extra}). Checked only when a
+    candidate is staged, never when a stored configuration is read for sign-in or sync."""
+    try:
+        normalized = validate_directory_filter(value)
+    except AppError as exc:
+        raise AppError(exc.code, exc.message, status_code=422, details={"field": field}) from exc
+    if not normalized.startswith("(") or not normalized.endswith(")"):
+        raise AppError("directory_filter_invalid", "Directory filter must be a parenthesized RFC 4515 filter",
+                       status_code=422, details={"field": field})
+    return normalized

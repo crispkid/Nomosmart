@@ -60,10 +60,8 @@ spec:
         nomosmart.io/erasure-layout: {{ printf "%d+%d" (int .Values.rustfs.cluster.dataShards) (int .Values.rustfs.cluster.parityShards) | quote }}
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
+      {{- include "nomosmart.podPlacement" (dict "root" $) | nindent 6 }}
       topologySpreadConstraints:
         - maxSkew: {{ .Values.rustfs.cluster.maxSkew }}
           topologyKey: {{ .Values.rustfs.cluster.topologyKey }}

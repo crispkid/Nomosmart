@@ -1284,8 +1284,6 @@ def _version_summary(version: DocumentVersion) -> DocumentVersionSummary:
         canonical_extension=version.canonical_extension,
         mime_type=version.mime_type,
         file_size=version.file_size,
-        storage_bucket=version.storage_bucket,
-        storage_key=version.storage_key,
         ocr_model_id=version.ocr_model_id,
         ocr_config_version=version.ocr_config_version,
         lock_version=version.lock_version,

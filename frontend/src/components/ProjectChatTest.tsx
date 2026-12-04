@@ -10,13 +10,14 @@ import { ChangeEvent, DragEvent, FormEvent, KeyboardEvent, useCallback, useEffec
 import { Bot, Download, MessageSquarePlus, Send, Trash2, Upload, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
-import { createProjectChatValidationRun, deleteProjectChatConversation, downloadProjectChatConversationCsv, getProjectChatConversation, getProjectChatValidationRun, getProjectServingStatus, listProjectChatConversationPage, listProjectDocuments, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type ProjectServingStatusResponse, type ValidationRunResponse } from "@/lib/api";
+import { createProjectChatValidationRun, deleteProjectChatConversation, downloadProjectChatConversationCsv, getProjectChatConversation, getProjectServingStatus, listProjectChatConversationPage, listProjectDocuments, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type ProjectServingStatusResponse, type ValidationRunResponse } from "@/lib/api";
 import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked } from "@/lib/chatConversationAccess";
 import { ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
 import type { ConversationMode } from "@/lib/api";
 import { useI18n } from "@/lib/i18nClient";
 import { useReadResource } from "@/lib/useReadResource";
+import { readValidationRunUpdate } from "@/lib/validationRunPolling";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
 
 import { conversationFromHistory, downloadCsv, isUuid, newConversationId, parseValidationQuestionsCsv, retrievalErrorMessage, sameScopeIds, validationItemMessage, type ChatDocument, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
@@ -254,7 +255,10 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
 
   const validationScope = useRef(0);
   const validationRunId = activeValidationRun?.id ?? null;
-  const readValidationRun = useCallback((signal: AbortSignal) => getProjectChatValidationRun(apiFetch, projectId!, validationRunId!, signal), [apiFetch, projectId, validationRunId]);
+  // CHG-518 API518-001: polls the progress view and fetches only the items whose status changed.
+  const lastValidationRun = useRef<ValidationRunResponse | null>(null);
+  useEffect(() => { lastValidationRun.current = activeValidationRun; }, [activeValidationRun]);
+  const readValidationRun = useCallback((signal: AbortSignal) => readValidationRunUpdate(apiFetch, projectId!, validationRunId!, lastValidationRun.current, signal), [apiFetch, projectId, validationRunId]);
   // Polled every 2.5 s while the run is queued or running; a failed read keeps polling as before.
   useReadResource(readValidationRun, validationRunId, Boolean(authReady && projectId && validationRunId && validationRunning), {
     poll: () => 2500,

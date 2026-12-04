@@ -64,6 +64,27 @@ and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
 
+### Upgrading to the next version (unreleased)
+
+- No database migration; the migration target stays 074.
+- **Settings without effect.** `APP_HOST`, `APP_PORT`, `S3_PATH_STYLE_ACCESS`, `OIDC_DISCOVERY_URL`,
+  `OIDC_CLIENT_ID`, `OIDC_FRONTEND_CLIENT_ID`, `AUTH_MODE`, `AUTH_DISPLAY_NAME`,
+  `AUTH_ACTIVITY_INTERVAL_SECONDS`, `BREAK_GLASS_USERNAME`, `BREAK_GLASS_SYSTEM_ADMIN_GROUP`,
+  `IDENTITY_SYNC_ENABLED`, `IDENTITY_SYNC_SCHEDULE`, `DEFAULT_TIMEZONE` and `STAGING_INDEX_TTL_DAYS` are
+  no longer read. You can delete them from `nomosmart.env` and from Helm values overrides; leaving them in
+  place does no harm. Directory sync timing stays in System Management → Identity.
+- **Full-text editing follows role templates.** Members whose custom template lacks "Edit chunks and tags"
+  can no longer edit a document's full text. Give that operation to the templates of members who should
+  keep it; Owner members and the built-in Editor template are unchanged.
+- **Directory filters.** The next time identity settings are saved, the user and group filters must be LDAP
+  filters in parentheses (for example `(objectClass=inetOrgPerson)`). Sign-in and sync with the settings in
+  use are unaffected.
+- **Helm.** `imagePullSecrets`, `nodeSelector` and `tolerations` now reach every Pod, including bundled
+  data services and jobs; `podAnnotations` and `affinity` reach the application Deployments and jobs.
+  Review these values before upgrading if they were set only for some workloads.
+- **API.** Document and version responses no longer include `storage_bucket` and `storage_key`. The
+  validation run progress view and the items endpoint are new; existing reads are unchanged.
+
 ### Upgrading to 0.6.0 (from 0.5.2)
 
 - Four migrations run in order. V071 adds the Tagging model type, project Tagging models and

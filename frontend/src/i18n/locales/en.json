@@ -2211,6 +2211,8 @@
   "protocolBindDN": "Synchronization service bind DN",
   "protocolUserFilter": "User filter",
   "protocolGroupFilter": "Group filter",
+  "protocolUserFilterInvalid": "The user filter is not valid. Enter an LDAP filter in parentheses, up to 2,048 bytes, for example (objectClass=inetOrgPerson).",
+  "protocolGroupFilterInvalid": "The group filter is not valid. Enter an LDAP filter in parentheses, up to 2,048 bytes, for example (objectClass=groupOfNames).",
   "protocolLoginAttribute": "Login attribute",
   "protocolEmployeeAttribute": "Employee ID attribute",
   "protocolEnabledAttribute": "Disabled state attribute (optional)",

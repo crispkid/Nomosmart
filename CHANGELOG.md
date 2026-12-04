@@ -12,6 +12,39 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+### Added
+
+- API: `GET /projects/{project_id}/chat/validation-runs/{run_id}?view=progress` returns the run's state
+  and each question's id and status without the answers, and
+  `GET /projects/{project_id}/chat/validation-runs/{run_id}/items?item_ids=…` returns up to 50 chosen
+  questions in full. A run read without `view` is unchanged.
+
+### Changed
+
+- Editing a document's full text follows the member's project role template: a member whose template does
+  not include "Edit chunks and tags" can no longer edit the full text. Owner members and members with the
+  built-in Editor template keep this ability.
+- Saving identity settings checks the directory user and group filters: each must be an LDAP filter in
+  parentheses, at most 2,048 bytes, for example `(objectClass=inetOrgPerson)`. The settings page names the
+  filter to fix. Settings already in use keep working.
+- Helm: `imagePullSecrets`, `nodeSelector` and `tolerations` now apply to every Pod, including bundled data
+  services and jobs. `podAnnotations` and `affinity` apply to the application Deployments and jobs; when
+  HA is on, each component keeps its own HA affinity.
+- The validation page reads a running batch through the progress view and reloads only the questions whose
+  status changed.
+
+### Removed
+
+- Settings that no part of NomoSmart read: `APP_HOST`, `APP_PORT`, `S3_PATH_STYLE_ACCESS`,
+  `OIDC_DISCOVERY_URL`, `OIDC_CLIENT_ID`, `OIDC_FRONTEND_CLIENT_ID`, `AUTH_MODE`, `AUTH_DISPLAY_NAME`,
+  `AUTH_ACTIVITY_INTERVAL_SECONDS`, `BREAK_GLASS_USERNAME`, `BREAK_GLASS_SYSTEM_ADMIN_GROUP`,
+  `IDENTITY_SYNC_ENABLED`, `IDENTITY_SYNC_SCHEDULE`, `DEFAULT_TIMEZONE` and `STAGING_INDEX_TTL_DAYS`.
+  They are gone from the Compose template, Helm values and the installer; existing files that still set
+  them keep working.
+- Document and version responses no longer include the internal `storage_bucket` and `storage_key`
+  fields. Downloads are unchanged.
+- The unused vendored package `anyio 4.14.2+nomosmart.1`; the backend keeps using `4.14.2+nomosmart.2`.
+
 ### Fixed
 
 - Editing only the title of a knowledge chunk while its document is at station 2 now saves instead of
@@ -33,6 +66,10 @@ image digests and known limitations.
 - Text in exported CSV files that starts with `=`, `+`, `-` or `@` opens as text in spreadsheet programs:
   the cell starts with a single quote. This applies to conversation, validation, approval, submission and
   report exports; plain numbers are unchanged.
+
+### Dependencies
+
+- Backend image: OpenSSL `3.0.13-0ubuntu3.18`.
 
 ## [0.6.0] - 2026-12-04
 

@@ -82,8 +82,6 @@ export type DocumentVersionSummary = {
   canonical_extension: string | null;
   mime_type: string | null;
   file_size: number | null;
-  storage_bucket: string | null;
-  storage_key: string | null;
   ocr_model_id: string | null;
   ocr_config_version: number | null;
   lock_version: number;

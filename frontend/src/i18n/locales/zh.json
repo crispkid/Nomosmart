@@ -2211,6 +2211,8 @@
   "protocolBindDN": "同步服務帳號（Bind DN）",
   "protocolUserFilter": "使用者篩選條件",
   "protocolGroupFilter": "群組篩選條件",
+  "protocolUserFilterInvalid": "使用者篩選條件不正確：請輸入以括號包住、2,048 位元組以內的 LDAP 篩選，例如 (objectClass=inetOrgPerson)。",
+  "protocolGroupFilterInvalid": "群組篩選條件不正確：請輸入以括號包住、2,048 位元組以內的 LDAP 篩選，例如 (objectClass=groupOfNames)。",
   "protocolLoginAttribute": "登入帳號欄位",
   "protocolEmployeeAttribute": "員工編號欄位",
   "protocolEnabledAttribute": "停用狀態欄位（選填）",

@@ -77,12 +77,13 @@ def member_class_for_operations(operations) -> str:
     return "viewer" if set(operations) <= READ_ONLY_OPERATIONS else "editor"
 
 
-def project_operations(session: Session, project_id: UUID, user_id: UUID) -> frozenset[str]:
+def project_operations(session: Session, project_id: UUID, user_id: UUID, *, governance_owner: bool = True) -> frozenset[str]:
     """Operations the user may perform in the project: every operation for an Owner, the member's template
-    (or the built-in template of its editor/viewer row, D514-04), nothing for a non-member."""
+    (or the built-in template of its editor/viewer row, D514-04), nothing for a non-member. With
+    governance_owner=False the Owner governance relationship alone grants nothing (CHG-518 D518-10)."""
     from app.db.models import ProjectRoleTemplate
 
-    if session.get(ProjectOwner, (project_id, user_id)) is not None:
+    if governance_owner and session.get(ProjectOwner, (project_id, user_id)) is not None:
         return frozenset(PROJECT_OPERATIONS)
     rows = session.execute(
         select(ProjectMember.project_role, ProjectMember.role_template_id).where(

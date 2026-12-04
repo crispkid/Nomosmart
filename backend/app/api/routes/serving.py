@@ -5,7 +5,7 @@ import json
 from collections import deque
 from datetime import UTC, datetime
 from time import perf_counter
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -865,15 +865,50 @@ def list_project_chat_validation_runs(
     return ValidationRunPage(items=[_validation_run_response(session, run) for run in runs], next_cursor=next_cursor, has_more=has_more)
 
 
-@router.get("/projects/{project_id}/chat/validation-runs/{run_id}", response_model=ValidationRunResponse)
-def get_project_chat_validation_run(project_id: UUID, run_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ValidationRunResponse:
+VALIDATION_ITEM_IDS_MAX = 50
+
+
+def _project_validation_run(session: Session, project_id: UUID, run_id: UUID, context: IdentityContext) -> ValidationRun:
     project = _get_scoped_project(session, project_id, context)
     run = session.get(ValidationRun, run_id)
     if run is None or run.project_id != project.id:
         raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
     if run.created_by != context.user_id and session.get(ProjectOwner, (project.id, context.user_id)) is None:
         raise AppError("validation_run_forbidden", "Validation run belongs to another user", status_code=403)
-    return _validation_run_response(session, run)
+    return run
+
+
+@router.get("/projects/{project_id}/chat/validation-runs/{run_id}", response_model=ValidationRunResponse)
+def get_project_chat_validation_run(
+    project_id: UUID,
+    run_id: UUID,
+    view: Literal["full", "progress"] = Query(default="full"),
+    context: IdentityContext = Depends(get_identity_context),
+    session: Session = Depends(get_db),
+) -> ValidationRunResponse:
+    run = _project_validation_run(session, project_id, run_id, context)
+    return _validation_run_progress(session, run) if view == "progress" else _validation_run_response(session, run)
+
+
+@router.get("/projects/{project_id}/chat/validation-runs/{run_id}/items", response_model=ValidationRunItemPage)
+def get_project_chat_validation_run_items(
+    project_id: UUID,
+    run_id: UUID,
+    item_ids: str = Query(..., min_length=1, max_length=4096),  # bounds parsing; the id count is checked below
+    context: IdentityContext = Depends(get_identity_context),
+    session: Session = Depends(get_db),
+) -> ValidationRunItemPage:
+    """CHG-518 API518-001: the full content of chosen items of one run (at most 50), for progress polling."""
+    try:
+        ids = list(dict.fromkeys(UUID(value.strip()) for value in item_ids.split(",") if value.strip()))
+    except ValueError as exc:
+        raise AppError("validation_error", "item_ids must be comma-separated item ids", status_code=422, details={"field": "item_ids"}) from exc
+    if not ids or len(ids) > VALIDATION_ITEM_IDS_MAX:
+        raise AppError("validation_error", f"item_ids must name 1 to {VALIDATION_ITEM_IDS_MAX} items", status_code=422, details={"field": "item_ids"})
+    run = _project_validation_run(session, project_id, run_id, context)
+    items = list(session.scalars(select(ValidationRunItem).where(ValidationRunItem.run_id == run.id, ValidationRunItem.id.in_(ids))
+                                 .order_by(ValidationRunItem.input_ordinal, ValidationRunItem.id)))
+    return ValidationRunItemPage(items=_validation_item_responses(session, run, items), next_cursor=None, has_more=False)
 
 
 @router.get("/projects/{project_id}/chat/validation-runs/{run_id}/export.csv", response_model=None)
@@ -1783,8 +1818,7 @@ def _public_validation_manifest(manifest: dict | None) -> dict:
     return public_manifest
 
 
-def _validation_run_response(session: Session, run: ValidationRun) -> ValidationRunResponse:
-    items = list(session.scalars(select(ValidationRunItem).where(ValidationRunItem.run_id == run.id, ValidationRunItem.is_current.is_(True)).order_by(ValidationRunItem.input_ordinal, ValidationRunItem.id)))
+def _validation_item_responses(session: Session, run: ValidationRun, items: list[ValidationRunItem]) -> list[ValidationRunItemResponse]:
     allowed_version_ids = _citation_version_ids([item.reference_docs for item in items])
     if run.document_version_id is not None:
         allowed_version_ids.add(run.document_version_id)
@@ -1794,11 +1828,28 @@ def _validation_run_response(session: Session, run: ValidationRun) -> Validation
         project_id=run.project_id,
         allowed_version_ids=allowed_version_ids,
     )
-    hydrated_by_item_id = {
-        item.id: citations
-        for item, citations in zip(items, hydrated_groups, strict=True)
-    }
     records = _validation_chat_records(session, items)
+    return [
+        _validation_item_response(item, citations=citations, record=records.get(item.chat_record_id))
+        for item, citations in zip(items, hydrated_groups, strict=True)
+    ]
+
+
+def _validation_run_progress(session: Session, run: ValidationRun) -> ValidationRunResponse:
+    """CHG-518 API518-001: run state and every current item's id and status, without item content."""
+    rows = session.execute(select(ValidationRunItem.id, ValidationRunItem.status, ValidationRunItem.conversation_key)
+                           .where(ValidationRunItem.run_id == run.id, ValidationRunItem.is_current.is_(True))
+                           .order_by(ValidationRunItem.input_ordinal, ValidationRunItem.id)).all()
+    return _validation_run_metadata(run, item_states=[{"id": row.id, "status": row.status} for row in rows],
+                                    scenario_summary=scenario_summary(rows))
+
+
+def _validation_run_response(session: Session, run: ValidationRun) -> ValidationRunResponse:
+    items = list(session.scalars(select(ValidationRunItem).where(ValidationRunItem.run_id == run.id, ValidationRunItem.is_current.is_(True)).order_by(ValidationRunItem.input_ordinal, ValidationRunItem.id)))
+    return _validation_run_metadata(run, items=_validation_item_responses(session, run, items), scenario_summary=scenario_summary(items))
+
+
+def _validation_run_metadata(run: ValidationRun, *, items: list[ValidationRunItemResponse] | None = None, **extra: Any) -> ValidationRunResponse:
     return ValidationRunResponse(
         id=run.id,
         project_id=run.project_id,
@@ -1815,36 +1866,8 @@ def _validation_run_response(session: Session, run: ValidationRun) -> Validation
         created_at=run.created_at,
         started_at=run.started_at,
         completed_at=run.completed_at,
-        items=[
-            _validation_item_response(
-                item,
-                citations=hydrated_by_item_id.get(item.id, []),
-                record=records.get(item.chat_record_id),
-            )
-            for item in items
-        ],
-        scenario_summary=scenario_summary(items),
-    )
-
-
-def _validation_run_metadata(run: ValidationRun) -> ValidationRunResponse:
-    return ValidationRunResponse(
-        id=run.id,
-        project_id=run.project_id,
-        uploaded_file_name=run.uploaded_file_name,
-        status=run.status,
-        run_scope=run.run_scope,
-        selected_document_ids=sorted(_uuid_set(run.selected_document_ids), key=str),
-        execution_manifest=_public_validation_manifest(run.execution_manifest),
-        execution_manifest_hash=run.execution_manifest_hash,
-        max_attempts=run.max_attempts,
-        total_count=run.total_count,
-        completed_count=run.completed_count,
-        failed_count=run.failed_count,
-        created_at=run.created_at,
-        started_at=run.started_at,
-        completed_at=run.completed_at,
-        items=[],
+        items=items or [],
+        **extra,
     )
 
 

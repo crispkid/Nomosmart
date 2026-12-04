@@ -22,22 +22,20 @@ spec:
         app.kubernetes.io/component: beat
       annotations:
         nomosmart.io/deployment-release: {{ printf "%s-%d" .Release.Name .Release.Revision | quote }}
+      {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "nomosmart.fullname" . }}-beat
       terminationGracePeriodSeconds: {{ .Values.highAvailability.terminationGracePeriodSeconds }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
       initContainers:
         {{- include "nomosmart.authKeyringInit" . | nindent 8 }}
         {{- include "nomosmart.bootstrapEvidenceInitContainer" . | nindent 8 }}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.podPlacement" (dict "root" $) | nindent 6 }}
+      {{- include "nomosmart.appAffinity" (dict "root" $ "component" "beat") | nindent 6 }}
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: beat-agent
@@ -79,10 +77,6 @@ spec:
             {{- include "nomosmart.beatResources" . | nindent 12 }}
       volumes:
         {{- include "nomosmart.internalCaVolume" . | nindent 8 }}
-      {{- if .Values.highAvailability.enabled }}
-      affinity:
-        {{- include "nomosmart.haAffinity" (dict "root" . "component" "beat") | nindent 8 }}
-      {{- end }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget

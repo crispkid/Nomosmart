@@ -187,7 +187,10 @@ export type ValidationRunResponse = {
     rewrite_status?: ChatTurnContext["rewrite_status"];
   }[];
   scenario_summary?: { scenario_count: number; passed_scenario_count: number; pass_rate: number | null } | null;
+  /** CHG-518 API518-001: only in the progress view (view=progress), where items is empty. */
+  item_states?: { id: string; status: ValidationRunItem["status"] }[] | null;
 };
+export type ValidationRunItem = ValidationRunResponse["items"][number];
 
 type ReportMetricCard = { key: string; label: string; value: number; unit: string | null };
 type ReportProjectRankingItem = { project_id: string; project_name: string; chat_count: number; validation_run_count: number; citation_count: number };

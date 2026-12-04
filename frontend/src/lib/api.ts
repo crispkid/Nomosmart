@@ -30,7 +30,7 @@ export type {
 export type {
   ProjectGraphResponse, ProjectServingStatusResponse, ProjectChatQueryResponse, ProjectChatCitation, ChatTurnContext, ConversationMode,
   ProjectChatRecordResponse, ProjectChatConversationResponse, ProjectChatConversationPage,
-  ProjectChatConversationDeleteResponse, ValidationRunResponse, ReportSummaryResponse, ReportFilterOptionsResponse, NotificationResponse, NotificationCountResponse,
+  ProjectChatConversationDeleteResponse, ValidationRunResponse, ValidationRunItem, ReportSummaryResponse, ReportFilterOptionsResponse, NotificationResponse, NotificationCountResponse,
   SystemParametersPayload, SystemParameterApiValues, SystemParameterSectionResponse,
   UploadConfigResponse, SessionDraftRestoreResponse, BreakGlassStatusResponse,
   AIModelPayload, AIModelUpdatePayload, SystemPromptPayload, SystemPromptVersionPayload
@@ -57,6 +57,7 @@ export {
   getDocumentVersionGraph, getProjectServingStatus, queryProjectChat, listProjectChatConversationPage,
   getProjectChatConversation, downloadProjectChatConversationCsv, deleteProjectChatConversation,
   updateProjectChatFeedback, createProjectChatValidationRun, getProjectChatValidationRun,
+  getProjectChatValidationRunProgress, getProjectChatValidationRunItems,
   retryFailedProjectChatValidationItems, getReportFilterOptions, getReportSummary, getReportApprovalStats, downloadReportCsv,
   listNotificationPage, getNotificationUnreadCount, markNotificationRead, markAllNotificationsRead,
   resolveNotification

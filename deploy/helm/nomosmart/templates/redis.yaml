@@ -60,10 +60,7 @@ spec:
         app.kubernetes.io/role: data
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: {type: RuntimeDefault}}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -73,10 +70,7 @@ spec:
                   app.kubernetes.io/component: redis
                   app.kubernetes.io/role: data
               topologyKey: {{ .Values.redis.cluster.topologyKey }}
-      {{- with .Values.redis.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.podPlacement" (dict "root" $ "tolerations" $.Values.redis.tolerations) | nindent 6 }}
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: redis
@@ -180,6 +174,7 @@ spec:
         app.kubernetes.io/component: redis-sentinel
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 999, runAsGroup: 999, fsGroup: 999, seccompProfile: {type: RuntimeDefault}}
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
       affinity:
         podAntiAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -188,10 +183,7 @@ spec:
                   {{- include "nomosmart.selectorLabels" . | nindent 18 }}
                   app.kubernetes.io/component: redis-sentinel
               topologyKey: {{ .Values.redis.cluster.topologyKey }}
-      {{- with .Values.redis.tolerations }}
-      tolerations:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.podPlacement" (dict "root" $ "tolerations" $.Values.redis.tolerations) | nindent 6 }}
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: sentinel

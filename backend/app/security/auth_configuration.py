@@ -201,6 +201,10 @@ def store_secret(session: Session, settings: Settings, setting: IdentitySetting,
 
 
 def stage_configuration(session: Session, settings: Settings, candidate: ProtocolConfiguration, secrets: dict[str, str], actor_id: UUID | None, *, previous: IdentitySetting | None = None) -> IdentitySetting:
+    from app.domain.directory_filters import validate_configured_filter
+
+    candidate.directory.user_filter = validate_configured_filter("directory.user_filter", candidate.directory.user_filter)
+    candidate.directory.group_filter = validate_configured_filter("directory.group_filter", candidate.directory.group_filter)
     session.execute(text("SELECT pg_advisory_xact_lock(4873662102)"))
     source = session.get(DirectorySource, candidate.directory.source_id)
     if source is None:

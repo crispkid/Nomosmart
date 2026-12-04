@@ -144,6 +144,41 @@ podAntiAffinity:
       topologyKey: {{ .root.Values.highAvailability.topologyKey }}
 {{- end -}}
 
+{{/* CHG-518 HELM518-001: image pull secrets for every Pod (application, Job and bundled data service). */}}
+{{- define "nomosmart.imagePullSecrets" -}}
+{{- with .Values.imagePullSecrets }}
+imagePullSecrets:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/* CHG-518 HELM518-001: global nodeSelector and tolerations for every Pod. A component's own
+tolerations (passed as .tolerations, for example redis.tolerations) replace the global list. */}}
+{{- define "nomosmart.podPlacement" -}}
+{{- with .root.Values.nodeSelector }}
+nodeSelector:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with (default .root.Values.tolerations .tolerations) }}
+tolerations:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/* CHG-518 HELM518-001: application Pods and Jobs use the component's HA anti-affinity when HA is on,
+otherwise the global affinity. Bundled data services keep their own affinity (D518-04). */}}
+{{- define "nomosmart.appAffinity" -}}
+{{- if and .component .root.Values.highAvailability.enabled }}
+affinity:
+  {{- include "nomosmart.haAffinity" (dict "root" .root "component" .component) | nindent 2 }}
+{{- else }}
+{{- with .root.Values.affinity }}
+affinity:
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{- define "nomosmart.secretName" -}}
 {{- if .Values.secrets.existingSecret -}}
 {{- .Values.secrets.existingSecret -}}

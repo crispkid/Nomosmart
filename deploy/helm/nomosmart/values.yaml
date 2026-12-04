@@ -164,8 +164,6 @@ backend:
     # Exact business Secret/key entries only; do not grant all platform keys.
     # Example: "knowledge-source#token". An empty list fails closed in production.
     RUNTIME_SECRET_ALLOWED_REFS: ""
-    APP_HOST: 0.0.0.0
-    APP_PORT: "8000"
     LOG_LEVEL: INFO
     LOG_FORMAT: json
     CORS_ALLOWED_ORIGINS: https://nomosmart.local
@@ -175,28 +173,22 @@ backend:
     S3_OBJECT_PREFIX: ""
     S3_USE_SSL: "false"
     S3_VERIFY_TLS: "true"
-    S3_PATH_STYLE_ACCESS: "true"
     OPENSEARCH_USERNAME: nomosmart
     OPENSEARCH_VERIFY_TLS: "true"
     OPENSEARCH_INDEX_PREFIX: nomosmart
     OPENSEARCH_STAGING_LIVE_WRITE: "true"
     NEO4J_DATABASE: neo4j
     NEO4J_USERNAME: nomosmart
-    BREAK_GLASS_USERNAME: nomosmart
     BREAK_GLASS_RUNBOOK_URI: https://runbooks.example.test/nomosmart/break-glass
     BREAK_GLASS_ALERTING_EVIDENCE: CHANGE_ME_ALERT_ROUTE_EVIDENCE
-    IDENTITY_SYNC_SCHEDULE: 0 2 * * *
     IDENTITY_SYNC_TIMEZONE: Asia/Taipei
-    IDENTITY_SYNC_ENABLED: "true"
     IDENTITY_SYNC_SCOPE: people_and_groups
     IDENTITY_SYNC_QUEUE_TIMEOUT_SECONDS: "300"
     IDENTITY_SYNC_RUN_TIMEOUT_SECONDS: "1800"
     IDENTITY_SYNC_HEARTBEAT_SECONDS: "30"
-    DEFAULT_TIMEZONE: Asia/Taipei
     NOMOSMART_CONTENT_EDIT_MAX_UTF8_BYTES: "10485760"
     NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB: "100"
     MAX_UPLOAD_SIZE_MB: "100"
-    STAGING_INDEX_TTL_DAYS: "7"
     INGESTION_WORKER_LEASE_SECONDS: "300"
     TARGET_CHUNK_TOKENS: "500"
     MAX_CHUNK_TOKENS: "700"
@@ -553,8 +545,12 @@ podDnsOverTcp: false
 # Optional operator-managed name/address mappings for this deployment's Pods.
 # Keep empty under normal cluster DNS. TLS still verifies the original hostname.
 podHostAliases: []
-# Application workloads and migration/bootstrap/finalize Jobs share this placement.
-# Empty by default; operator-managed external infrastructure keeps its own placement.
+# Placement for chart-managed Pods. nodeSelector and tolerations apply to every Pod,
+# including bundled data services (redis.tolerations, when set, replaces the list for Redis).
+# affinity applies to application Pods and Jobs when highAvailability is off; with
+# highAvailability on they use their own anti-affinity. Bundled data services keep their own
+# affinity. imagePullSecrets (above) applies to every Pod; podAnnotations to application Pods
+# and Jobs. Empty by default; operator-managed external infrastructure keeps its own placement.
 nodeSelector: {}
 tolerations: []
 affinity: {}

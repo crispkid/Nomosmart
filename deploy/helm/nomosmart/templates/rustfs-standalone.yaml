@@ -36,6 +36,8 @@ spec:
         app.kubernetes.io/component: rustfs
     spec:
       securityContext: {runAsNonRoot: true, runAsUser: 10001, runAsGroup: 10001, fsGroup: 10001, seccompProfile: {type: RuntimeDefault}}
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
+      {{- include "nomosmart.podPlacement" (dict "root" $) | nindent 6 }}
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: rustfs
