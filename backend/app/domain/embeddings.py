@@ -3,11 +3,11 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from time import perf_counter
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
@@ -55,27 +55,13 @@ def embed_chunks(
     if durable_reconciliation:
         return _embed_reconciliation_chunks(session, project, version, model, chunks, texts,
                                             exact_counter, content_fingerprint, settings or get_settings())
-    started = perf_counter()
+    requests: list[EmbeddingRequest] = []
     try:
-        response = _post_openai_embeddings(model, settings or get_settings(), texts)
-    except AppError as exc:
-        record_model_usage(
-            session,
-            model=model,
-            usage_purpose="embedding_build",
-            source_channel="pipeline",
-            status="failed",
-            error_code=exc.code,
-            latency_ms=max(0, int((perf_counter() - started) * 1000)),
-            project_id=project.id,
-            document_id=version.document_id,
-            document_version_id=version.id,
-            chunk_count=len(chunks),
-        )
+        vectors, usage = request_embeddings(model, settings or get_settings(), texts, counter=exact_counter, requests=requests)
+    except AppError:
+        record_build_requests(session, model, requests, usage_purpose="embedding_build", source_channel="pipeline",
+                              project_id=project.id, document_id=version.document_id, version_id=version.id)
         raise
-    vectors = _openai_embedding_vectors(response)
-    if len(vectors) != len(chunks):
-        raise AppError("embedding_result_count_mismatch", "Embedding adapter returned an unexpected vector count", status_code=502)
     profile = _profile_for_vectors(session, model, version, vectors, chunks=chunks)
     for chunk, vector, retrieval_text in zip(chunks, vectors, texts, strict=True):
         checksum = hashlib.sha256(json.dumps(vector, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
@@ -95,47 +81,31 @@ def embed_chunks(
         chunk.token_count = exact_counter.count(retrieval_text) if exact_counter else estimated_tokens(retrieval_text)
     version.embedding_model_id = model.id
     version.embedding_profile_id = profile.id
-    usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
     build = _persist_embedding_build(session, model, profile, version, chunks, texts, vectors, content_fingerprint, usage)
-    record_model_usage(
-        session,
-        model=model,
-        usage_purpose="embedding_build",
-        source_channel="pipeline",
-        status="success",
-        token_usage=usage,
-        latency_ms=max(0, int((perf_counter() - started) * 1000)),
-        project_id=project.id,
-        document_id=version.document_id,
-        document_version_id=version.id,
-        vector_count=len(vectors),
-        chunk_count=len(chunks),
-        metadata={"embedding_build_id": str(build.id)},
-    )
+    record_build_requests(session, model, requests, usage_purpose="embedding_build", source_channel="pipeline",
+                          project_id=project.id, document_id=version.document_id, version_id=version.id,
+                          metadata={"embedding_build_id": str(build.id)})
     return EmbeddingBatch(model=model, profile=profile, vectors=vectors, usage=usage, build=build)
 
 
 def _embed_reconciliation_chunks(session, project, version, model, chunks, texts, counter, fingerprint, settings):
     from app.domain.embedding_attempts import begin_embedding_attempt, mark_embedding_dispatched, finish_embedding_attempt, UNKNOWN_CODE
     from app.domain.chunk_artifacts import lock_chunk_write_scope, _active_chunks
-    attempt = begin_embedding_attempt(session, project, version, model, fingerprint)
+    slices = embedding_request_slices(texts, counter)
+    attempt = begin_embedding_attempt(session, project, version, model, fingerprint, request_count=len(slices))
     event_id = UUID(attempt["attempt_id"])
     version_id = version.id
     chunk_ids = [chunk.id for chunk in chunks]
-    started = perf_counter()
-    response = None
+    requests: list[EmbeddingRequest] = []
     dispatched = False
     def before_dispatch():
         nonlocal dispatched
         mark_embedding_dispatched(session, version, model, attempt, chunk_ids)
         dispatched = True
+    usage_scope = {"model": model, "project_id": project.id, "document_id": version.document_id,
+                   "document_version_id": version_id, "created_at": datetime.fromisoformat(attempt["started_at"])}
     try:
-        response = _post_openai_embeddings(model, settings, texts, before_dispatch=before_dispatch)
-        vectors = _openai_embedding_vectors(response)
-        if any(not math.isfinite(value) for vector in vectors for value in vector):
-            raise AppError("embedding_response_invalid", "Embedding vectors contain invalid values", status_code=502)
-        if len(vectors) != len(chunks):
-            raise AppError("embedding_result_count_mismatch", "Embedding vector count does not match inputs", status_code=502)
+        vectors, usage = request_embeddings(model, settings, texts, slices=slices, requests=requests, before_dispatch=before_dispatch)
     except Exception as exc:
         code = getattr(exc, "code", UNKNOWN_CODE)
         unknown = code in {"embedding_adapter_unavailable", UNKNOWN_CODE}
@@ -143,12 +113,14 @@ def _embed_reconciliation_chunks(session, project, version, model, chunks, texts
         attempted = dispatched
         phase = "unknown" if unknown else "failed"
         try:
-            record_reconciliation_embedding_usage(model=model, event_id=event_id, project_id=project.id,
-                document_id=version.document_id, document_version_id=version_id, status="failed",
-                chunk_count=len(chunks), error_code=code, attempted=attempted,
-                token_usage=response.get("usage") if isinstance(response, dict) else None,
-                latency_ms=int((perf_counter() - started) * 1000),
-                created_at=datetime.fromisoformat(attempt["started_at"]))
+            requests = requests or [EmbeddingRequest(0, len(chunks))]
+            for index, request in enumerate(requests):
+                failed = index == len(requests) - 1
+                record_reconciliation_embedding_usage(**usage_scope, event_id=embedding_request_event_id(event_id, index),
+                    status="failed" if failed else "success", chunk_count=request.size,
+                    vector_count=None if failed else request.size, error_code=code if failed else None,
+                    attempted=attempted if failed else True, token_usage=request.usage or (None if failed else {}),
+                    latency_ms=request.latency_ms)
         except AppError as usage_error:
             phase, code = "usage_unconfirmed", usage_error.code
         session.rollback()
@@ -156,12 +128,11 @@ def _embed_reconciliation_chunks(session, project, version, model, chunks, texts
             session.commit()
         raise AppError(code, "Embedding attempt stopped; do not automatically replay", status_code=503 if unknown or phase == "usage_unconfirmed" else 409,
                        details={"automatic_retry_allowed": False}) from None
-    usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
     try:
-        record_reconciliation_embedding_usage(model=model, event_id=event_id, project_id=project.id,
-            document_id=version.document_id, document_version_id=version_id, status="success",
-            chunk_count=len(chunks), vector_count=len(vectors), token_usage=usage,
-            latency_ms=int((perf_counter() - started) * 1000), created_at=datetime.fromisoformat(attempt["started_at"]))
+        for index, request in enumerate(requests):
+            record_reconciliation_embedding_usage(**usage_scope, event_id=embedding_request_event_id(event_id, index),
+                status="success", chunk_count=request.size, vector_count=request.size, token_usage=request.usage,
+                latency_ms=request.latency_ms)
     except AppError as exc:
         session.rollback()
         if finish_embedding_attempt(session, version_id, attempt, "usage_unconfirmed", error_code=exc.code):
@@ -218,16 +189,19 @@ def embed_content_chunks(
     usage: dict[str, Any] = {"reused_vectors": len(chunks) - len(missing), "new_vectors": len(missing), "config_version": model.config_version}
     new_vectors: dict[int, list[float]] = {}
     if missing:
-        started = perf_counter()
-        response = _post_openai_embeddings(model, settings, [texts[index] for index in missing])
-        values = _openai_embedding_vectors(response)
-        if len(values) != len(missing):
-            raise AppError("embedding_result_count_mismatch", "Embedding vector count does not match changed inputs", status_code=502)
+        requests: list[EmbeddingRequest] = []
+        scope = {"usage_purpose": "embedding_build", "source_channel": "pipeline", "project_id": project.id,
+                 "document_id": version.document_id, "version_id": version.id}
+        try:
+            values, provider_usage = request_embeddings(model, settings, [texts[index] for index in missing],
+                                                        counter=exact_counter, requests=requests)
+        except AppError:
+            record_build_requests(session, model, requests, **scope)
+            raise
         new_vectors = dict(zip(missing, values, strict=True))
-        usage.update(response.get("usage") if isinstance(response.get("usage"), dict) else {})
-        record_model_usage(session, model=model, usage_purpose="embedding_build", source_channel="pipeline", status="success",
-                           token_usage=usage, latency_ms=int((perf_counter() - started) * 1000), project_id=project.id,
-                           document_id=version.document_id, document_version_id=version.id, chunk_count=len(missing), vector_count=len(values))
+        reuse_usage = dict(usage)
+        usage.update(provider_usage)
+        record_build_requests(session, model, requests, **scope, base_usage=reuse_usage)
     vectors = [new_vectors[index] if index in new_vectors else reusable[key] for index, key in enumerate(keys)]
     profile = _profile_for_vectors(session, model, version, vectors, chunks=chunks)
     for chunk, value, retrieval in zip(chunks, vectors, texts, strict=True):
@@ -592,6 +566,108 @@ def _post_openai_embeddings(model: AIModel, settings: Settings, texts: list[str]
         raise AppError("embedding_adapter_provider_rejected", "Embedding adapter provider rejected the request", status_code=502, details={"status_code": exc.status_code}) from exc
     except ProviderUnavailableError as exc:
         raise AppError("embedding_adapter_unavailable", "Embedding adapter endpoint is unavailable", status_code=503) from exc
+
+
+# EMB517-001 (B-094): providers cap one request (TEI 32 inputs by default, Cohere 96, Gemini 100,
+# OpenAI 2,048 inputs and 300,000 tokens), so a build is sent in requests no larger than these.
+EMBEDDING_REQUEST_MAX_INPUTS = 32
+EMBEDDING_REQUEST_MAX_TOKENS = 100_000
+
+
+@dataclass
+class EmbeddingRequest:
+    """One provider request of a build: its input slice, usage, latency and, when it failed, the error code."""
+    start: int
+    end: int
+    usage: dict[str, Any] = field(default_factory=dict)
+    latency_ms: int = 0
+    error_code: str | None = None
+
+    @property
+    def size(self) -> int:
+        return self.end - self.start
+
+
+def embedding_request_slices(texts: list[str], counter: Any = None) -> list[tuple[int, int]]:
+    """Split build inputs, in order, into requests of at most 32 inputs and about 100,000 tokens.
+    An input larger than the token budget goes alone."""
+    slices: list[tuple[int, int]] = []
+    start, tokens = 0, 0
+    for index, text in enumerate(texts):
+        cost = counter.count(text) if counter else estimated_tokens(text)
+        if index > start and (index - start >= EMBEDDING_REQUEST_MAX_INPUTS or tokens + cost > EMBEDDING_REQUEST_MAX_TOKENS):
+            slices.append((start, index))
+            start, tokens = index, 0
+        tokens += cost
+    if texts:
+        slices.append((start, len(texts)))
+    return slices
+
+
+def request_embeddings(model: AIModel, settings: Settings, texts: list[str], *, requests: list[EmbeddingRequest],
+                       slices: list[tuple[int, int]] | None = None, counter: Any = None,
+                       before_dispatch=None) -> tuple[list[list[float]], dict[str, Any]]:
+    """Embed `texts` in provider-sized requests, one after another, keeping input order (EMB517-001).
+
+    Every request sent is appended to `requests`; the request that fails keeps its error code and the
+    error is raised, so the caller records one usage event per request (EMB517-002). Returns the
+    vectors and the usage of all requests."""
+    vectors: list[list[float]] = []
+    for index, (start, end) in enumerate(slices if slices is not None else embedding_request_slices(texts, counter)):
+        request = EmbeddingRequest(start, end)
+        requests.append(request)
+        started = perf_counter()
+        response: Any = None
+        try:
+            response = _post_openai_embeddings(model, settings, texts[start:end],
+                                               before_dispatch=before_dispatch if index == 0 else None)
+            values = _openai_embedding_vectors(response)
+            if len(values) != end - start:
+                raise AppError("embedding_result_count_mismatch", "Embedding vector count does not match inputs", status_code=502)
+            if any(not math.isfinite(value) for vector in values for value in vector):
+                raise AppError("embedding_response_invalid", "Embedding vectors contain invalid values", status_code=502)
+        except Exception as exc:
+            request.error_code = getattr(exc, "code", None) or "embedding_request_failed"
+            raise
+        finally:
+            request.latency_ms = max(0, int((perf_counter() - started) * 1000))
+            if isinstance(response, dict) and isinstance(response.get("usage"), dict):
+                request.usage = dict(response["usage"])
+        vectors.extend(values)
+    return vectors, _summed_usage(requests)
+
+
+def _summed_usage(requests: list[EmbeddingRequest]) -> dict[str, Any]:
+    if len(requests) == 1:
+        return dict(requests[0].usage)
+    total: dict[str, Any] = {}
+    for request in requests:
+        for key, value in request.usage.items():
+            if isinstance(value, (int, float)) and not isinstance(value, bool):
+                total[key] = total.get(key, 0) + value
+    return total
+
+
+def embedding_request_event_id(attempt_event_id: UUID, index: int) -> UUID:
+    """Usage event id of request `index` in a durable build; the first request keeps the attempt id."""
+    return attempt_event_id if index == 0 else uuid5(attempt_event_id, f"embedding-request-{index}")
+
+
+def record_build_requests(session: Session, model: AIModel, requests: list[EmbeddingRequest], *, usage_purpose: str,
+                          source_channel: str, project_id: UUID, document_id: UUID, version_id: UUID,
+                          metadata: dict[str, Any] | None = None, base_usage: dict[str, Any] | None = None) -> None:
+    """One usage event per provider request (EMB517-002). A build sent in one request records as before;
+    several requests add request_index and request_count to the event metadata."""
+    count = len(requests)
+    for index, request in enumerate(requests):
+        failed = request.error_code is not None
+        details = {} if count == 1 else {"request_index": index, "request_count": count}
+        record_model_usage(session, model=model, usage_purpose=usage_purpose, source_channel=source_channel,
+                           status="failed" if failed else "success", error_code=request.error_code,
+                           token_usage=None if failed else {**(base_usage or {}), **request.usage},
+                           latency_ms=request.latency_ms, project_id=project_id, document_id=document_id,
+                           document_version_id=version_id, chunk_count=request.size,
+                           vector_count=None if failed else request.size, metadata={**(metadata or {}), **details} or None)
 
 
 def openai_embeddings_url(base_url: str) -> str:

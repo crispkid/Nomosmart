@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import csv
 import hashlib
-import io
 import json
 from collections import deque
 from datetime import UTC, datetime
@@ -41,6 +39,7 @@ from app.api.schemas import (
     ValidationRunPage,
     ValidationRunResponse,
 )
+from app.core.csv_export import csv_row
 from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
 from app.core.config import get_settings
 from app.core.errors import AppError
@@ -1517,11 +1516,7 @@ def _authorized_conversation_records(
 
 
 def _csv_row(values: list | tuple) -> str:
-    output = io.StringIO()
-    csv.writer(output, lineterminator="\r\n").writerow(
-        ["" if value is None else str(value) for value in values]
-    )
-    return output.getvalue()
+    return csv_row(["" if value is None else str(value) for value in values])
 
 
 def _conversation_summaries(session: Session, project_id: UUID, records: list[ChatRecord], *, user_id: UUID | None = None, include_records: bool = False) -> list[ProjectChatConversationResponse]:

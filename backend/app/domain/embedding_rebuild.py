@@ -9,11 +9,9 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from time import perf_counter
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -26,7 +24,6 @@ from app.core.errors import AppError
 from app.db.models import (ActiveVersionManifest, AIModel, Chunk, Document, DocumentContentUpdate, DocumentVersion,
                            EmbeddingBuild, EmbeddingBuildVector, EmbeddingProfile, OutboxEvent, PipelineRun, Project,
                            ProjectEmbeddingRebuildRun, User)
-from app.domain.model_usage import record_model_usage
 from app.domain.retrieval_text import embedding_content_hash
 from app.services.audit import add_audit
 
@@ -382,26 +379,22 @@ def _contract(chunks: list[Chunk], model: AIModel, settings: Settings):
 
 def _build_target(session: Session, run: ProjectEmbeddingRebuildRun, target: dict, settings: Settings) -> dict[str, str]:
     """Embed one version with the new model and write it to a new index. Nothing the old version uses is changed."""
-    from app.domain.embeddings import (_content_fingerprint, _openai_embedding_vectors, _post_openai_embeddings,
-                                       _profile_for_vectors, resolve_embedding_retrieval_text)
+    from app.domain.embeddings import (EmbeddingRequest, _content_fingerprint, _profile_for_vectors, record_build_requests,
+                                       request_embeddings, resolve_embedding_retrieval_text)
     project, document, version, chunks, model = _target_rows(session, run, target)
     old_model = session.get(AIModel, version.embedding_model_id) if version.embedding_model_id else None
     old_profile = session.get(EmbeddingProfile, version.embedding_profile_id) if version.embedding_profile_id else None
     texts = [resolve_embedding_retrieval_text(chunk, model=old_model, profile=old_profile) for chunk in chunks]
     contract = _contract(chunks, model, settings)
-    started = perf_counter()
+    requests: list[EmbeddingRequest] = []
+    scope = {"usage_purpose": "embedding_rebuild", "source_channel": "embedding_rebuild", "project_id": project.id,
+             "document_id": document.id, "version_id": version.id}
     try:
-        response = _post_openai_embeddings(model, settings, texts)
-        vectors = _openai_embedding_vectors(response)
-        if len(vectors) != len(chunks) or any(not math.isfinite(value) for vector in vectors for value in vector):
-            raise AppError("embedding_result_count_mismatch", "Embedding vector count does not match inputs", status_code=502)
-    except AppError as exc:
-        record_model_usage(session, model=model, usage_purpose="embedding_rebuild", source_channel="embedding_rebuild", status="failed",
-            error_code=exc.code, latency_ms=int((perf_counter() - started) * 1000), project_id=project.id, document_id=document.id,
-            document_version_id=version.id, chunk_count=len(chunks), metadata={"rebuild_run_id": str(run.id)})
+        vectors, usage = request_embeddings(model, settings, texts, counter=contract.counter if contract else None, requests=requests)
+    except AppError:
+        record_build_requests(session, model, requests, **scope, metadata={"rebuild_run_id": str(run.id)})
         session.commit()
         raise
-    usage = response.get("usage") if isinstance(response.get("usage"), dict) else {}
     profile = _profile_for_vectors(session, model, version, vectors, chunks=chunks)
     values = [_new_chunk_values(chunk, text, model, profile.vector_dimension, contract) for chunk, text in zip(chunks, texts, strict=True)]
     views = [_View(chunk, **value) for chunk, value in zip(chunks, values, strict=True)]
@@ -424,10 +417,8 @@ def _build_target(session: Session, run: ProjectEmbeddingRebuildRun, target: dic
         result = LiveOpenSearchStagingIndexAdapter(settings, index_override=index).write_chunks(project=project, document=document,
             version=version_view, chunks=views, vectors=vectors, profile=profile)
         build.index_name = result.index_name
-    record_model_usage(session, model=model, usage_purpose="embedding_rebuild", source_channel="embedding_rebuild", status="success",
-        token_usage=usage, latency_ms=int((perf_counter() - started) * 1000), project_id=project.id, document_id=document.id,
-        document_version_id=version.id, vector_count=len(vectors), chunk_count=len(chunks),
-        metadata={"rebuild_run_id": str(run.id), "embedding_build_id": str(build.id)})
+    record_build_requests(session, model, requests, **scope,
+                          metadata={"rebuild_run_id": str(run.id), "embedding_build_id": str(build.id)})
     session.flush()
     return {"build_id": str(build.id), "profile_id": str(profile.id), "index": build.index_name or ""}
 

@@ -1,3 +1,5 @@
+import { csvCell } from "./csvExport.ts";
+
 type ApprovalDecision = "approve" | "reject";
 
 type ApprovalConversation = {
@@ -13,10 +15,6 @@ type ApprovalConversation = {
   }>;
 };
 
-function escapeCsv(value: string) {
-  return `"${value.replaceAll('"', '""')}"`;
-}
-
 export function buildApprovalConversationCsv(conversations: ApprovalConversation[]) {
   const headers = ["conversation_id", "conversation_title", "question", "answer", "time", "citation", "evaluation", "suggested_correction"];
   const rows = conversations.flatMap((conversation) => conversation.turns.map((turn) => [
@@ -28,7 +26,7 @@ export function buildApprovalConversationCsv(conversations: ApprovalConversation
     turn.citation,
     turn.evaluation,
     turn.suggestion
-  ].map(escapeCsv).join(",")));
+  ].map(csvCell).join(",")));
 
   return `\uFEFF${headers.join(",")}\n${rows.join("\n")}`;
 }
