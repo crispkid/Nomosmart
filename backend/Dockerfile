@@ -3,7 +3,7 @@
 FROM ubuntu:24.04@sha256:69cecf4bbf72d2d44a9eef1b71fb98c7fb973d78af11399deccef19beb008ad9 AS builder
 WORKDIR /app
 
-ARG OPENSSL_VERSION=3.0.13-0ubuntu3.16
+ARG OPENSSL_VERSION=3.0.13-0ubuntu3.18
 ARG APT_VERSION=2.8.4ubuntu0.1
 
 ENV DEBIAN_FRONTEND=noninteractive
@@ -34,7 +34,7 @@ RUN python3 -m venv /opt/uv \
 FROM ubuntu:24.04@sha256:69cecf4bbf72d2d44a9eef1b71fb98c7fb973d78af11399deccef19beb008ad9 AS runner
 WORKDIR /app
 
-ARG OPENSSL_VERSION=3.0.13-0ubuntu3.16
+ARG OPENSSL_VERSION=3.0.13-0ubuntu3.18
 ARG APT_VERSION=2.8.4ubuntu0.1
 ARG BROTLI_VERSION=1.1.0-2ubuntu0.1
 ARG PCRE2_VERSION=10.42-4ubuntu2.2
