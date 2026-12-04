@@ -25,8 +25,6 @@ APPLICATION_REPOSITORIES: Final[dict[str, str]] = {
 # Exact existing application-library exceptions. A new wheel needs a reviewed
 # source change; renaming a peripheral archive into vendor/ does not allow it.
 VENDOR_WHEELS: Final[dict[str, str]] = {
-    "backend/vendor/anyio/anyio-4.14.2+nomosmart.1-py3-none-any.whl":
-        "c281016d17e53b15e0e866bfb4818290223eec5c4493d078b00d70c43eb0226d",
     "backend/vendor/anyio/4.14.2+nomosmart.2/anyio-4.14.2+nomosmart.2-py3-none-any.whl":
         "be38c4b59b4129d0f4c8a2e42a868faa4cfe7781a3d560da2e2f0e7625a58e3a",
     "backend/vendor/python-multipart/0.0.32+nomosmart.1/python_multipart-0.0.32+nomosmart.1-py3-none-any.whl":

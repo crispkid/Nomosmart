@@ -14,12 +14,13 @@ import { AppShell, StatusBadge, StatusToneBadge, ToneBadge } from "@/components/
 import { useProjectName } from "@/lib/useProjectName";
 import { Modal } from "@/components/Modal";
 import { useAuth } from "@/components/AuthProvider";
-import { createProjectChatValidationRun, downloadProjectChatConversationCsv, getKnowledgeDetail, getProjectChatValidationRun, getProjectChatConversation, listProjectChatConversationPage, queryProjectChat, updateProjectChatFeedback, type KnowledgeDetailResponse, type ProjectChatConversationResponse, type ValidationRunResponse } from "@/lib/api";
+import { createProjectChatValidationRun, downloadProjectChatConversationCsv, getKnowledgeDetail, getProjectChatConversation, listProjectChatConversationPage, queryProjectChat, updateProjectChatFeedback, type KnowledgeDetailResponse, type ProjectChatConversationResponse, type ValidationRunResponse } from "@/lib/api";
 import { ChatHistoryAuthor } from "@/components/ChatHistoryAuthor";
 import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked, mergeChatHistory } from "@/lib/chatConversationAccess";
 import { t as translate } from "@/lib/i18n";
 import { formatShortDateTime as formatDateTime } from "@/lib/dateFormat";
 import { useReadResource } from "@/lib/useReadResource";
+import { readValidationRunUpdate } from "@/lib/validationRunPolling";
 import { useI18n } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 
@@ -177,8 +178,11 @@ export default function ChatTestPage() {
   // OPT424-035: a running validation run is a read resource polled every 2.5 s until it finishes. A
   // result commits only while the scope and conversation selection that started the read are current.
   const pollGuards = useRef<{ scope: number; selection: number } | null>(null);
+  // CHG-518 API518-001: polls the progress view and fetches only the items whose status changed.
+  const lastValidationRun = useRef<ValidationRunResponse | null>(null);
+  useEffect(() => { lastValidationRun.current = activeValidationRun; }, [activeValidationRun]);
   const readValidationRun = useCallback(async (signal: AbortSignal) => {
-    const run = await getProjectChatValidationRun(apiFetch, params.id, validationRunId!, signal);
+    const run = await readValidationRunUpdate(apiFetch, params.id, validationRunId!, lastValidationRun.current, signal);
     if (run.id !== validationRunId || run.project_id !== params.id || run.run_scope !== "document_staging"
       || run.selected_document_ids.length !== 1 || run.selected_document_ids[0] !== versionId) throw new Error("validation_scope_mismatch");
     return run;

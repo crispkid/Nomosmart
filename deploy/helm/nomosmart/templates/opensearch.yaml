@@ -120,10 +120,8 @@ spec:
                   {{- include "nomosmart.selectorLabels" . | nindent 18 }}
                   app.kubernetes.io/component: opensearch
       {{- end }}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
+      {{- include "nomosmart.podPlacement" (dict "root" $) | nindent 6 }}
       initContainers:
         - name: official-default-plugins
           image: {{ $image | quote }}

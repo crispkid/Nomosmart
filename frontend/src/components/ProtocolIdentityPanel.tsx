@@ -54,6 +54,11 @@ export default function ProtocolIdentityPanel({ canEdit, onDirtyChange }: { canE
   const [secretOperations, setSecretOperations] = useState<Record<string, string>>({});
   const failure = useCallback((e: unknown) => {
     const code = (e as ApiError).code;
+    if (code === "directory_filter_invalid" || code === "directory_filter_too_long") {
+      const field = ((e as ApiError).details as { field?: string } | undefined)?.field;
+      setError(t(field === "directory.group_filter" ? "protocolGroupFilterInvalid" : "protocolUserFilterInvalid"));
+      return;
+    }
     const messages: Record<string, TranslationKey> = { identity_settings_locked: "protocolLocked", identity_revision_conflict: "protocolRevisionChanged", identity_candidate_invalid: "protocolCandidateExpired", identity_binding_conflict: "protocolBindingConflict", identity_binding_invalid: "protocolBindingInvalid", invalid_credentials: "protocolFreshAuthFailed", fresh_authentication_failed: "protocolFreshAuthFailed", validation_error: "protocolInvalidSettings", directory_bind_failed: "protocolDirectoryFailed", directory_unavailable: "protocolDirectoryFailed", auth_endpoint_denied: "protocolEndpointDenied", identity_provider_unavailable: "protocolOIDCFailed", identity_sync_worker_unavailable: "protocolWorkerUnavailable", identity_sync_already_running: "protocolSyncAlreadyRunning" };
     setError(t(messages[code] || "protocolSettingsFailed"));
   }, [t]);

@@ -17,15 +17,18 @@ spec:
         {{- include "nomosmart.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: postgresql-backup-bootstrap
         nomosmart.io/installer-job: "true"
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       restartPolicy: Never
       serviceAccountName: {{ include "nomosmart.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
+      {{- include "nomosmart.podPlacement" (dict "root" $) | nindent 6 }}
+      {{- include "nomosmart.appAffinity" (dict "root" $) | nindent 6 }}
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: prepare-bucket

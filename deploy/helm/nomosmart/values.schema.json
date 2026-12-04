@@ -331,22 +331,11 @@
               "type": "string"
             },
             "KEYCLOAK_LDAP_GROUP_PATH": false,
-            "BREAK_GLASS_USERNAME": {
-              "type": "string",
-              "minLength": 1
-            },
             "BREAK_GLASS_RUNBOOK_URI": {
               "type": "string"
             },
             "BREAK_GLASS_ALERTING_EVIDENCE": {
               "type": "string"
-            },
-            "IDENTITY_SYNC_ENABLED": {
-              "type": "string",
-              "enum": [
-                "true",
-                "false"
-              ]
             },
             "IDENTITY_SYNC_SCOPE": {
               "type": "string",
@@ -1158,7 +1147,6 @@
                   "S3_VERIFY_TLS",
                   "OPENSEARCH_VERIFY_TLS",
                   "OPENSEARCH_STAGING_LIVE_WRITE",
-                  "BREAK_GLASS_USERNAME",
                   "BREAK_GLASS_RUNBOOK_URI",
                   "BREAK_GLASS_ALERTING_EVIDENCE"
                 ]

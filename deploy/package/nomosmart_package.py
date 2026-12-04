@@ -1026,7 +1026,6 @@ def _write_compose_env(
             "S3_VERIFY_TLS=true",
             "OPENSEARCH_VERIFY_TLS=true",
             "ONBOARDING_ADMIN_ALLOW_CIDR=127.0.0.1/32",
-            "BREAK_GLASS_USERNAME=nomosmart",
             f"BREAK_GLASS_RUNBOOK_URI={runbook_uri}",
             f"BREAK_GLASS_ALERTING_EVIDENCE={alerting_evidence}",
             "POSTGRES_USER=nomosmart",

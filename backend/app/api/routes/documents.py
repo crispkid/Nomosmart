@@ -1785,8 +1785,8 @@ def _knowledge_detail_response(session: Session, project: Project, document: Doc
         overlapping_chunks=overlaps,
         overlap_group_count=overlap_groups,
         staging_retention=retention,
-        document=_project_document(session, document, version, pipeline, expose_storage=False, visible_project_ids=set(context.visible_project_ids), capabilities=project_capabilities(session, project, user_id=context.user_id, visible_project_ids=set(context.visible_project_ids))),
-        version=_version_summary(version, expose_storage=False),
+        document=_project_document(session, document, version, pipeline, visible_project_ids=set(context.visible_project_ids), capabilities=project_capabilities(session, project, user_id=context.user_id, visible_project_ids=set(context.visible_project_ids))),
+        version=_version_summary(version),
         pipeline=pipeline_detail,
         original_file=_original_file_metadata(project.id, document.id, version, document.title),
         document_layout=_document_layout(version, markdown_artifact.text),
@@ -2178,7 +2178,6 @@ def _project_document(
     version: DocumentVersion | None,
     pipeline: PipelineRun | None,
     *,
-    expose_storage: bool = True,
     visible_project_ids: set[UUID] | None = None,
     capabilities: dict[str, bool] | None = None,
     summary_metadata: dict | None = None,
@@ -2211,8 +2210,8 @@ def _project_document(
         lock_version=document.lock_version,
         created_at=document.created_at,
         updated_at=document.updated_at,
-        latest_version=_version_summary(version, expose_storage=expose_storage, metadata=metadata["versions"].get(version.id)) if version else None,
-        versions=[_version_summary(row, expose_storage=expose_storage, metadata=metadata["versions"].get(row.id)) for row in versions],
+        latest_version=_version_summary(version, metadata=metadata["versions"].get(version.id)) if version else None,
+        versions=[_version_summary(row, metadata=metadata["versions"].get(row.id)) for row in versions],
         latest_pipeline=_pipeline_summary(pipeline) if pipeline else None,
         service_source=_service_source_summary(session, document, prefetched.connections if prefetched is not None else None),
         reference_source=_reference_source_summary(session, document, version, visible_project_ids,
@@ -2313,7 +2312,7 @@ def _lifecycle_impact(session: Session, document: Document, requested_status: st
     return LifecycleImpactResponse(document_id=document.id, requested_status=requested_status, impacted_reference_count=reference_count, impacted_active_version_count=active_version_count, requires_confirmation=requires_confirmation, pending_review_count=pending_review_count)
 
 
-def _version_summary(version: DocumentVersion, *, expose_storage: bool = True, metadata: dict | None = None) -> DocumentVersionSummary:
+def _version_summary(version: DocumentVersion, *, metadata: dict | None = None) -> DocumentVersionSummary:
     return DocumentVersionSummary(
         id=version.id,
         **(metadata or {}),
@@ -2323,8 +2322,6 @@ def _version_summary(version: DocumentVersion, *, expose_storage: bool = True, m
         canonical_extension=version.canonical_extension,
         mime_type=version.mime_type,
         file_size=version.file_size,
-        storage_bucket=version.storage_bucket if expose_storage else None,
-        storage_key=version.storage_key if expose_storage else None,
         ocr_model_id=version.ocr_model_id,
         ocr_config_version=version.ocr_config_version,
         lock_version=version.lock_version,

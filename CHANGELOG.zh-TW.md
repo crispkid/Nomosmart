@@ -11,6 +11,32 @@
 
 ## [未發佈]
 
+### 新增
+
+- API：`GET /projects/{project_id}/chat/validation-runs/{run_id}?view=progress` 回傳執行狀態與每題的 id、狀態
+  （不含答案）；`GET /projects/{project_id}/chat/validation-runs/{run_id}/items?item_ids=…` 回傳指定題目的完整內容，
+  一次最多 50 題。不帶 `view` 的讀取不變。
+
+### 變更
+
+- 編輯文件全文改依成員的專案角色範本：範本沒有「編輯切片與標籤」的成員，不能再編輯全文。
+  專案擁有者擁有該專案所有權限，可以編輯全文（成員角色是「檢視者」也可以）；使用內建「編輯者」範本的成員照舊可以編輯。
+- 儲存身分驗證設定時會檢查目錄的使用者與群組篩選條件：必須是以括號包住、2,048 位元組以內的 LDAP 篩選，
+  例如 `(objectClass=inetOrgPerson)`。設定頁會標出要修正的欄位。已在使用中的設定照常運作。
+- Helm：`imagePullSecrets`、`nodeSelector`、`tolerations` 現在套用到所有 Pod，包含內建資料服務與 Job；
+  `podAnnotations`、`affinity` 套用到應用程式 Deployment 與 Job；開啟 HA 時，各元件沿用自己的 HA affinity。
+- 驗證頁在批次執行中改讀取進度檢視，只重新讀取狀態有變的題目。
+
+### 移除
+
+- 產品沒有讀取的設定：`APP_HOST`、`APP_PORT`、`S3_PATH_STYLE_ACCESS`、`OIDC_DISCOVERY_URL`、`OIDC_CLIENT_ID`、
+  `OIDC_FRONTEND_CLIENT_ID`、`AUTH_MODE`、`AUTH_DISPLAY_NAME`、`AUTH_ACTIVITY_INTERVAL_SECONDS`、
+  `BREAK_GLASS_USERNAME`、`BREAK_GLASS_SYSTEM_ADMIN_GROUP`、`IDENTITY_SYNC_ENABLED`、`IDENTITY_SYNC_SCHEDULE`、
+  `DEFAULT_TIMEZONE`、`STAGING_INDEX_TTL_DAYS`。已從 Compose 範本、Helm values 與安裝工具移除；
+  仍設定這些變數的既有檔案照常可用。
+- 文件與版本回應不再包含內部欄位 `storage_bucket`、`storage_key`。下載不受影響。
+- 沒有使用的內附套件 `anyio 4.14.2+nomosmart.1`；後端照舊使用 `4.14.2+nomosmart.2`。
+
 ### 修正
 
 - 文件在第 2 站時，只修改知識切片的標題現在可以正常儲存。
@@ -24,6 +50,10 @@
 - 大型文件改為每次最多 32 個切片分批向量化，不會超過模型供應商單次請求的上限；模型用量每批各記一筆。
 - 匯出的 CSV 中以 `=`、`+`、`-` 或 `@` 開頭的文字，用試算表軟體開啟時會顯示為文字（儲存格前面加上單引號）。
   適用於對話、驗證、簽核、送審與報表匯出；一般數字不變。
+
+### 相依套件
+
+- 後端映像：OpenSSL `3.0.13-0ubuntu3.18`。
 
 ## [0.6.0] - 2026-12-04
 

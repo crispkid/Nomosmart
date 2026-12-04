@@ -123,7 +123,6 @@ celery_app.conf.task_routes = {
 celery_app.conf.beat_scheduler = "app.services.directory_schedule:DirectoryBeatScheduler"
 celery_app.conf.beat_max_loop_interval = 60
 celery_app.conf.timezone = settings.identity_sync_timezone
-_minute, _hour, _day_of_month, _month_of_year, _day_of_week = settings.identity_sync_schedule.split()
 celery_app.conf.beat_schedule = {
     "record-runtime-heartbeat": {"task": "app.worker.record_runtime_heartbeat", "schedule": float(settings.identity_sync_heartbeat_seconds)},
     "queue-daily-identity-sync": {"task": "app.worker.queue_scheduled_directory_sync_v2", "schedule": DirectoryDailySchedule(run_every=settings.beat_directory_schedule_check_seconds, app=celery_app)},

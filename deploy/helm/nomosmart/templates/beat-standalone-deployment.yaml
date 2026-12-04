@@ -20,17 +20,19 @@ spec:
         app.kubernetes.io/component: beat
       annotations:
         nomosmart.io/deployment-release: {{ printf "%s-%d" .Release.Name .Release.Revision | quote }}
+      {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       serviceAccountName: {{ include "nomosmart.serviceAccountName" . }}
       securityContext:
         {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
       initContainers:
         {{- include "nomosmart.authKeyringInit" . | nindent 8 }}
         {{- include "nomosmart.bootstrapEvidenceInitContainer" . | nindent 8 }}
-      {{- with .Values.nodeSelector }}
-      nodeSelector:
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.podPlacement" (dict "root" $) | nindent 6 }}
+      {{- include "nomosmart.appAffinity" (dict "root" $) | nindent 6 }}
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: beat

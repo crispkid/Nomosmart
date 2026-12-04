@@ -11,6 +11,7 @@ metadata:
     nomosmart.io/operator-version: {{ .Values.postgresql.operator.version | quote }}
 spec:
   instances: {{ .Values.postgresql.cluster.instances }}
+  {{- include "nomosmart.imagePullSecrets" $ | nindent 2 }}
   imageName: "{{ .Values.postgresql.cluster.image.repository }}:{{ .Values.postgresql.cluster.image.tag }}"
   imagePullPolicy: {{ .Values.postgresql.cluster.image.pullPolicy }}
   primaryUpdateStrategy: unsupervised
@@ -57,6 +58,7 @@ spec:
     enablePodAntiAffinity: true
     topologyKey: {{ .Values.postgresql.cluster.topologyKey }}
     podAntiAffinityType: required
+    {{- include "nomosmart.podPlacement" (dict "root" $) | nindent 4 }}
   enablePDB: false
   storage:
     size: {{ .Values.postgresql.persistence.size }}

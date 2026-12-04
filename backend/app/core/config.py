@@ -128,8 +128,6 @@ class Settings(MigrationProbeSettings):
     )
 
     app_env: Literal["development", "test", "production"] = "development"
-    app_host: str = "127.0.0.1"
-    app_port: int = Field(default=8000, ge=1, le=65535)
     log_level: str = "INFO"
     log_format: Literal["json", "text"] = "json"
     cors_allowed_origins: str = "http://127.0.0.1:3000,http://localhost:3000"
@@ -163,9 +161,7 @@ class Settings(MigrationProbeSettings):
     s3_secret_access_key: SecretStr = SecretStr("")
     s3_use_ssl: bool = False
     s3_verify_tls: bool = False
-    s3_path_style_access: bool = True
     s3_ca_cert_path: str = ""
-    s3_postgresql_backup_bucket: str = "nomosmart-postgresql-backups"
 
     opensearch_url: str = "https://127.0.0.1:9200"
     opensearch_username: SecretStr = SecretStr("nomosmart")
@@ -182,13 +178,9 @@ class Settings(MigrationProbeSettings):
     neo4j_ca_cert_path: str = ""
 
     oidc_issuer_url: str = "http://127.0.0.1:8080/realms/nomosmart"
-    oidc_discovery_url: str = ""
     oidc_jwks_url: str = ""
-    oidc_client_id: str = "nomosmart-backend"
     oidc_client_secret: SecretStr = SecretStr("")
     deployment_phase: Literal["onboarding", "operational", "factory_acceptance"] = "operational"
-    auth_mode: Literal["oidc", "ldap"] = "oidc"
-    auth_display_name: str = "Enterprise sign-in"
     auth_bootstrap_configuration: str = ""
     directory_bind_password: SecretStr = SecretStr("")
     auth_endpoint_allowed_hosts: str = ""
@@ -198,7 +190,6 @@ class Settings(MigrationProbeSettings):
     auth_encryption_key: SecretStr = SecretStr("")
     auth_encryption_previous_keys_file: str = ""
     auth_session_idle_seconds: Literal[1800] = 1800
-    auth_activity_interval_seconds: int = Field(default=15, ge=1, le=15)
     auth_flow_ttl_seconds: Literal[300] = 300
     auth_emergency_ttl_seconds: Literal[900] = 900
     auth_ingress_attempts_per_minute: int = Field(default=1000, ge=20, le=10000)
@@ -206,21 +197,15 @@ class Settings(MigrationProbeSettings):
     auth_network_timeout_seconds: int = Field(default=10, ge=1, le=60)
     auth_emergency_username: str = "nomosmart-emergency"
     oidc_audience: str = "nomosmart-backend"
-    oidc_frontend_client_id: str = "nomosmart-frontend"
-    break_glass_username: str = ""
-    break_glass_system_admin_group: str = "system-admin"
     break_glass_runbook_uri: str = ""
     break_glass_alerting_evidence: str = ""
-    identity_sync_schedule: str = "0 2 * * *"
     identity_sync_timezone: str = "Asia/Taipei"
-    identity_sync_enabled: bool = True
     identity_sync_scope: Literal["people", "groups", "people_and_groups"] = "people_and_groups"
     identity_sync_queue_timeout_seconds: int = Field(default=300, ge=30, le=3600)
     identity_sync_run_timeout_seconds: int = Field(default=1800, ge=300, le=86400)
     identity_sync_heartbeat_seconds: int = Field(default=30, ge=10, le=300)
 
     app_encryption_key: SecretStr = SecretStr("0" * 64)
-    default_timezone: str = "Asia/Taipei"
     max_upload_size_mb: int = Field(
         default=100,
         ge=1,
@@ -228,7 +213,6 @@ class Settings(MigrationProbeSettings):
         validation_alias=AliasChoices("NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB", "MAX_UPLOAD_SIZE_MB"),
     )
     content_edit_max_utf8_bytes: int = Field(default=10485760, ge=1024, le=1073741824, validation_alias="NOMOSMART_CONTENT_EDIT_MAX_UTF8_BYTES")
-    staging_index_ttl_days: int = Field(default=7, ge=1, le=3650)
     staging_retention_lease_seconds: int = Field(default=300, ge=30, le=3600)
     staging_retention_retry_seconds: int = Field(default=300, ge=30, le=86400)
     staging_retention_batch_size: int = Field(default=100, ge=1, le=1000)
@@ -364,13 +348,6 @@ class Settings(MigrationProbeSettings):
             return int(value)
         return value
 
-    @field_validator("identity_sync_schedule")
-    @classmethod
-    def validate_identity_sync_schedule(cls, value: str) -> str:
-        if len(value.split()) != 5:
-            raise ValueError("IDENTITY_SYNC_SCHEDULE must be a five-field cron expression")
-        return value
-
 
     @field_validator("http_source_allowed_cidrs")
     @classmethod
@@ -489,27 +466,6 @@ class Settings(MigrationProbeSettings):
     @property
     def auth_encryption_key_bytes(self) -> bytes:
         return bytes.fromhex(self.auth_encryption_key.get_secret_value()) if self.auth_encryption_key.get_secret_value() else self.encryption_key_bytes
-
-    def safe_summary(self) -> dict[str, object]:
-        return {
-            "app_env": self.app_env,
-            "app_host": self.app_host,
-            "app_port": self.app_port,
-            "database_configured": bool(self.database_url.get_secret_value()),
-            "redis_configured": bool(self.redis_url.get_secret_value()),
-            "s3_endpoint_url": self.s3_endpoint_url,
-            "s3_bucket": self.s3_bucket,
-            "opensearch_url": self.opensearch_url,
-            "neo4j_uri": self.neo4j_uri,
-            "oidc_issuer_url": self.oidc_issuer_url,
-            "oidc_internal_transport_configured": bool(
-                self.oidc_discovery_url or self.oidc_jwks_url
-            ),
-        }
-
-    @property
-    def oidc_discovery_endpoint(self) -> str:
-        return self.oidc_discovery_url.strip() or f"{self.oidc_issuer_url.rstrip('/')}/.well-known/openid-configuration"
 
     @property
     def oidc_jwks_endpoint(self) -> str:

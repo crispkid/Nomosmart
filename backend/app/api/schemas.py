@@ -478,8 +478,6 @@ class DocumentVersionSummary(BaseModel):
     canonical_extension: str | None
     mime_type: str | None
     file_size: int | None
-    storage_bucket: str | None
-    storage_key: str | None
     ocr_model_id: UUID | None
     ocr_config_version: int | None
     lock_version: int = 1
@@ -1822,6 +1820,12 @@ class ValidationScenarioSummary(BaseModel):
     pass_rate: float | None = None
 
 
+class ValidationRunItemState(BaseModel):
+    """CHG-518 API518-001: one current item of a run in the progress view."""
+    id: UUID
+    status: str
+
+
 class ValidationRunResponse(BaseModel):
     id: UUID
     project_id: UUID
@@ -1840,6 +1844,8 @@ class ValidationRunResponse(BaseModel):
     completed_at: datetime | None = None
     items: list[ValidationRunItemResponse] = Field(default_factory=list)
     scenario_summary: ValidationScenarioSummary | None = None
+    # Only in the progress view (view=progress): every current item's id and status; items is empty.
+    item_states: list[ValidationRunItemState] | None = None
 
 
 class ValidationRunPage(BaseModel):
