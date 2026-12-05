@@ -177,7 +177,8 @@ class Neo4jProjectionStore:
         if target_digest is not None and before.target_digest != target_digest:
             raise AppError("graph_target_changed", "Graph changed since comparison", status_code=409)
         cleanup = prune(tx, projection, source_session, before.residues, tags_only=tags_only)
-        before = cls._read(tx, projection, source_session)
+        if cleanup["removed_nodes"]:  # CHG-525: read again only when the cleanup changed the graph
+            before = cls._read(tx, projection, source_session)
         if before.matches(projection):
             return replace(before, cleanup=cleanup)
         expected_nodes = {n["id"]: n for n in projection.graph["nodes"]}
@@ -194,44 +195,56 @@ class Neo4jProjectionStore:
             actual_ids = {n["id"] for n in before.graph["nodes"]}
             if expected_structure != actual_structure or any(n["id"] not in actual_ids for n in projection.graph["nodes"] if n["type"] != "Tag"):
                 raise AppError("graph_structure_repair_required", "Graph-only tag repair requires existing version structure", status_code=409)
-        for node in projection.graph["nodes"]:
-            label = node["type"]
-            if label not in LABELS:
-                raise conflict()
+        # CHG-525 GRAPHPERF525-002: one statement per node label, per obsolete relation type and per written
+        # relation type, instead of one statement per node, relationship and stale property.
+        if any(node["type"] not in LABELS for node in projection.graph["nodes"]):
+            raise conflict()
+        for label, rows in _grouped(projection.graph["nodes"], lambda node: node["type"]).items():
             # Properties are allowed canonical metadata, never raw content.
-            tx.run(f"MERGE (n:{label} {{id: $id}}) SET n += $props", id=node["id"], props=node["properties"]).consume()
-        for edge in before.graph["edges"]:
-            if edge_key(edge) not in expected_edges:
-                relation = edge["type"]
-                if relation not in TAG_RELATIONS:
-                    raise conflict()
-                tx.run(f"MATCH (s {{id: $source}})-[r:{relation}]->(t {{id: $target}}) DELETE r",
-                       source=edge["source"], target=edge["target"]).consume()
-        for edge in projection.graph["edges"]:
-            relation = edge["type"]
-            if relation not in RELATIONS:
-                raise conflict()
-            if tags_only and relation not in TAG_RELATIONS:
-                continue
-            props = {"projection_owner": PROJECTION_VERSION, **edge["properties"]}
-            tx.run(f"MATCH (s {{id: $source}}), (t {{id: $target}}) MERGE (s)-[r:{relation}]->(t) "
-                   "SET r += $props", source=edge["source"], target=edge["target"], props=props).consume()
-            # Remove only stale managed provenance, preserving unknown properties.
-            if relation in TAG_RELATIONS:
-                obsolete = [k for k in EDGE_PROPERTIES if k not in props]
-                for key in obsolete:
-                    tx.run(f"MATCH (s {{id: $source}})-[r:{relation}]->(t {{id: $target}}) REMOVE r.{key}",
-                           source=edge["source"], target=edge["target"]).consume()
+            tx.run(f"UNWIND $rows AS row MERGE (n:{label} {{id: row.id}}) SET n += row.props",
+                   rows=[{"id": node["id"], "props": node["properties"]} for node in rows]).consume()
+        obsolete = [edge for edge in before.graph["edges"] if edge_key(edge) not in expected_edges]
+        if any(edge["type"] not in TAG_RELATIONS for edge in obsolete):
+            raise conflict()
+        for relation, rows in _grouped(obsolete, lambda edge: edge["type"]).items():
+            tx.run(f"UNWIND $rows AS row MATCH (s {{id: row.source}})-[r:{relation}]->(t {{id: row.target}}) DELETE r",
+                   rows=[{"source": edge["source"], "target": edge["target"]} for edge in rows]).consume()
+        if any(edge["type"] not in RELATIONS for edge in projection.graph["edges"]):
+            raise conflict()
+        node_types = {node["id"]: node["type"] for node in projection.graph["nodes"]}
+        written = [edge for edge in projection.graph["edges"] if not tags_only or edge["type"] in TAG_RELATIONS]
+        groups = _grouped(written, lambda edge: (edge["type"], node_types[edge["source"]], node_types[edge["target"]]))
+        for (relation, source_label, target_label), rows in groups.items():
+            # D525-04: the read above proved each id is one node of the expected label. D525-05: managed provenance
+            # that no longer applies is set to null (removed) in the same SET; unknown properties are kept.
+            tx.run(f"UNWIND $rows AS row MATCH (s:{source_label} {{id: row.source}}), (t:{target_label} {{id: row.target}}) "
+                   f"MERGE (s)-[r:{relation}]->(t) SET r += row.props",
+                   rows=[{"source": edge["source"], "target": edge["target"], "props": _edge_properties(edge)} for edge in rows]).consume()
         tx.run("MATCH (v:DocumentVersion {id: $id}) SET v.graph_source_digest=$digest, v.graph_projection_version=$format",
                id=str(projection.version_id), digest=projection.source_digest, format=PROJECTION_VERSION).consume()
         after = cls._read(tx, projection, source_session)
         # Removing the last obsolete tag edge can create a new physical orphan.
         late_cleanup = prune(tx, projection, source_session, after.residues, tags_only=tags_only)
         cleanup["removed_nodes"] += late_cleanup["removed_nodes"]
-        after = cls._read(tx, projection, source_session)
+        if late_cleanup["removed_nodes"]:
+            after = cls._read(tx, projection, source_session)
         if not after.matches(projection):
             raise AppError("graph_projection_mismatch", "Graph read-back did not match the canonical snapshot", status_code=503)
         return replace(after, cleanup=cleanup)
+
+
+def _grouped(items, key) -> dict:
+    groups: dict = {}
+    for item in items:
+        groups.setdefault(key(item), []).append(item)
+    return groups
+
+
+def _edge_properties(edge: dict) -> dict:
+    props = {"projection_owner": PROJECTION_VERSION, **edge["properties"]}
+    if edge["type"] in TAG_RELATIONS:
+        props.update({key: None for key in EDGE_PROPERTIES if key not in props})
+    return props
 
 
 def locked_projection(session: Session, project_id, document_id, version_id, *, expected_binding: dict | None = None) -> GraphProjection:

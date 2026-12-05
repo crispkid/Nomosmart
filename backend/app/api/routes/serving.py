@@ -220,7 +220,7 @@ def get_project_serving_status(
         actual = None
         try:
             projection = build_graph_projection(session, project, document, version)
-            actual = Neo4jProjectionStore(get_settings()).read(projection)
+            actual = Neo4jProjectionStore(get_settings()).read(projection, source_session=session)  # CHG-525: no second connection
             graph_verified = actual.matches(projection)
         except AppError:
             graph_verified = False
@@ -2082,7 +2082,7 @@ def _read_neo4j_project_graph(project: Project, active_version_ids: set[UUID], n
             graph = projection.graph
         else:
             try:
-                actual = store.read(projection)
+                actual = store.read(projection, source_session=session)  # CHG-525 GRAPHPERF525-001: the request's connection
             except (Neo4jError, ServiceUnavailable, SessionExpired, OSError) as exc:
                 raise AppError("graph_projection_not_ready", "Graph projection is not ready", status_code=503) from exc
             if version.published_at is None or not actual.matches(projection):

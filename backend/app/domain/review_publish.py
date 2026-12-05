@@ -15,7 +15,7 @@ from uuid import UUID
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, get_settings, create_neo4j_driver
+from app.core.config import Settings, get_settings, shared_neo4j_driver
 from app.core.errors import AppError
 from app.db.models import (
     ActiveVersionManifest,
@@ -325,22 +325,12 @@ class LiveNeo4jGraphSyncAdapter:
         return GraphSyncResult(len(result.graph["nodes"]), len(result.graph["edges"]) + reference_edges)
 
     def delete_version(self, *, version_id: UUID) -> None:
-        driver = self._driver()
-        try:
-            with driver.session(database=self.settings.neo4j_database) as session:
-                session.execute_write(_delete_version_graph, version_id)
-                remaining = session.execute_read(_count_version_graph, version_id)
-                if remaining:
-                    raise AppError("project_archive_graph_delete_unverified", "Archived project graph version still exists after deletion", status_code=503)
-        finally:
-            driver.close()
-
-    def _driver(self):
-        try:
-            from neo4j import GraphDatabase  # type: ignore[import-not-found]
-        except Exception as exc:  # pragma: no cover - depends on optional runtime driver
-            raise AppError("neo4j_driver_unavailable", "Neo4j driver is required for live graph sync", status_code=503) from exc
-        return create_neo4j_driver(self.settings)
+        # CHG-525 GRAPHPERF525-003: the process-wide driver and its connection pool, not a new driver per call.
+        with shared_neo4j_driver(self.settings).session(database=self.settings.neo4j_database) as session:
+            session.execute_write(_delete_version_graph, version_id)
+            remaining = session.execute_read(_count_version_graph, version_id)
+            if remaining:
+                raise AppError("project_archive_graph_delete_unverified", "Archived project graph version still exists after deletion", status_code=503)
 
 
 def _delete_version_chunks(tx, version_id: UUID) -> None:

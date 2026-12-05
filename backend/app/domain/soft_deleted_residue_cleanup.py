@@ -324,12 +324,12 @@ def inspect_cleanup(session, settings, scope, context):
 
 
 def require_empty_candidate_graph(settings, version_id):
-    from app.core.config import create_neo4j_driver
-    with create_neo4j_driver(settings) as driver:
-        with driver.session(database=settings.neo4j_database, default_access_mode="READ") as graph:
-            count = graph.run("MATCH (n) WHERE n.document_version_id=$v OR n.id=$v RETURN count(n) AS n", v=str(version_id)).single()["n"]
-            if count:
-                reject("soft_residue_graph_reference")
+    from app.core.config import shared_neo4j_driver
+    # CHG-525 GRAPHPERF525-003: reuse the process-wide driver.
+    with shared_neo4j_driver(settings).session(database=settings.neo4j_database, default_access_mode="READ") as graph:
+        count = graph.run("MATCH (n) WHERE n.document_version_id=$v OR n.id=$v RETURN count(n) AS n", v=str(version_id)).single()["n"]
+        if count:
+            reject("soft_residue_graph_reference")
 
 
 def _save(session, version, run):

@@ -33,6 +33,9 @@ image digests and known limitations.
   HA is on, each component keeps its own HA affinity.
 - The validation page reads a running batch through the progress view and reloads only the questions whose
   status changed.
+- The knowledge graph pages and the publication status use a single database connection per request. Graph
+  synchronization writes nodes and relationships in batches and reuses the shared Neo4j connection pool, so
+  large documents publish faster. The graph and its checks are unchanged.
 
 ### Removed
 
