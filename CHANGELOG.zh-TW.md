@@ -26,6 +26,8 @@
 - Helm：`imagePullSecrets`、`nodeSelector`、`tolerations` 現在套用到所有 Pod，包含內建資料服務與 Job；
   `podAnnotations`、`affinity` 套用到應用程式 Deployment 與 Job；開啟 HA 時，各元件沿用自己的 HA affinity。
 - 驗證頁在批次執行中改讀取進度檢視，只重新讀取狀態有變的題目。
+- 文件列表、知識與審核詳情、審核清單、簽核摘要、引用來源清單，以及報表排行與匯出，改用固定次數的資料庫查詢讀取相關資料，
+  不再每一列各查一次以上，專案變大時仍維持快速。內容與順序不變。
 
 ### 移除
 
