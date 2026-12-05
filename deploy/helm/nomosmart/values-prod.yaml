@@ -40,7 +40,6 @@ backend:
     LOG_LEVEL: INFO
     CORS_ALLOWED_ORIGINS: https://nomosmart.local
     FRONTEND_APP_ORIGIN: https://nomosmart.local
-    S3_USE_SSL: "true"
     S3_VERIFY_TLS: "true"
     OPENSEARCH_VERIFY_TLS: "true"
     OPENSEARCH_INDEX_PREFIX: nomosmart

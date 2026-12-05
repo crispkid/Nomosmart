@@ -33,6 +33,9 @@ image digests and known limitations.
   HA is on, each component keeps its own HA affinity.
 - The validation page reads a running batch through the progress view and reloads only the questions whose
   status changed.
+- The emergency access status in System Management → Identity shows the alert route evidence as configured
+  only when `BREAK_GLASS_ALERTING_EVIDENCE` names an alert route. When it is empty or still a `CHANGE_ME`
+  placeholder, the status shows that action is needed.
 
 ### Removed
 
@@ -42,6 +45,9 @@ image digests and known limitations.
   `IDENTITY_SYNC_ENABLED`, `IDENTITY_SYNC_SCHEDULE`, `DEFAULT_TIMEZONE` and `STAGING_INDEX_TTL_DAYS`.
   They are gone from the Compose template, Helm values and the installer; existing files that still set
   them keep working.
+- `S3_USE_SSL`. The connection to S3 uses TLS according to the `S3_ENDPOINT_URL` scheme; in production the
+  endpoint must start with `https://` and `S3_VERIFY_TLS` must be `true`, as before. Existing files that still
+  set `S3_USE_SSL` keep working.
 - Document and version responses no longer include the internal `storage_bucket` and `storage_key`
   fields. Downloads are unchanged.
 - The unused vendored package `anyio 4.14.2+nomosmart.1`; the backend keeps using `4.14.2+nomosmart.2`.
