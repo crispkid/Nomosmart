@@ -19,7 +19,7 @@ from app.db.models import AIModel, ActiveVersionManifest, Chunk, ChunkReference,
 from app.domain.ai_provider import generate_rag_answer
 from app.domain.chat_citations import chunk_display_markdown
 from app.domain.chat_retrieval import fuse_ranked_hits, is_markdown_heading_only, is_structural_only
-from app.domain.chunk_artifacts import require_ready_chunk_artifacts
+from app.domain.chunk_artifacts import chunk_artifacts_verified, require_ready_chunk_artifacts
 from app.domain.embeddings import embed_query
 from app.domain.extraction_pipeline import staging_index_name
 from app.domain.retrieval_tuning import RetrievalTuning, as_tuning, rerank_select
@@ -145,13 +145,11 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
     versions = list(session.scalars(select(DocumentVersion).where(DocumentVersion.id.in_(version_ids))))
     if {version.id for version in versions} != version_ids or any(version.project_id != project_id for version in versions):
         raise AppError("retrieval_scope_inconsistent", "Retrieval versions are inconsistent with project scope", status_code=409)
-    chunks_by_id = {chunk.id: chunk for chunk in session.scalars(select(Chunk).where(Chunk.project_id == project_id, Chunk.document_version_id.in_(version_ids), Chunk.status == "active"))}
-    if not chunks_by_id:
+    # CHG-523 RETLOAD523-002: chunks are read for the hits that need them, not the whole scope up front.
+    chunks_by_id = _ScopedChunks(session, project_id, version_ids)
+    if not chunks_by_id.exist():
         return []
-    chunks_by_position = {
-        (chunk.document_id, chunk.document_version_id, chunk.chunk_index): chunk
-        for chunk in chunks_by_id.values()
-    }
+    chunks_by_position = chunks_by_id.positions
     settings = get_settings()
     if scope == "staging":
         _ensure_document_staging_indices(session, project_id, versions, chunks_by_id, settings)
@@ -245,6 +243,73 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
         _mark_superseded(session, project_id, citations)
     tuning.trace["citations"] = len(citations)
     return citations
+
+
+class _ScopedChunks:
+    """CHG-523 RETLOAD523-002, D523-02: active chunks of an authorized retrieval scope, read when a hit needs them.
+
+    `get(chunk_id)` and `positions.get((document_id, version_id, chunk_index))` answer like the former dictionaries of
+    every active chunk in the scope; each batch of hits is read with one query (`prefetch`) and kept for the question.
+    """
+
+    def __init__(self, session: Session, project_id: UUID, version_ids: set[UUID]) -> None:
+        self._session = session
+        self._scope = (Chunk.project_id == project_id, Chunk.document_version_id.in_(list(version_ids)), Chunk.status == "active")
+        self._by_id: dict[UUID, Chunk | None] = {}
+        self._by_position: dict[tuple[UUID, UUID, int], Chunk | None] = {}
+        self.positions = _ScopedChunkPositions(self)
+
+    def exist(self) -> bool:
+        return self._session.scalar(select(Chunk.id).where(*self._scope).limit(1)) is not None
+
+    def prefetch(self, chunk_ids) -> None:
+        missing = {chunk_id for chunk_id in chunk_ids if chunk_id not in self._by_id}
+        if not missing:
+            return
+        for chunk in self._session.scalars(select(Chunk).where(*self._scope, Chunk.id.in_(missing))):
+            self._remember(chunk)
+        for chunk_id in missing:
+            self._by_id.setdefault(chunk_id, None)
+
+    def get(self, chunk_id: UUID) -> Chunk | None:
+        self.prefetch((chunk_id,))
+        return self._by_id.get(chunk_id)
+
+    def at(self, position: tuple[UUID, UUID, int]) -> Chunk | None:
+        if position not in self._by_position:
+            document_id, version_id, chunk_index = position
+            chunk = self._session.scalar(select(Chunk).where(
+                *self._scope, Chunk.document_id == document_id, Chunk.document_version_id == version_id,
+                Chunk.chunk_index == chunk_index).order_by(Chunk.created_at, Chunk.id).limit(1))
+            if chunk is not None:
+                self._remember(chunk)
+            self._by_position.setdefault(position, chunk)
+        return self._by_position[position]
+
+    def _remember(self, chunk: Chunk) -> None:
+        self._by_id[chunk.id] = chunk
+        self._by_position.setdefault((chunk.document_id, chunk.document_version_id, chunk.chunk_index), chunk)
+
+
+class _ScopedChunkPositions:
+    def __init__(self, chunks: _ScopedChunks) -> None:
+        self._chunks = chunks
+
+    def get(self, position: tuple[UUID, UUID, int]) -> Chunk | None:
+        return self._chunks.at(position)
+
+
+def _prefetch_hit_chunks(chunks_by_id, chunk_ids) -> None:
+    prefetch = getattr(chunks_by_id, "prefetch", None)
+    if prefetch is not None:
+        prefetch(chunk_ids)
+
+
+def _hit_chunk_id(hit: dict) -> UUID | None:
+    try:
+        return UUID(hit.get("_source", {})["chunk_id"])
+    except (KeyError, TypeError, ValueError, AttributeError):
+        return None
 
 
 def _rerank_text(chunk: Chunk) -> str:
@@ -406,7 +471,9 @@ def _route_supersede_question(session: Session, project_id: UUID, versions: list
     documents: list[UUID] = []
     added: list[ProjectChatCitation] = []
     targets: list[UUID] = []
-    for row in session.scalars(rows.order_by(ChunkReference.created_at)):
+    reference_rows = list(session.scalars(rows.order_by(ChunkReference.created_at)))
+    _prefetch_hit_chunks(chunks_by_id, [row.chunk_id for row in reference_rows])
+    for row in reference_rows:
         chunk = chunks_by_id.get(row.chunk_id)
         target = query_targets.get(row.document_version_id)
         if chunk is None or target is None:
@@ -517,7 +584,9 @@ def _ensure_document_staging_indices(session: Session, project_id: UUID, version
     for version in versions:
         if version.project_id != project_id:
             raise AppError("retrieval_scope_denied", "Staging version scope is invalid", status_code=403)
-        require_ready_chunk_artifacts(session, version)
+        # CHG-523 RETLOAD523-003: the scope check of this transaction already verified and share-locked the version.
+        if not chunk_artifacts_verified(session, version):
+            require_ready_chunk_artifacts(session, version)
 
 
 def _hybrid_index_scopes(prefix: str, project_id: UUID, versions: list[DocumentVersion], scope: str) -> list[tuple[str, set[UUID]]]:
@@ -585,6 +654,7 @@ def _select_prompt_chunks(
 ) -> list[tuple[dict, Chunk]]:
     if limit <= 0:
         return []
+    _prefetch_hit_chunks(chunks_by_id, [chunk_id for chunk_id in map(_hit_chunk_id, hits) if chunk_id is not None])
     selected: list[tuple[dict, Chunk]] = []
     selected_ids: set[UUID] = set()
     for hit in hits:
@@ -671,6 +741,10 @@ def _hit_id(hit: dict) -> str | None:
     return str(value) if value is not None else None
 
 
+# CHG-523 RETLOAD523-001: the only hit fields retrieval reads (`_authorized_hit_chunk`); never the vector or text.
+HIT_SOURCE_FIELDS = ("chunk_id", "document_version_id", "document_id")
+
+
 def _scope_filters(project_id: UUID, version_ids: list[str], scope: str) -> list[dict]:
     return [
         {"term": {"project_id": str(project_id)}},
@@ -695,6 +769,7 @@ def _keyword_query_body(
     fields = ["retrieval_text"] if mapping_version >= 2 else _legacy_keyword_fields()
     return {
         "size": top_k,
+        "_source": list(HIT_SOURCE_FIELDS),
         "query": {
             "bool": {
                 "must": [{"multi_match": {"query": question, "fields": fields}}],
@@ -721,6 +796,7 @@ def _legacy_keyword_fields() -> list[str]:
 def _vector_query_body(project_id: UUID, query_vector: list[float], version_ids: list[str], top_k: int, scope: str) -> dict:
     return {
         "size": top_k,
+        "_source": list(HIT_SOURCE_FIELDS),
         "query": {
             "bool": {
                 "must": [{"knn": {"embedding_vector": {"vector": query_vector, "k": top_k}}}],
