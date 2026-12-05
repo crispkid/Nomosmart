@@ -26,6 +26,7 @@
 - Helm：`imagePullSecrets`、`nodeSelector`、`tolerations` 現在套用到所有 Pod，包含內建資料服務與 Job；
   `podAnnotations`、`affinity` 套用到應用程式 Deployment 與 Job；開啟 HA 時，各元件沿用自己的 HA affinity。
 - 驗證頁在批次執行中改讀取進度檢視，只重新讀取狀態有變的題目。
+- 串流回答與報表 CSV 下載在儲存結果時，不再讓同一個服務程序的其他請求等待。自動貼標在貼標模型回答期間不再擋住專案裡的其他編輯，處理流程寫入標籤的資料庫操作也更少。標籤結果不變。
 
 ### 移除
 

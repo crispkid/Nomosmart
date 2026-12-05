@@ -16,6 +16,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, case, func, select
 from sqlalchemy.orm import Session
 
+from app.api.blocking import run_blocking
 from app.api.schemas import (
     ReportApprovalStatsResponse,
     ReportFilterOptionsResponse,
@@ -467,10 +468,9 @@ def export_report_csv(
                         [_csv_value(_report_count_value(row, column, locale) if topic == "model_usage_metrics" else row.get(column)) for column in columns]
                     )
                     row_count += 1
-                await asyncio.sleep(0)
-                try:
-                    current_batch = next(batches)
-                except StopIteration:
+                # CHG-527 ASYNCDB527-001: the next batch is read in the thread pool, not on the event loop.
+                current_batch = await run_blocking(next, batches, None)
+                if current_batch is None:
                     break
         except asyncio.CancelledError:
             result = "cancelled"
@@ -485,33 +485,36 @@ def export_report_csv(
             error_code = error_code or "report_export_transport_failed"
             raise
         finally:
-            batches.close()
-            session.rollback()
-            completed_at = datetime.now(UTC)
-            add_audit(
-                session,
-                actor_user_id=context.user_id,
-                action=f"report.csv.export.{result}",
-                resource_type="report",
-                resource_id=project_id,
-                result=result,
-                request_id=request.state.request_id,
-                summary={
-                    "export_id": str(export_id),
-                    "topic": topic,
-                    "scope": scope,
-                    "project_id": str(project_id) if project_id else None,
-                    "row_count": row_count,
-                    "error_code": error_code,
-                    "started_at": started_at.isoformat(),
-                    "completed_at": completed_at.isoformat(),
-                    "duration_ms": max(
-                        0,
-                        int((completed_at - started_at).total_seconds() * 1000),
-                    ),
-                },
-            )
-            session.commit()
+            await run_blocking(_finish_export, result, error_code, row_count)  # CHG-527 ASYNCDB527-001
+
+    def _finish_export(result: str, error_code: str | None, row_count: int) -> None:
+        batches.close()
+        session.rollback()
+        completed_at = datetime.now(UTC)
+        add_audit(
+            session,
+            actor_user_id=context.user_id,
+            action=f"report.csv.export.{result}",
+            resource_type="report",
+            resource_id=project_id,
+            result=result,
+            request_id=request.state.request_id,
+            summary={
+                "export_id": str(export_id),
+                "topic": topic,
+                "scope": scope,
+                "project_id": str(project_id) if project_id else None,
+                "row_count": row_count,
+                "error_code": error_code,
+                "started_at": started_at.isoformat(),
+                "completed_at": completed_at.isoformat(),
+                "duration_ms": max(
+                    0,
+                    int((completed_at - started_at).total_seconds() * 1000),
+                ),
+            },
+        )
+        session.commit()
 
     return StreamingResponse(
         stream_rows(),

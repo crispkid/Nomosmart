@@ -17,6 +17,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy.orm import Session
 
+from app.api.blocking import run_blocking
 from app.api.routes.serving import (
     _conversation_title,
     _ensure_conversation_can_continue,
@@ -191,7 +192,7 @@ def _stream_chat_test(request: Request, parsed: CreateRequest, payload: ProjectC
                 yield event
             async for chunk in provider_stream.chunks:
                 if await request.is_disconnected():
-                    _record_stream_usage(chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "partial" if answer_parts else "cancelled", "chat_test_stream_cancelled")
+                    await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "partial" if answer_parts else "cancelled", "chat_test_stream_cancelled")
                     log_stream_finished(request, project_id=project_id, result="cancelled", error_code="chat_test_stream_cancelled", started=started)
                     return
                 if chunk.text:
@@ -212,7 +213,8 @@ def _stream_chat_test(request: Request, parsed: CreateRequest, payload: ProjectC
             if compact.answer != "".join(display_parts):
                 raise AppError("provider_response_contract_invalid", "Streamed Chat Model response does not match the final citation view", status_code=502)
             latency_ms = max(0, int((perf_counter() - started) * 1000))
-            _persist_chat_record(
+            await run_blocking(  # CHG-527 ASYNCDB527-001: database work off the event loop
+                _persist_chat_record,
                 record_id=record_id, project_id=project_id, user_id=user_id, payload=payload, conversation_id=conversation_id,
                 title=title, requested_ids=requested_ids, citations=citations, answer=raw_answer, chat_model_id=chat_model_id,
                 provider_stream=provider_stream, token_usage=token_usage, latency_ms=latency_ms, asked_at=asked_at,
@@ -235,11 +237,11 @@ def _stream_chat_test(request: Request, parsed: CreateRequest, payload: ProjectC
             log_stream_finished(request, project_id=project_id, result="completed", started=started)
         except (asyncio.CancelledError, GeneratorExit):
             # GeneratorExit: the client left while the stream waited to send an event (CHG-476).
-            _record_stream_usage(chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "partial" if answer_parts else "cancelled", "chat_test_stream_cancelled")
+            await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "partial" if answer_parts else "cancelled", "chat_test_stream_cancelled")
             log_stream_finished(request, project_id=project_id, result="cancelled", error_code="chat_test_stream_cancelled", started=started)
             raise
         except AppError as exc:
-            _record_stream_usage(chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "failed", exc.code)
+            await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "failed", exc.code)
             log_stream_finished(request, project_id=project_id, result="failed", error_code=exc.code, started=started)
             failed = build_response(response_uuid=record_id, request=parsed, created_at=asked_at, completed_at=datetime.now(UTC), status="failed", answer=None, annotations=None, token_usage=token_usage, extensions=extensions(None), error=exc)
             for event in events_out.fail(failed, exc, request_id):
