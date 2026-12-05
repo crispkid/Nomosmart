@@ -85,6 +85,9 @@ and the migration path; use the contract shipped in that version's package.
   Review these values before upgrading if they were set only for some workloads.
 - **API.** Document and version responses no longer include `storage_bucket` and `storage_key`. The
   validation run progress view and the items endpoint are new; existing reads are unchanged.
+- **HTTP data sources in `100.64.0.0/10`.** HTTP data sources at addresses in this range (used by some VPNs
+  and carrier-grade NAT) are now refused like other private addresses. If a source must stay there, add the
+  range to `HTTP_SOURCE_ALLOWED_CIDRS` or its host to `HTTP_SOURCE_ALLOWED_HOSTS` before upgrading.
 
 ### Upgrading to 0.6.0 (from 0.5.2)
 

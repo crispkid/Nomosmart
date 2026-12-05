@@ -17,6 +17,7 @@ from app.domain.document_imports import ObjectStorage, UploadedFilePayload, vali
 from app.domain.system_parameter_store import intake_settings
 from app.domain.reference_events import create_source_reference_events
 from app.domain.uploads import build_storage_identity, build_storage_key, sanitize_original_filename, validate_source_extension
+from app.integrations.provider_http import timeout_setting
 from app.integrations.remote_sources import HTTPRemoteSourceClient
 from app.integrations.s3_storage import S3ClientConfig, S3ObjectStorage
 from app.services.audit import add_audit
@@ -71,7 +72,7 @@ def execute_data_source_sync(
         return run
     connection = session.get(DataConnection, run.data_connection_id)
     document = session.get(Document, run.document_id)
-    if connection is None or document is None:
+    if connection is None or document is None or document.is_deleted:  # CHG-520 SYNC520-002
         return _fail_run(session, run, connection, "data_source_missing", "Data source or document was not found")
     project = session.get(Project, connection.project_id)
     if project is None or project.status != "active":
@@ -165,8 +166,32 @@ def _execute_data_source_sync_attempt(
     return run
 
 
+SYNC_RUN_LOST_AFTER = timedelta(minutes=30)
+
+
 def has_active_sync_run(session: Session, connection_id: UUID) -> bool:
+    """Whether a sync of this data source is queued or running; a run whose worker was lost is failed first."""
+    release_lost_sync_runs(session, connection_id)
     return bool(session.scalar(select(DataSyncRun.id).where(DataSyncRun.data_connection_id == connection_id, DataSyncRun.status.in_(RUNNING_SYNC_STATUSES)).limit(1)))
+
+
+def release_lost_sync_runs(session: Session, connection_id: UUID, *, now: datetime | None = None) -> int:
+    """CHG-520 SYNC520-001: a run still queued or running with no event waiting for dispatch, no dispatch in the last
+    30 minutes and no transaction working on it (its row is not locked) lost its worker; it fails so the source
+    can sync again instead of answering 409 forever."""
+    current = now or datetime.now(UTC)
+    live_events = select(OutboxEvent.aggregate_id).where(OutboxEvent.aggregate_type == "data_sync_run",
+        OutboxEvent.status.in_(("pending", "dispatching"))
+        | ((OutboxEvent.status == "dispatched") & (OutboxEvent.processed_at > current - SYNC_RUN_LOST_AFTER)))
+    lost = list(session.scalars(select(DataSyncRun).where(DataSyncRun.data_connection_id == connection_id,
+        DataSyncRun.status.in_(RUNNING_SYNC_STATUSES), DataSyncRun.created_at < current - SYNC_RUN_LOST_AFTER,
+        DataSyncRun.id.not_in(live_events)).with_for_update(skip_locked=True)))
+    connection = session.get(DataConnection, connection_id) if lost else None
+    for run in lost:
+        _fail_run(session, run, connection, "data_source_sync_interrupted", "Synchronization stopped before it finished; run it again")
+    if lost:
+        session.flush()
+    return len(lost)
 
 
 def queue_due_scheduled_data_syncs(session: Session, *, now: datetime | None = None) -> list[DataSyncRun]:
@@ -280,7 +305,7 @@ def _parse_cron_field(value: str, minimum: int, maximum: int, *, sunday_seven: b
 def _document_for_connection(session: Session, connection: DataConnection) -> Document | None:
     linked_document_id = connection.source_identity.get("document_id") if isinstance(connection.source_identity, dict) else None
     document = session.get(Document, UUID(str(linked_document_id))) if linked_document_id else None
-    if document is not None and document.project_id == connection.project_id:
+    if document is not None and document.project_id == connection.project_id and not document.is_deleted:  # SYNC520-002
         return document
     return None
 
@@ -299,7 +324,7 @@ def _fetch_remote_object(*, settings: Settings, connection: DataConnection, remo
         return HTTPRemoteSourceClient().get_object(
             url=str((connection.source_identity or {}).get("url") or ""),
             headers=_http_headers(settings, connection),
-            timeout_seconds=int(metadata.get("timeout_seconds") or 30),
+            timeout_seconds=timeout_setting(metadata.get("timeout_seconds"), default=30),
             verify_tls=bool(metadata.get("verify_tls", True)),
             max_bytes=min(int(metadata.get("max_bytes") or max_bytes), max_bytes),
             allowed_hosts=settings.http_source_allowed_hostnames,

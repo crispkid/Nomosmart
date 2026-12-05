@@ -33,6 +33,9 @@ image digests and known limitations.
   HA is on, each component keeps its own HA affinity.
 - The validation page reads a running batch through the progress view and reloads only the questions whose
   status changed.
+- HTTP data sources and their connection tests treat the shared address range `100.64.0.0/10` (also written
+  as an IPv4-mapped IPv6 address) like other private addresses: it is refused unless the range is listed in
+  `HTTP_SOURCE_ALLOWED_CIDRS` or the host in `HTTP_SOURCE_ALLOWED_HOSTS`.
 
 ### Removed
 
@@ -67,6 +70,29 @@ image digests and known limitations.
 - Text in exported CSV files that starts with `=`, `+`, `-` or `@` opens as text in spreadsheet programs:
   the cell starts with a single quote. This applies to conversation, validation, approval, submission and
   report exports; plain numbers are unchanged.
+- While a project's embeddings are being rebuilt, archiving the project, publishing a version and switching
+  the active version wait until the rebuild ends. A rebuild left queued for an archived project is ended, so
+  it no longer holds back embedding model changes in other projects.
+- Archiving a project removes its unpublished drafts together with their processing records, and references
+  to those drafts are marked unresolved. When removing the vectors a rebuild leaves behind (the old ones after
+  success, the new ones after a failure) fails, it is retried automatically.
+- Public API retention handles every due record in one run, including rewritten follow-up questions, and
+  removes expired replay records.
+- Publishing removes the staging search index only after the knowledge graph is updated, so a publish that
+  stops at the graph step can be retried. Large documents are written to the search index in batches.
+- A data source sync interrupted by a stopped worker is released, so a new sync can start. Deleted
+  documents are no longer synchronized.
+- S3 objects whose names contain spaces or non-ASCII characters (for example Chinese) can be read, written
+  and deleted.
+- Connection tests whose timeout setting is not a number use the default timeout instead of failing.
+- Validation runs: retried questions show their new answer; failed questions can be retried once the run
+  has ended; a run stops when its Chat or Judge model is turned off; progress counts move after each
+  question.
+- Document chat test: a failed refresh keeps the answers on screen, opening the batch upload window during a
+  run does not stop it, and batch upload checks Top K and Top P before sending.
+- Model usage keeps every embedding request the provider answered, also when a later request fails.
+- "Waiting for manager review" and "Waiting for Owner review" notifications are resolved when the review
+  task is approved, rejected or reassigned.
 
 ### Dependencies
 

@@ -122,8 +122,16 @@ def _resolved_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress
     return list(dict.fromkeys(addresses))
 
 
+# CHG-520 SSRF520-001: shared address space (RFC 6598) is not "private" to Python, but it holds internal endpoints
+# such as some cloud metadata services (100.100.100.200).
+_SHARED_ADDRESS_SPACE = ipaddress.ip_network("100.64.0.0/10")
+
+
 def _address_is_blocked(address: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
-    return address.is_loopback or address.is_link_local or address.is_private or address.is_multicast or address.is_reserved or address.is_unspecified
+    if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
+        address = address.ipv4_mapped
+    return (address.is_loopback or address.is_link_local or address.is_private or address.is_multicast or address.is_reserved
+            or address.is_unspecified or (address.version == 4 and address in _SHARED_ADDRESS_SPACE))
 
 
 def _validate_http_status(status_code: int) -> None:

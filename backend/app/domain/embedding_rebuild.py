@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, desc, select
+from sqlalchemy import delete, desc, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -391,10 +391,11 @@ def _build_target(session: Session, run: ProjectEmbeddingRebuildRun, target: dic
              "document_id": document.id, "version_id": version.id}
     try:
         vectors, usage = request_embeddings(model, settings, texts, counter=contract.counter if contract else None, requests=requests)
-    except AppError:
+    finally:
+        # CHG-520 USE520-001 (D517-05): the provider has answered, so its usage is committed now; a later failure
+        # (index write, scope change) must not roll it back.
         record_build_requests(session, model, requests, **scope, metadata={"rebuild_run_id": str(run.id)})
         session.commit()
-        raise
     profile = _profile_for_vectors(session, model, version, vectors, chunks=chunks)
     values = [_new_chunk_values(chunk, text, model, profile.vector_dimension, contract) for chunk, text in zip(chunks, texts, strict=True)]
     views = [_View(chunk, **value) for chunk, value in zip(chunks, values, strict=True)]
@@ -417,8 +418,6 @@ def _build_target(session: Session, run: ProjectEmbeddingRebuildRun, target: dic
         result = LiveOpenSearchStagingIndexAdapter(settings, index_override=index).write_chunks(project=project, document=document,
             version=version_view, chunks=views, vectors=vectors, profile=profile)
         build.index_name = result.index_name
-    record_build_requests(session, model, requests, **scope,
-                          metadata={"rebuild_run_id": str(run.id), "embedding_build_id": str(build.id)})
     session.flush()
     return {"build_id": str(build.id), "profile_id": str(profile.id), "index": build.index_name or ""}
 
@@ -515,11 +514,13 @@ def _fail(session: Session, run: ProjectEmbeddingRebuildRun, code: str, settings
               summary={"rebuild_run_id": str(run.id), "error_code": run.error_code, "done_versions": run.done_versions,
                        "total_versions": run.total_versions, "restored_model_id": str(project.embedding_model_id) if project else None})
     session.flush()
+    remaining = []
     for row in new_indexes:
         try:
             _delete_version_documents(settings, row["index"], UUID(row["project_id"]), UUID(row["version_id"]))
         except AppError:
-            pass  # Unused documents in a new index are not searched; cleanup is retried by the recovery task.
+            remaining.append(row)  # Unused documents in a new index are not searched; recovery retries them.
+    run.checkpoint = {**run.checkpoint, "discard": remaining}
 
 
 # --- cleanup and recovery ----------------------------------------------------------------------------------------
@@ -567,8 +568,12 @@ def _delete_staging_index(settings: Settings, index: str, project_id: UUID, vers
     LiveOpenSearchStagingIndexAdapter(settings, index_override=index).delete_version(project_id=project_id, version_id=version_id)
 
 
+CLEANUP_RETRY_AFTER = timedelta(minutes=10)
+REQUEUE_AFTER = timedelta(minutes=10)
+
+
 def recover_embedding_rebuilds(session: Session, settings: Settings | None = None) -> int:
-    """Queue a run whose worker stopped, and retry unfinished cleanup of finished runs."""
+    """Queue a run whose worker stopped; settle queued runs that can no longer start (CHG-520 ARCH520-001)."""
     settings = settings or get_settings()
     now = datetime.now(UTC)
     stale = list(session.scalars(select(ProjectEmbeddingRebuildRun).where(ProjectEmbeddingRebuildRun.status == "running",
@@ -576,11 +581,70 @@ def recover_embedding_rebuilds(session: Session, settings: Settings | None = Non
     for run in stale:
         run.status, run.lease_token, run.lease_expires_at = "queued", None, None
         project = session.get(Project, run.project_id)
-        session.add(OutboxEvent(id=uuid4(), topic=TOPIC, aggregate_type="project_embedding_rebuild_run", aggregate_id=run.id,
-            project_id=run.project_id, project_generation=project.work_generation if project else None,
-            payload={"run_id": str(run.id), "project_id": str(run.project_id)}, status="pending", attempts=0,
-            available_at=now, created_at=now))
-    return len(stale)
+        _queue_event(session, run, project, now)
+    settled = 0
+    query = select(ProjectEmbeddingRebuildRun).where(ProjectEmbeddingRebuildRun.status == "queued")
+    if stale:
+        query = query.where(ProjectEmbeddingRebuildRun.id.not_in([run.id for run in stale]))
+    queued = list(session.scalars(query.order_by(ProjectEmbeddingRebuildRun.queued_at).with_for_update(skip_locked=True).limit(5)))
+    for run in queued:
+        project = session.get(Project, run.project_id)
+        if project is None or project.status != "active":
+            # Its event is cancelled for an archived project; without this the run would lock every Embedding change.
+            _fail(session, run, "project_archived", settings)
+            settled += 1
+        elif not _has_live_event(session, run.id, now):
+            _queue_event(session, run, project, now)  # The event was cancelled or its task was lost.
+            settled += 1
+    return len(stale) + settled
+
+
+def _queue_event(session: Session, run: ProjectEmbeddingRebuildRun, project: Project | None, now: datetime) -> None:
+    session.add(OutboxEvent(id=uuid4(), topic=TOPIC, aggregate_type="project_embedding_rebuild_run", aggregate_id=run.id,
+        project_id=run.project_id, project_generation=project.work_generation if project else None,
+        payload={"run_id": str(run.id), "project_id": str(run.project_id)}, status="pending", attempts=0,
+        available_at=now, created_at=now))
+
+
+def _has_live_event(session: Session, run_id: UUID, now: datetime) -> bool:
+    """An event still waits for dispatch, or was dispatched recently enough that its task may still start."""
+    return session.scalar(select(OutboxEvent.id).where(OutboxEvent.topic == TOPIC, OutboxEvent.aggregate_id == run_id,
+        (OutboxEvent.status.in_(("pending", "dispatching")))
+        | ((OutboxEvent.status == "dispatched") & (OutboxEvent.processed_at > now - REQUEUE_AFTER))).limit(1)) is not None
+
+
+def retry_rebuild_cleanup(factory, settings: Settings | None = None, *, limit: int = 5) -> int:
+    """CHG-520 REEMB520-002 (D511-07): retry deleting old vectors after a switch and new vectors after a failure."""
+    settings = settings or get_settings()
+    before = datetime.now(UTC) - CLEANUP_RETRY_AFTER
+    with factory() as session:
+        rows = session.execute(select(ProjectEmbeddingRebuildRun.id, ProjectEmbeddingRebuildRun.status, ProjectEmbeddingRebuildRun.checkpoint)
+            .where(ProjectEmbeddingRebuildRun.completed_at < before,
+                   ((ProjectEmbeddingRebuildRun.status == "succeeded")
+                    & (func.jsonb_array_length(ProjectEmbeddingRebuildRun.checkpoint["cleanup"]) > 0))
+                   | ((ProjectEmbeddingRebuildRun.status == "failed")
+                      & (func.jsonb_array_length(ProjectEmbeddingRebuildRun.checkpoint["discard"]) > 0)))
+            .order_by(ProjectEmbeddingRebuildRun.completed_at).limit(limit)).all()
+    for run_id, status, checkpoint in rows:
+        if status == "succeeded":
+            _cleanup_old(factory, run_id, list((checkpoint or {}).get("cleanup") or []), settings)
+        else:
+            _discard_new(factory, run_id, list((checkpoint or {}).get("discard") or []), settings)
+    return len(rows)
+
+
+def _discard_new(factory, run_id: UUID, rows: list[dict[str, str]], settings: Settings) -> None:
+    remaining = []
+    for row in rows:
+        try:
+            _delete_version_documents(settings, row["index"], UUID(row["project_id"]), UUID(row["version_id"]))
+        except AppError:
+            remaining.append(row)
+    with factory() as session:
+        run = session.scalar(select(ProjectEmbeddingRebuildRun).where(ProjectEmbeddingRebuildRun.id == run_id).with_for_update())
+        if run is not None:
+            run.checkpoint = {**(run.checkpoint or {}), "discard": remaining}
+            session.commit()
 
 
 def rebuild_running_projects(session: Session) -> set[UUID]:
