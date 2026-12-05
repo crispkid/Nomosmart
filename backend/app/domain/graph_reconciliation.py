@@ -1,6 +1,8 @@
 """Bounded Neo4j reconciliation. No embedding, indexing or publication actions."""
 from __future__ import annotations
 
+import threading
+import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from typing import Iterator
@@ -48,6 +50,48 @@ class GraphComparison:
                 "residue": {"unprotected_count": sum(not r["protected_reason"] for r in self.residues),
                             "protected_count": sum(bool(r["protected_reason"]) for r in self.residues),
                             "removed_nodes": self.cleanup.get("removed_nodes", 0)}}
+
+
+VERIFIED_GRAPH_TTL_SECONDS = 60.0
+
+
+class VerifiedGraphs:
+    """CHG-526 GRAPHVERIFY526-001: versions whose Neo4j graph matched their PostgreSQL projection recently.
+
+    Kept per process. The key includes the projection's source digest, so any PostgreSQL change is verified again at
+    once; only a change made in Neo4j alone waits until the entry is older than the TTL (D526-02, D526-04).
+    """
+
+    def __init__(self, ttl: float = VERIFIED_GRAPH_TTL_SECONDS, limit: int = 4096):
+        self.ttl, self.limit = ttl, limit
+        self._verified: dict[tuple[str, str], float] = {}
+        self._lock = threading.Lock()
+
+    @staticmethod
+    def _key(projection: GraphProjection) -> tuple[str, str]:
+        return str(projection.version_id), projection.source_digest
+
+    def fresh(self, projection: GraphProjection, *, now: float | None = None) -> bool:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            verified_at = self._verified.get(self._key(projection))
+        return verified_at is not None and now - verified_at < self.ttl
+
+    def remember(self, projection: GraphProjection, *, now: float | None = None) -> None:
+        now = time.monotonic() if now is None else now
+        with self._lock:
+            if len(self._verified) >= self.limit:
+                self._verified = {key: at for key, at in self._verified.items() if now - at < self.ttl}
+                if len(self._verified) >= self.limit:
+                    self._verified.clear()
+            self._verified[self._key(projection)] = now
+
+    def clear(self) -> None:
+        with self._lock:
+            self._verified.clear()
+
+
+VERIFIED_GRAPHS = VerifiedGraphs()
 
 
 def conflict() -> AppError:

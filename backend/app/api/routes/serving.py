@@ -2067,7 +2067,7 @@ def _read_neo4j_project_graph(project: Project, active_version_ids: set[UUID], n
     from neo4j.exceptions import Neo4jError, ServiceUnavailable, SessionExpired
     from app.core.config import get_settings
     from app.domain.graph_projection import build_graph_projection
-    from app.domain.graph_reconciliation import Neo4jProjectionStore
+    from app.domain.graph_reconciliation import VERIFIED_GRAPHS, Neo4jProjectionStore
 
     nodes: dict[str, ProjectGraphNode] = {}
     edges: dict[str, ProjectGraphEdge] = {}
@@ -2080,6 +2080,9 @@ def _read_neo4j_project_graph(project: Project, active_version_ids: set[UUID], n
         projection = build_graph_projection(session, project, document, version)
         if allow_preview and version.published_at is None:
             graph = projection.graph
+        elif version.published_at is not None and VERIFIED_GRAPHS.fresh(projection):
+            # CHG-526 GRAPHVERIFY526-001: matched Neo4j within the last 60 seconds; a match means the graphs are equal.
+            graph = projection.graph
         else:
             try:
                 actual = store.read(projection, source_session=session)  # CHG-525 GRAPHPERF525-001: the request's connection
@@ -2087,6 +2090,7 @@ def _read_neo4j_project_graph(project: Project, active_version_ids: set[UUID], n
                 raise AppError("graph_projection_not_ready", "Graph projection is not ready", status_code=503) from exc
             if version.published_at is None or not actual.matches(projection):
                 raise AppError("graph_projection_not_ready", "Graph projection is not ready", status_code=503)
+            VERIFIED_GRAPHS.remember(projection)
             graph = actual.graph
         ids = {node["id"]: f'tag:{node["id"]}' if node["type"] == "Tag" else node["id"] for node in graph["nodes"]}
         for node in graph["nodes"]:
