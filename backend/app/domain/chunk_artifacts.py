@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db.models import Chunk, Document, DocumentVersion, EmbeddingBuild, OutboxEvent, Project
 from app.domain.embeddings import embed_chunks, load_staging_embeddings
 from app.domain.extraction_pipeline import LiveOpenSearchStagingIndexAdapter, _graph_preview_artifact
@@ -193,7 +193,7 @@ def execute_chunk_artifact_reconciliation(session: Session, version_id: UUID, se
         if current is not None:
             _project, _document, current = lock_chunk_write_scope(session, current, allow_pending_attempt=True)
         if current is not None and current.lock_version == revision:
-            _mark_failed(session, current, revision, getattr(exc, "code", "chunk_artifact_reconciliation_failed"))
+            _mark_failed(session, current, revision, error_code(exc, "chunk_artifact_reconciliation_failed"))
             session.commit()
         raise
     session.flush()

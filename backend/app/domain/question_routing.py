@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from uuid import UUID
 
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db.models import AIModel
 
 PROMPT_VERSION = "reference-routing-v3"  # CHG-446: supersede intents; CHG-450: sub-questions
@@ -111,7 +111,7 @@ def classify_question(*, model: AIModel, question: str, documents: dict[str, UUI
         decision = _parse(answer_of(payload), {title: documents[title] for title in titles}, question, max_sub_questions)
     except (AppError, ValueError, TypeError, KeyError) as exc:
         record_question_routing_usage(model=model, source_channel=source_channel, status="failed",
-                                      error_code=getattr(exc, "code", "question_routing_invalid_answer"),
+                                      error_code=error_code(exc, "question_routing_invalid_answer"),
                                       latency_ms=int((perf_counter() - started) * 1000), project_id=project_id,
                                       actor_user_id=actor_user_id, prompt_version=PROMPT_VERSION)
         return RoutingDecision(status="failed")

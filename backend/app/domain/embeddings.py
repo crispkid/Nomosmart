@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
 from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_client, verify_tls_setting
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.domain.model_credentials import MODEL_CREDENTIAL_ERRORS, resolve_model_credential
 from app.db.models import AIModel, Chunk, DocumentVersion, EmbeddingBuild, EmbeddingBuildVector, EmbeddingProfile, Project
 from app.domain.model_usage import record_model_usage, record_query_embedding_usage, record_reconciliation_embedding_usage
@@ -107,7 +107,7 @@ def _embed_reconciliation_chunks(session, project, version, model, chunks, texts
     try:
         vectors, usage = request_embeddings(model, settings, texts, slices=slices, requests=requests, before_dispatch=before_dispatch)
     except Exception as exc:
-        code = getattr(exc, "code", UNKNOWN_CODE)
+        code = error_code(exc, UNKNOWN_CODE)
         unknown = code in {"embedding_adapter_unavailable", UNKNOWN_CODE}
         code = UNKNOWN_CODE if unknown else code
         attempted = dispatched
@@ -173,9 +173,12 @@ def _embed_reconciliation_chunks(session, project, version, model, chunks, texts
 
 def embed_content_chunks(
     session: Session, *, project: Project, version: DocumentVersion, chunks: list[Chunk],
-    reusable: dict[str, list[float]], settings: Settings,
+    reusable: dict[str, list[float]], settings: Settings, durable_usage: bool = False,
 ) -> EmbeddingBatch:
-    """Bind a complete new build, submitting only missing exact inputs."""
+    """Bind a complete new build, submitting only missing exact inputs.
+
+    CHG-520 USE520-001: with ``durable_usage`` the provider usage is committed on its own as soon as the provider
+    answers (success or failure); a failure then carries ``details["usage_recorded"] = True``."""
     model = _active_embedding_model(session, project, version)
     profile = session.get(EmbeddingProfile, version.embedding_profile_id) if version.embedding_profile_id else None
     texts = [resolve_embedding_retrieval_text(chunk, model=model, profile=profile) for chunk in chunks]
@@ -195,13 +198,15 @@ def embed_content_chunks(
         try:
             values, provider_usage = request_embeddings(model, settings, [texts[index] for index in missing],
                                                         counter=exact_counter, requests=requests)
-        except AppError:
-            record_build_requests(session, model, requests, **scope)
+        except AppError as exc:
+            record_build_requests(session, model, requests, **scope, independent=durable_usage)
+            if durable_usage:
+                exc.details["usage_recorded"] = True
             raise
         new_vectors = dict(zip(missing, values, strict=True))
         reuse_usage = dict(usage)
         usage.update(provider_usage)
-        record_build_requests(session, model, requests, **scope, base_usage=reuse_usage)
+        record_build_requests(session, model, requests, **scope, base_usage=reuse_usage, independent=durable_usage)
     vectors = [new_vectors[index] if index in new_vectors else reusable[key] for index, key in enumerate(keys)]
     profile = _profile_for_vectors(session, model, version, vectors, chunks=chunks)
     for chunk, value, retrieval in zip(chunks, vectors, texts, strict=True):
@@ -627,7 +632,7 @@ def request_embeddings(model: AIModel, settings: Settings, texts: list[str], *, 
             if any(not math.isfinite(value) for vector in values for value in vector):
                 raise AppError("embedding_response_invalid", "Embedding vectors contain invalid values", status_code=502)
         except Exception as exc:
-            request.error_code = getattr(exc, "code", None) or "embedding_request_failed"
+            request.error_code = error_code(exc, "embedding_request_failed")
             raise
         finally:
             request.latency_ms = max(0, int((perf_counter() - started) * 1000))
@@ -655,19 +660,28 @@ def embedding_request_event_id(attempt_event_id: UUID, index: int) -> UUID:
 
 def record_build_requests(session: Session, model: AIModel, requests: list[EmbeddingRequest], *, usage_purpose: str,
                           source_channel: str, project_id: UUID, document_id: UUID, version_id: UUID,
-                          metadata: dict[str, Any] | None = None, base_usage: dict[str, Any] | None = None) -> None:
+                          metadata: dict[str, Any] | None = None, base_usage: dict[str, Any] | None = None,
+                          independent: bool = False) -> None:
     """One usage event per provider request (EMB517-002). A build sent in one request records as before;
-    several requests add request_index and request_count to the event metadata."""
+    several requests add request_index and request_count to the event metadata.
+
+    CHG-520 USE520-001: ``independent`` commits each event in its own transaction (the caller's session is not
+    touched), for callers whose own work may still roll back after the provider has answered."""
+    from app.domain.model_usage import commit_model_usage
     count = len(requests)
     for index, request in enumerate(requests):
         failed = request.error_code is not None
         details = {} if count == 1 else {"request_index": index, "request_count": count}
-        record_model_usage(session, model=model, usage_purpose=usage_purpose, source_channel=source_channel,
-                           status="failed" if failed else "success", error_code=request.error_code,
-                           token_usage=None if failed else {**(base_usage or {}), **request.usage},
-                           latency_ms=request.latency_ms, project_id=project_id, document_id=document_id,
-                           document_version_id=version_id, chunk_count=request.size,
-                           vector_count=None if failed else request.size, metadata={**(metadata or {}), **details} or None)
+        values = dict(model=model, usage_purpose=usage_purpose, source_channel=source_channel,
+                      status="failed" if failed else "success", error_code=request.error_code,
+                      token_usage=None if failed else {**(base_usage or {}), **request.usage},
+                      latency_ms=request.latency_ms, project_id=project_id, document_id=document_id,
+                      document_version_id=version_id, chunk_count=request.size,
+                      vector_count=None if failed else request.size, metadata={**(metadata or {}), **details} or None)
+        if independent:
+            commit_model_usage(**values)
+        else:
+            record_model_usage(session, **values)
 
 
 def openai_embeddings_url(base_url: str) -> str:

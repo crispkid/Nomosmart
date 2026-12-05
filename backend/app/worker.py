@@ -13,7 +13,7 @@ from celery.signals import heartbeat_sent, worker_ready
 from sqlalchemy import or_, select
 
 from app.core.config import get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db.models import DataConnection, DataSyncRun, Document, DocumentVersion, IdentitySyncRun, OutboxEvent, PipelineRun, Project, ValidationRun
 from app.db.session import get_session_factory
 from app.domain.data_sync import execute_data_source_sync, queue_due_scheduled_data_syncs
@@ -26,7 +26,7 @@ from app.domain.file_processing_dispatch import (TOPIC as DOCUMENT_TOPIC, claim_
 from app.domain.graph_sync_jobs import GRAPH_SYNC_TOPIC, execute_graph_sync_job
 from app.domain.notifications import NOTIFICATION_TOPIC, execute_notification_event
 from app.domain.project_archival import ARCHIVE_CLEANUP_TOPIC, execute_project_archive_cleanup, recover_stale_project_archive_runs
-from app.domain.embedding_rebuild import TOPIC as EMBEDDING_REBUILD_TOPIC, execute_embedding_rebuild, rebuild_running_projects, recover_embedding_rebuilds
+from app.domain.embedding_rebuild import TOPIC as EMBEDDING_REBUILD_TOPIC, execute_embedding_rebuild, rebuild_running_projects, recover_embedding_rebuilds, retry_rebuild_cleanup
 from app.domain.public_api_retention import enforce_public_api_retention
 from app.domain.staging_retention import TOPIC as STAGING_RETENTION_TOPIC, execute_retention, recover_due_jobs
 from app.domain.validation_runner import execute_validation_run
@@ -217,7 +217,7 @@ def queue_scheduled_identity_sync() -> None:
                 requested_scope=effective_identity_sync_scope(session, settings),
             )
         except Exception as exc:
-            if getattr(exc, "code", None) == "identity_sync_already_running":
+            if error_code(exc, "") == "identity_sync_already_running":
                 return
             raise
 
@@ -484,6 +484,7 @@ def recover_embedding_rebuilds_task() -> None:
     factory = get_session_factory()
     with factory.begin() as session:
         recover_embedding_rebuilds(session, settings)
+    retry_rebuild_cleanup(factory, settings)  # CHG-520 REEMB520-002
 
 
 @celery_app.task(name="app.worker.run_chunk_artifact_reconciliation", acks_late=True, reject_on_worker_lost=True)
@@ -518,7 +519,7 @@ def run_project_chat_validation(run_id: str) -> None:
         except Exception as exc:
             # The failed unit of work may have left the session unusable.
             session.rollback()
-            add_audit(session, actor_user_id=None, action="worker.validation_run.failed", resource_type="validation_run", resource_id=UUID(run_id), result="failed", request_id=None, summary={"error_code": getattr(exc, "code", "validation_run_failed")})
+            add_audit(session, actor_user_id=None, action="worker.validation_run.failed", resource_type="validation_run", resource_id=UUID(run_id), result="failed", request_id=None, summary={"error_code": error_code(exc, "validation_run_failed")})
             session.commit()
             raise
 
@@ -530,8 +531,8 @@ def run_data_source_sync(run_id: str) -> None:
         run = session.get(DataSyncRun, UUID(run_id))
         connection = session.get(DataConnection, run.data_connection_id) if run is not None else None
         project = session.get(Project, connection.project_id) if connection is not None else None
-        if run is None or project is None:
-            return
+        if run is None or project is None or run.status not in ("queued", "running"):
+            return  # CHG-520 SYNC520-001: a run failed as lost (or finished) is never executed late.
         if project.status != "active" or run.project_generation != project.work_generation:
             run.status = "cancelled"
             run.completed_at = datetime.now(UTC)

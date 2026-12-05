@@ -16,6 +16,8 @@ type ProjectChatBatchUploadDialogProps = {
   confirmBatchUpload: () => Promise<void>;
   downloadQuestionTemplate: () => void;
   dropUploadFile: (event: DragEvent<HTMLLabelElement>) => void;
+  /** CHG-520 VAL520-006: the K / P fields hold an invalid value; the upload waits until they are fixed. */
+  retrievalInvalid?: boolean;
   retryFailedValidationItems: () => Promise<void>;
   scopeIds: string[];
   selectUploadFile: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
@@ -29,7 +31,7 @@ type ProjectChatBatchUploadDialogProps = {
 };
 
 /** CSV batch validation upload dialog (OPT424-038). */
-export function ProjectChatBatchUploadDialog({ activeValidationRun, batchCompletedCount, canRetryFailedValidation, confirmBatchUpload, downloadQuestionTemplate, dropUploadFile, retryFailedValidationItems, scopeIds, selectUploadFile, setUploadDragging, setUploadOpen, uploadDragging, uploadError, uploadFileName, uploadQuestions, validationFinished }: ProjectChatBatchUploadDialogProps) {
+export function ProjectChatBatchUploadDialog({ activeValidationRun, batchCompletedCount, canRetryFailedValidation, confirmBatchUpload, downloadQuestionTemplate, dropUploadFile, retrievalInvalid = false, retryFailedValidationItems, scopeIds, selectUploadFile, setUploadDragging, setUploadOpen, uploadDragging, uploadError, uploadFileName, uploadQuestions, validationFinished }: ProjectChatBatchUploadDialogProps) {
   const { t, format, localize } = useI18n();
   return (
     <Modal onEscape={() => setUploadOpen(false)} aria-labelledby="project-batch-upload-title" className="modal-panel chat-small-modal batch-chat-modal">
@@ -60,6 +62,7 @@ export function ProjectChatBatchUploadDialog({ activeValidationRun, batchComplet
             </label>
             {uploadFileName ? <div className="batch-file-status"><FileText size={17} /><span><strong>{uploadFileName}</strong><small>{uploadError ? localize(uploadError) : format("projectChatValidQuestionCount", { questions: uploadQuestions.length, documents: scopeIds.length })}</small></span></div> : null}
             {uploadError ? <FeedbackMessage tone="error">{localize(uploadError)}</FeedbackMessage> : null}
+            {retrievalInvalid ? <FeedbackMessage tone="error">{t("chatRetrievalInvalid")}</FeedbackMessage> : null}
             {uploadQuestions.some((question) => question.conversation_key) ? <p className="batch-scenario-preview">{(() => { const preview = scenarioPreview(uploadQuestions); return format("validationScenarioPreview", { singles: preview.singles, scenarios: preview.scenarios.length, turns: preview.scenarios.reduce((sum, item) => sum + item.turns, 0) }); })()}</p> : null}
             {uploadQuestions.length ? <ol className="batch-question-preview">{uploadQuestions.slice(0, 3).map((value, index) => <li key={`${value.question}-${index}`}>{value.question}</li>)}{uploadQuestions.length > 3 ? <li>{format("projectChatMoreQuestions", { count: uploadQuestions.length - 3 })}</li> : null}</ol> : null}
           </div>
@@ -67,7 +70,7 @@ export function ProjectChatBatchUploadDialog({ activeValidationRun, batchComplet
         <div className="modal-actions">
           <button className="action-button secondary" onClick={() => setUploadOpen(false)} type="button">{validationFinished ? t("close") : t("cancel")}</button>
           {canRetryFailedValidation ? <button className="action-button secondary" onClick={() => { void retryFailedValidationItems(); }} type="button">{t("projectChatRetryFailedQuestions")}</button> : null}
-          {!activeValidationRun && !validationFinished ? <button className="action-button" disabled={!uploadQuestions.length || Boolean(uploadError)} onClick={confirmBatchUpload} type="button">{t("confirmUpload")}</button> : null}
+          {!activeValidationRun && !validationFinished ? <button className="action-button" disabled={!uploadQuestions.length || Boolean(uploadError) || retrievalInvalid} onClick={confirmBatchUpload} type="button">{t("confirmUpload")}</button> : null}
         </div>
       </Modal>
   );

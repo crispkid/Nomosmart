@@ -70,6 +70,8 @@
   `podAnnotations`、`affinity` 套用到應用程式 Deployment 與 Job。若這些值原本只想用在部分工作負載，升級前請先檢查。
 - **API。** 文件與版本回應不再包含 `storage_bucket`、`storage_key`。新增驗證執行的進度檢視與題目讀取端點；
   既有讀取方式不變。
+- **位於 `100.64.0.0/10` 的 HTTP 資料來源。** 這個範圍（部分 VPN 與電信 NAT 會使用）的 HTTP 資料來源，現在和其他私有位址一樣會被拒絕。
+  若來源必須留在這個範圍，請在升級前把範圍加到 `HTTP_SOURCE_ALLOWED_CIDRS`，或把主機加到 `HTTP_SOURCE_ALLOWED_HOSTS`。
 
 ### 升級到 0.6.0（從 0.5.2）
 
