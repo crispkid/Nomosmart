@@ -65,6 +65,14 @@ and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
 
+### Upgrading to 0.6.2 (from 0.6.1)
+
+- **Emergency account name.** Compose, the application default and the installation package now use one
+  emergency account name, `nomosmart-emergency` (Compose used `emergency-admin` before). A Compose deployment
+  that relied on the old default and wants to keep it sets `AUTH_EMERGENCY_USERNAME=emergency-admin` in
+  `deploy/docker/nomosmart.env`. The installation handoff no longer prints a temporary emergency password; the
+  emergency account is still activated only through the deployment CLI.
+
 ### Upgrading to 0.6.1 (from 0.6.0)
 
 - No database migration; the migration target stays 074 (checksum `211231438`).

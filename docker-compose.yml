@@ -117,7 +117,7 @@ x-backend-environment: &backend_environment
   # activated encrypted DB secrets; bootstrap below overrides these two paths.
   DIRECTORY_BIND_PASSWORD_FILE: ""
   OIDC_CLIENT_SECRET_FILE: ""
-  AUTH_EMERGENCY_USERNAME: ${AUTH_EMERGENCY_USERNAME:-emergency-admin}
+  AUTH_EMERGENCY_USERNAME: ${AUTH_EMERGENCY_USERNAME:-nomosmart-emergency}
   BREAK_GLASS_RUNBOOK_URI: ${BREAK_GLASS_RUNBOOK_URI:-}
   BREAK_GLASS_ALERTING_EVIDENCE: ${BREAK_GLASS_ALERTING_EVIDENCE:-}
   IDENTITY_SYNC_TIMEZONE: ${IDENTITY_SYNC_TIMEZONE:-Asia/Taipei}
