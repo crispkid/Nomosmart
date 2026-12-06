@@ -33,6 +33,9 @@ image digests and known limitations.
   HA is on, each component keeps its own HA affinity.
 - The validation page reads a running batch through the progress view and reloads only the questions whose
   status changed.
+- Answering a question reads less data: search results carry only the identifiers of the matching chunks,
+  only those chunks are loaded, and a question on a document in review checks the document's search data once.
+  Answers and citations are unchanged.
 - The emergency access status in System Management → Identity shows the alert route evidence as configured
   only when `BREAK_GLASS_ALERTING_EVIDENCE` names an alert route. When it is empty or still a `CHANGE_ME`
   placeholder, the status shows that action is needed.

@@ -41,7 +41,8 @@ def lock_chunk_write_scope(session: Session, version: DocumentVersion, *, allow_
     return project, document, current
 
 
-def chunk_artifact_state(version: DocumentVersion, active_chunk_count: int, *, session: Session) -> tuple[str, bool, str | None]:
+def chunk_artifact_state(version: DocumentVersion, active_chunk_count: int, *, session: Session,
+                         chunks: list[Chunk] | None = None) -> tuple[str, bool, str | None]:
     stop_code = attempt_stop_code(version)
     if stop_code:
         reason = attempt_block_reason(version)
@@ -64,7 +65,8 @@ def chunk_artifact_state(version: DocumentVersion, active_chunk_count: int, *, s
         return "failed", False, "retrieval_scope_denied"
     try:
         with session.no_autoflush:
-            chunks = _active_chunks(session, version.id)
+            if chunks is None:
+                chunks = _active_chunks(session, version.id)
             batch = load_staging_embeddings(session, project=project, version=version, chunks=chunks)
             LiveOpenSearchStagingIndexAdapter(get_settings()).verify_existing_chunks(
                 project=project, document=document, version=version, chunks=chunks, vectors=batch.vectors, profile=batch.profile)
@@ -74,12 +76,36 @@ def chunk_artifact_state(version: DocumentVersion, active_chunk_count: int, *, s
 
 
 def require_ready_chunk_artifacts(session: Session, version: DocumentVersion) -> None:
-    count = len(_active_chunks(session, version.id))
-    status, allowed, reason = chunk_artifact_state(version, count, session=session)
+    # CHG-523 RETLOAD523-003: the active chunks are read once per verification.
+    chunks = _active_chunks(session, version.id)
+    count = len(chunks)
+    status, allowed, reason = chunk_artifact_state(version, count, session=session, chunks=chunks)
     if count == 0:
         raise AppError("chunks_required", "At least one active chunk is required", status_code=409)
     if not allowed:
         raise AppError("chunk_artifacts_not_ready", "Chunk artifacts are not ready", status_code=409, details={"status": status, "reason_code": reason})
+    _remember_verified(session, version)
+
+
+_VERIFIED_KEY = "chunk_artifacts_verified"
+
+
+def _remember_verified(session: Session, version: DocumentVersion) -> None:
+    """CHG-523 D523-03: remember a successful verification for the current database transaction only."""
+    transaction = session.get_transaction()
+    record = session.info.get(_VERIFIED_KEY)
+    if record is None or record[0] is not transaction:
+        record = (transaction, {})
+        session.info[_VERIFIED_KEY] = record
+    record[1][version.id] = version.lock_version
+
+
+def chunk_artifacts_verified(session: Session, version: DocumentVersion) -> bool:
+    """True when this transaction already verified this version at its current lock_version."""
+    record = session.info.get(_VERIFIED_KEY)
+    transaction = session.get_transaction()
+    return (record is not None and transaction is not None and record[0] is transaction
+            and record[1].get(version.id) == version.lock_version)
 
 
 def queue_chunk_artifact_reconciliation(session: Session, version: DocumentVersion, *, actor_user_id: UUID | None) -> OutboxEvent:
