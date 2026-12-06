@@ -41,8 +41,8 @@ type RoleDeps = {
   roleNames: MutableRefObject<Map<string, string>>;
   systemReadStates: MutableRefObject<Record<string, SystemReadState>>;
   systemReadScope: string;
-  readSystemSection: <T>(section: string, read: () => Promise<T>, apply: (value: T) => void, outerCurrent?: () => boolean) => Promise<boolean>;
-  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean>;
+  readSystemSection: <T>(section: string, read: () => Promise<T>, apply: (value: T) => void, outerCurrent?: () => boolean) => Promise<boolean | null>;
+  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean | null>;
   renderSectionReadNotice: (section: string, title?: string, announce?: boolean) => ReactNode;
   runModalMutation: <T>(write: (accepted: () => void, current: () => boolean) => Promise<T>, apply: (result: T, current: () => boolean) => void | Promise<void>, title?: TranslationKey) => Promise<void>;
   runQuickMutation: (target: QuickMutationTarget, write: () => Promise<unknown>, refresh: (current: () => boolean) => Promise<void>) => Promise<void>;
@@ -149,7 +149,7 @@ export function createRoleActions(state: RoleState, deps: RoleDeps) {
   async function refreshRolesAndMappings(current: () => boolean = () => true) {
     const { reloadSystemSection } = deps;
     const results = await Promise.all(["roles", "groups", "mappings"].map(section => reloadSystemSection(section, current)));
-    if (current() && results.some(value => !value)) throw new Error("System read could not be confirmed");
+    if (current() && results.includes(false)) throw new Error("System read could not be confirmed");
   }
 
   async function submitRole(formData: FormData) {

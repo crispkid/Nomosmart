@@ -28,7 +28,7 @@ type ModelDeps = {
   modal: ModalState | null;
   notify: (message: FeedbackNotice, toast?: boolean) => void;
   refreshModelTable: () => Promise<void>;
-  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean>;
+  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean | null>;
   runModalMutation: <T>(write: (accepted: () => void, current: () => boolean) => Promise<T>, apply: (result: T, current: () => boolean) => void | Promise<void>, title?: TranslationKey) => Promise<void>;
   runQuickMutation: (target: QuickMutationTarget, write: () => Promise<unknown>, refresh: (current: () => boolean) => Promise<void>) => Promise<void>;
   setLiveModels: Dispatch<SetStateAction<ModelRow[]>>;
@@ -94,7 +94,7 @@ export function createModelActions(state: ModelState, deps: ModelDeps) {
   async function refreshModels(current: () => boolean = () => true) {
     const { refreshModelTable, reloadSystemSection } = deps;
     const success = await reloadSystemSection("models", current);
-    if (current() && !success) throw new Error("System read could not be confirmed");
+    if (current() && success === false) throw new Error("System read could not be confirmed");
     if (current()) await refreshModelTable();
   }
 
