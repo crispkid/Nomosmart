@@ -7,16 +7,21 @@ from sqlalchemy.orm import Session
 from app.db.models import Chunk, Document, DocumentVersion, User
 
 
-def document_summary_metadata(session: Session, project_id: UUID, document_ids: list[UUID]) -> dict:
+def document_summary_metadata(session: Session, project_id: UUID, document_ids: list[UUID], *,
+                              versions: list[DocumentVersion] | None = None, documents: list[Document] | None = None) -> dict:
+    """`versions` and `documents`, when given, are the project's rows for `document_ids` already read by the caller
+    (CHG-524 QBATCH524-002); otherwise they are read here."""
     if not document_ids:
         return {"versions": {}, "creators": {}}
-    versions = list(session.scalars(select(DocumentVersion).where(
-        DocumentVersion.project_id == project_id, DocumentVersion.document_id.in_(document_ids))))
+    if versions is None:
+        versions = list(session.scalars(select(DocumentVersion).where(
+            DocumentVersion.project_id == project_id, DocumentVersion.document_id.in_(document_ids))))
     ids = [version.id for version in versions]
     counts = dict(session.execute(select(Chunk.document_version_id, func.count(Chunk.id)).where(
         Chunk.project_id == project_id, Chunk.document_version_id.in_(ids), Chunk.status == "active"
     ).group_by(Chunk.document_version_id)).all()) if ids else {}
-    documents = list(session.scalars(select(Document).where(Document.project_id == project_id, Document.id.in_(document_ids))))
+    if documents is None:
+        documents = list(session.scalars(select(Document).where(Document.project_id == project_id, Document.id.in_(document_ids))))
     by_document = {item.id: item for item in documents}
     creators = {}
     for version in versions:

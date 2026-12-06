@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
-from datetime import datetime
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 from pathlib import PurePath
 from typing import Any, Literal
 from uuid import UUID
@@ -29,6 +30,7 @@ from app.api.schemas import (
     ApprovalFilterOptionPage,
     DocumentSummary,
     DocumentVersionSummary,
+    KnowledgeTagResponse,
     OriginalFileViewerMetadata,
     PublishResult,
     PublishVersionPayload,
@@ -42,7 +44,7 @@ from app.core.errors import AppError
 from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
 from app.db.models import ActiveVersionManifest, ApprovalEvidenceManifest, ApprovalRequest, ApprovalTask, ChatRecord, Chunk, Document, DocumentVersion, IdempotencyKey, Project, ProjectOwner, ReviewRecord, User
 from app.db.session import get_db
-from app.domain.tag_details import chunk_tag_details as _chunk_tag_details, document_tag_details as _document_tag_details
+from app.domain.tag_details import chunk_tag_details_map as _chunk_tag_details_map, document_tag_details as _document_tag_details
 from app.domain.public_api_controls import begin_idempotent_operation, complete_idempotent_operation
 from app.domain.markdown_artifacts import normalize_source_mappings, resolve_markdown_artifact
 from app.domain.review_publish import LiveNeo4jGraphSyncAdapter, LiveOpenSearchPublishedAdapter, approve_task, publish_version, reject_task, switch_active_version
@@ -156,17 +158,24 @@ def approval_filter_options(
 
 @router.get("/approvals/summary", response_model=ApprovalSummary)
 def approval_summary(context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ApprovalSummary:
-    pending = _pending_query(session, context)
-    pending_rows = list(session.scalars(pending))
+    # CHG-524 QBATCH524-005: count the pending queue in the database instead of loading every task.
+    pending = _pending_query(session, context).subquery()
+    overdue_limit = datetime.now(UTC) - timedelta(hours=_insights.PENDING_OVERDUE_HOURS)
+    pending_total, pending_manager, pending_owner, pending_overdue = session.execute(select(
+        func.count(),
+        func.count().filter(pending.c.review_stage == "manager_review"),
+        func.count().filter(pending.c.review_stage == "owner_review"),
+        func.count().filter(pending.c.submitted_at <= overdue_limit),
+    ).select_from(pending)).one()
     my_submissions = session.scalar(select(func.count()).select_from(ApprovalRequest).join(Project, Project.id == ApprovalRequest.project_id).where(Project.status == "active", ApprovalRequest.submitter_id == context.user_id, ApprovalRequest.status.in_(("pending_manager_review", "pending_owner_review", "approved")))) or 0
     completed, average_wait = _insights.my_recent_decisions(session, context.user_id)
     return ApprovalSummary(
-        pending_total=len(pending_rows),
-        pending_manager_review=sum(1 for task in pending_rows if task.review_stage == "manager_review"),
-        pending_owner_review=sum(1 for task in pending_rows if task.review_stage == "owner_review"),
+        pending_total=pending_total,
+        pending_manager_review=pending_manager,
+        pending_owner_review=pending_owner,
         my_submissions=my_submissions,
         # CHG-495 UIRD-API-001/003
-        pending_overdue=_insights.overdue_count(pending_rows),
+        pending_overdue=pending_overdue,
         pending_overdue_hours=_insights.PENDING_OVERDUE_HOURS,
         completed_last_7_days=completed,
         average_wait_seconds=average_wait,
@@ -461,7 +470,8 @@ def pending_publish_versions_page(
 @router.get("/approval-requests", response_model=list[ApprovalRequestResponse])
 def list_approval_requests(context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> list[ApprovalRequestResponse]:
     requests = list(session.scalars(select(ApprovalRequest).join(Project, Project.id == ApprovalRequest.project_id).where(Project.status == "active", approval_request_read_predicate(session, context)).order_by(ApprovalRequest.submitted_at.desc()).limit(100)))
-    return [_approval_request_response(session, request) for request in requests]
+    lookup = _related_lookup(session, requests)
+    return [_approval_request_response(session, request, lookup) for request in requests]
 
 
 @router.get("/approval-requests/{approval_request_id}", response_model=ApprovalRequestResponse)
@@ -767,12 +777,26 @@ def _pending_query(session: Session, context: IdentityContext):
     )
 
 
-def _approval_task_response(session: Session, task: ApprovalTask) -> ApprovalTaskResponse:
-    project = session.get(Project, task.project_id)
-    document = session.get(Document, task.document_id)
-    version = session.get(DocumentVersion, task.document_version_id)
-    submitter = session.get(User, task.submitter_id)
-    approval_request = session.get(ApprovalRequest, task.approval_request_id)
+_RELATED_ROWS = ((Project, "project_id"), (Document, "document_id"), (DocumentVersion, "document_version_id"),
+                 (User, "submitter_id"), (ApprovalRequest, "approval_request_id"))
+
+
+def _related_lookup(session: Session, rows) -> Callable[[type, UUID | None], Any]:
+    """The projects, documents, versions, submitters and requests of a list, one query per table (CHG-524 QBATCH524-003)."""
+    loaded: dict[type, dict[UUID, Any]] = {}
+    for model, attribute in _RELATED_ROWS:
+        ids = {value for row in rows if (value := getattr(row, attribute, None)) is not None}
+        loaded[model] = {item.id: item for item in session.scalars(select(model).where(model.id.in_(ids)))} if ids else {}
+    return lambda model, key: loaded[model].get(key)
+
+
+def _approval_task_response(session: Session, task: ApprovalTask, lookup: Callable[[type, UUID | None], Any] | None = None) -> ApprovalTaskResponse:
+    get = lookup or session.get
+    project = get(Project, task.project_id)
+    document = get(Document, task.document_id)
+    version = get(DocumentVersion, task.document_version_id)
+    submitter = get(User, task.submitter_id)
+    approval_request = get(ApprovalRequest, task.approval_request_id)
     return ApprovalTaskResponse(
         id=task.id,
         approval_request_id=task.approval_request_id,
@@ -802,11 +826,12 @@ def _approval_task_response(session: Session, task: ApprovalTask) -> ApprovalTas
     )
 
 
-def _approval_request_response(session: Session, request: ApprovalRequest) -> ApprovalRequestResponse:
-    project = session.get(Project, request.project_id)
-    document = session.get(Document, request.document_id)
-    version = session.get(DocumentVersion, request.document_version_id)
-    submitter = session.get(User, request.submitter_id)
+def _approval_request_response(session: Session, request: ApprovalRequest, lookup: Callable[[type, UUID | None], Any] | None = None) -> ApprovalRequestResponse:
+    get = lookup or session.get
+    project = get(Project, request.project_id)
+    document = get(Document, request.document_id)
+    version = get(DocumentVersion, request.document_version_id)
+    submitter = get(User, request.submitter_id)
     return ApprovalRequestResponse(
         id=request.id,
         project_id=request.project_id,
@@ -937,7 +962,8 @@ def _task_page(
             namespace=namespace,
             payload={"filter": filter_hash, "submitted_at": last.submitted_at.isoformat(), "id": str(last.id)},
         )
-    items = [_approval_task_response(session, row) for row in rows]
+    lookup = _related_lookup(session, rows)
+    items = [_approval_task_response(session, row, lookup) for row in rows]
     if with_due:
         items = [item.model_copy(update={"due_at": _insights.due_at(item.submitted_at)}) for item in items]
     return ApprovalTaskPage(items=items, next_cursor=next_cursor, has_more=has_more)
@@ -1022,7 +1048,8 @@ def _request_page(
             namespace="approval-my-submissions",
             payload={"filter": filter_hash, "submitted_at": last.submitted_at.isoformat(), "id": str(last.id)},
         )
-    return ApprovalRequestPage(items=[_approval_request_response(session, row) for row in rows], next_cursor=next_cursor, has_more=has_more)
+    lookup = _related_lookup(session, rows)
+    return ApprovalRequestPage(items=[_approval_request_response(session, row, lookup) for row in rows], next_cursor=next_cursor, has_more=has_more)
 
 
 def _pending_publish_response(
@@ -1146,10 +1173,8 @@ def _approval_chunk_evidence(session: Session, version_id: UUID) -> list[Approva
     rows = list(session.scalars(select(Chunk).where(Chunk.document_version_id == version_id, Chunk.status == "active").order_by(Chunk.chunk_index)))
     if not rows:
         return []
-    return [
-        _chunk_evidence(session, row)
-        for row in rows
-    ]
+    tags = _chunk_tag_details_map(session, [row.id for row in rows])
+    return [_chunk_evidence(row, tags[row.id]) for row in rows]
 
 
 def _manifest_chunk_evidence(manifest: dict[str, Any]) -> list[ApprovalChunkEvidence]:
@@ -1255,8 +1280,7 @@ def _original_file_metadata(project_id: UUID, document_id: UUID, version: Docume
     )
 
 
-def _chunk_evidence(session: Session, chunk: Chunk) -> ApprovalChunkEvidence:
-    tag_details = _chunk_tag_details(session, chunk.id)
+def _chunk_evidence(chunk: Chunk, tag_details: list[KnowledgeTagResponse]) -> ApprovalChunkEvidence:
     return ApprovalChunkEvidence(
         id=chunk.id,
         chunk_index=chunk.chunk_index,
