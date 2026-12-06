@@ -776,6 +776,8 @@
   "reportLiveLoading": "正在讀取報表…",
   "reportLiveDataHelp": "頁首統計、專案排行、主題明細與 CSV 下載，都只包含目前角色與專案權限範圍內的資料。",
   "reportLiveLoadingHelp": "正在讀取權限範圍內的報表…",
+  "reportLiveFailed": "報表暫時無法顯示",
+  "reportLiveFailedHelp": "上次查詢沒有完成，請查看下方訊息後重新查詢。",
   "reportFilterLabel": "報表篩選",
   "reportDateFrom": "起日",
   "reportDateTo": "迄日",

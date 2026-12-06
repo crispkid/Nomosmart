@@ -38,7 +38,7 @@ type IdentityDeps = {
   t: (key: TranslationKey) => string;
   errorMessage: (error: ApiError | Error | null) => string;
   refreshRolesAndMappings: (current?: () => boolean) => Promise<void>;
-  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean>;
+  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean | null>;
   sectionReady: (section: string) => boolean;
 };
 
@@ -77,7 +77,7 @@ export function createIdentityActions(state: IdentityState, deps: IdentityDeps) 
     const { refreshRolesAndMappings, reloadSystemSection } = deps;
     const success = await reloadSystemSection("users");
     await refreshRolesAndMappings();
-    if (!success) throw new Error("System read could not be confirmed");
+    if (success === false) throw new Error("System read could not be confirmed");
   }
 
   async function runIdentitySync() {

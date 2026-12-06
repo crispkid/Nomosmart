@@ -145,7 +145,7 @@ function ProjectImportPage() {
     }));
     return { hydrated, models, uploadConfig };
   }, [apiFetch, params.id, t]);
-  const documentsRead = useReadResource(readDocuments, params.id, true, {
+  const documentsRead = useReadResource(readDocuments, params.id, projectAccessState !== "denied", {
     onData: ({ hydrated, models, uploadConfig }) => {
       replaceLiveDocuments(hydrated);
       setOcrModels(models.filter((model) => model.is_active));
@@ -484,7 +484,9 @@ function ProjectImportPage() {
   const projectTitle = project?.name ?? t("projectImportFallbackProjectTitle");
   // CHG-514 PROLE514-004: the graph and chat tabs follow the member's role template (older servers omit the chat key).
   const canViewGraph = project?.capabilities?.can_view_graph !== false;
-  const canChatTest = project?.capabilities?.can_chat_test !== false;
+  // FIX532-002: a project the backend refuses (403 project_scope_denied, or 401) shows only the permission state.
+  const projectDenied = projectAccess === "denied";
+  const canChatTest = !projectDenied && project?.capabilities?.can_chat_test !== false;
   const visibleTabs = projectTabs.filter((tab) => (tab !== "members" || canManageProjectPermissions) && (tab !== "graph" || canViewGraph) && (tab !== "chat" || canChatTest));
   const loadingCount = documentLoadState === "loading" ? "…" : null;
   const ownerNames = projectReady ? (project?.owners ?? []).map((owner) => owner.display_name).filter(Boolean) : [];
@@ -506,7 +508,7 @@ function ProjectImportPage() {
         {canChatTest ? <Link className="action-button" href={tabHref("chat")} scroll={false}><MessageSquareText size={16} /> {t("projectStartChat")}</Link> : null}
       </div>}
     >
-      <div className="project-import-page">
+      <div className="project-import-page">{projectDenied ? <ForbiddenState /> : <>
       <nav aria-label={t("projectTabsLabel")} className="ws-tabs project-tabs">
         {visibleTabs.map((tab) => <Link aria-current={activeTab === tab ? "page" : undefined} className="ws-tab" href={tabHref(tab)} key={tab} scroll={false}>
           {t(projectTabLabels[tab])}
@@ -609,7 +611,7 @@ function ProjectImportPage() {
         : <ForbiddenState description={t("projectImportPermissionOwnerOnly")} />) : null}
       {activeTab === "settings" ? (projectReady && project ? <ProjectSettingsPanel apiFetch={apiFetch} format={format} key={project.id} locale={locale} onSaved={setProject} project={project} t={t} />
         : <div className="empty-state compact" role="status"><Clock3 size={24} /><p>{t("loadingData")}</p></div>) : null}
-      </div>
+      </>}</div>
 
 
       {uploadModalOpen ? <UploadFilesModal canSubmit={canUpload} onObservationEnd={releaseModalObservation} initialFiles={initialUploadFiles} maxUploadBytes={maxUploadSizeMb * 1024 * 1024} ocrModels={ocrModels} onClose={closeUploadModal} onCreate={addUploadedDocuments} onRetryPipeline={retryUploadModalPipeline} onUploadFiles={uploadLiveDocuments} onCheckDuplicates={checkDuplicates} /> : null}

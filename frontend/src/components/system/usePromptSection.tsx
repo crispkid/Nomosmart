@@ -29,7 +29,7 @@ type PromptDeps = {
   promptGuard: OperationGuard["guard"];
   promptOperation: OperationGuard["state"];
   promptBlocked: boolean;
-  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean>;
+  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean | null>;
   setReadState: (section: string, state: SystemReadState) => void;
   systemReadScope: string;
   systemReadVersions: MutableRefObject<Record<string, number>>;
@@ -68,7 +68,7 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
   async function refreshPrompts(current: () => boolean = () => true) {
     const { reloadSystemSection } = deps;
     const success = await reloadSystemSection("prompts", current);
-    if (current() && !success) throw new Error("System read could not be confirmed");
+    if (current() && success === false) throw new Error("System read could not be confirmed");
   }
 
   function requestPromptLeave(action: () => void) {
