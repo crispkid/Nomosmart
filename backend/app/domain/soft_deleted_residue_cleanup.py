@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import Text, cast, delete, or_, select, text
 
 from app.core.config import get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db import models as m
 from app.domain.content_pipeline_evidence import BODY_KEYS, DERIVED_BODY_STEPS
 from app.domain.content_update_cleanup import delete_retired_index, require_unprotected_version, verify_committed_candidate
@@ -324,12 +324,12 @@ def inspect_cleanup(session, settings, scope, context):
 
 
 def require_empty_candidate_graph(settings, version_id):
-    from app.core.config import create_neo4j_driver
-    with create_neo4j_driver(settings) as driver:
-        with driver.session(database=settings.neo4j_database, default_access_mode="READ") as graph:
-            count = graph.run("MATCH (n) WHERE n.document_version_id=$v OR n.id=$v RETURN count(n) AS n", v=str(version_id)).single()["n"]
-            if count:
-                reject("soft_residue_graph_reference")
+    from app.core.config import shared_neo4j_driver
+    # CHG-525 GRAPHPERF525-003: reuse the process-wide driver.
+    with shared_neo4j_driver(settings).session(database=settings.neo4j_database, default_access_mode="READ") as graph:
+        count = graph.run("MATCH (n) WHERE n.document_version_id=$v OR n.id=$v RETURN count(n) AS n", v=str(version_id)).single()["n"]
+        if count:
+            reject("soft_residue_graph_reference")
 
 
 def _save(session, version, run):
@@ -543,7 +543,7 @@ def execute_cleanup(session, settings, scope, context, *, run_id, manifest_sha25
         current = (version.chunk_strategy or {}).get(KEY) if version else None
         if current and current.get("run_id") == str(run_id) and current.get("claim_token") == token:
             current = json.loads(json.dumps(current))
-            current.update(state="partial_unknown", error_code=getattr(error, "code", "soft_residue_execution_failed"),
+            current.update(state="partial_unknown", error_code=error_code(error, "soft_residue_execution_failed"),
                 claim_token=None, lease_expires_at=None, updated_at=datetime.now(UTC).isoformat())
             _save(session, version, current)
             add_audit(session, actor_user_id=context.user_id, action="document.soft_residue.failed", resource_type="document",

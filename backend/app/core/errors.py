@@ -32,6 +32,15 @@ class AppError(Exception):
         self.details = details or {}
 
 
+def error_code(exc: BaseException, default: str) -> str:
+    """The business error code of an exception: an AppError's code, otherwise the caller's default.
+
+    CHG-520 ERR520-001: other exceptions may carry an unrelated `.code` (SQLAlchemy "gkpj", an HTTP status),
+    which must never be stored or shown as a NomoSmart error code.
+    """
+    return exc.code if isinstance(exc, AppError) else default
+
+
 def unhandled_error_response(request: Request) -> JSONResponse:
     """A pre-response failure must never expose a server exception or SQL."""
     request_id = getattr(request.state, "request_id", "unknown")

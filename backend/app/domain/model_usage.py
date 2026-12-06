@@ -147,6 +147,13 @@ def _commit_usage_event(expected: AIModelUsageEvent, *, session_factory: session
         ) from None
 
 
+
+def commit_model_usage(*, session_factory: sessionmaker[Session] | None = None, **values: Any) -> AIModelUsageEvent:
+    """CHG-520 USE520-001 (D517-05): commit one provider attempt in its own transaction, so a later rollback of the
+    caller's work cannot remove a call that was already paid for. Only committed parent rows may be referenced."""
+    return _commit_usage_event(_build_model_usage_event(**values), session_factory=session_factory,
+                               conflict_code="model_usage_identity_conflict")
+
 PRICING_KEYS = (
     "input_cost_per_million_tokens",
     "output_cost_per_million_tokens",

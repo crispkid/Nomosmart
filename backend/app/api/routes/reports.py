@@ -556,10 +556,15 @@ def _scope_project_count(session: Session, project_ids: set[UUID] | None) -> int
 
 def _summary_metrics(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None) -> list[ReportMetricCard]:
     original_from, original_to = date_from, date_to
-    chat_count = _count_chats(session, project_ids, date_from, date_to)
+    # CHG-524 QBATCH524-006: the full-range chat figures in one query.
+    chat_count, citation_count, avg_latency = session.execute(_chat_filters(select(
+        func.count(ChatRecord.id),
+        func.coalesce(func.sum(func.jsonb_array_length(ChatRecord.reference_docs)), 0),
+        func.avg(ChatRecord.latency_ms),
+    ), project_ids, date_from, date_to)).one()
+    chat_count, citation_count = int(chat_count or 0), int(citation_count or 0)
+    avg_latency = float(avg_latency) if avg_latency is not None else None
     validation_count = _count_validation_runs(session, project_ids, date_from, date_to)
-    citation_count = _count_citations(session, project_ids, date_from, date_to)
-    avg_latency = _avg_chat_latency(session, project_ids, date_from, date_to)
     cards = [
         ReportMetricCard(key="chat_count", label="Chat Queries", value=chat_count),
         ReportMetricCard(key="validation_run_count", label="Validation Runs", value=validation_count),
@@ -787,19 +792,13 @@ def _topic_page(
             date_to,
         )
         total = _group_count(session, statement)
-        rows = [
-            _project_reference_mapping(
-                session,
-                row,
-                date_from,
-                date_to,
-                rank=offset + index,
-            )
-            for index, row in enumerate(
-                session.execute(statement.offset(offset).limit(limit)),
-                start=1,
-            )
-        ]
+        rows = _project_reference_mappings(
+            session,
+            list(session.execute(statement.offset(offset).limit(limit))),
+            date_from,
+            date_to,
+            first_rank=offset + 1,
+        )
         return rows, total
     if topic == "document_reference_ranking":
         statement = _document_reference_group_statement(
@@ -808,19 +807,13 @@ def _topic_page(
             date_to,
         )
         total = _group_count(session, statement)
-        rows = [
-            _document_reference_mapping(
-                session,
-                row,
-                date_from,
-                date_to,
-                rank=offset + index,
-            )
-            for index, row in enumerate(
-                session.execute(statement.offset(offset).limit(limit)),
-                start=1,
-            )
-        ]
+        rows = _document_reference_mappings(
+            session,
+            list(session.execute(statement.offset(offset).limit(limit))),
+            date_from,
+            date_to,
+            first_rank=offset + 1,
+        )
         return rows, total
     if topic == "model_usage_metrics":
         statement = _model_usage_statement(
@@ -841,10 +834,7 @@ def _topic_page(
     if topic == "alert_metrics":
         statement = _alert_group_statement(project_ids, date_from, date_to)
         total = _group_count(session, statement)
-        rows = [
-            _alert_mapping(session, row)
-            for row in session.execute(statement.offset(offset).limit(limit))
-        ]
+        rows = _alert_mappings(session, list(session.execute(statement.offset(offset).limit(limit))))
         return rows, total
     raise AppError(
         "report_topic_unsupported",
@@ -910,12 +900,12 @@ def _iter_topic_batches(
             date_from,
             date_to,
         )
-        mapper = lambda row, rank: _project_reference_mapping(
+        mapper = lambda rows, first_rank: _project_reference_mappings(
             session,
-            row,
+            rows,
             date_from,
             date_to,
-            rank=rank,
+            first_rank=first_rank,
         )
     elif topic == "document_reference_ranking":
         statement = _document_reference_group_statement(
@@ -923,12 +913,12 @@ def _iter_topic_batches(
             date_from,
             date_to,
         )
-        mapper = lambda row, rank: _document_reference_mapping(
+        mapper = lambda rows, first_rank: _document_reference_mappings(
             session,
-            row,
+            rows,
             date_from,
             date_to,
-            rank=rank,
+            first_rank=first_rank,
         )
     elif topic == "model_usage_metrics":
         statement = _model_usage_statement(
@@ -940,10 +930,10 @@ def _iter_topic_batches(
             source_channel=model_filters.source_channel,
             usage_status=model_filters.usage_status,
         )
-        mapper = lambda row, _rank: _model_usage_mapping(row)
+        mapper = lambda rows, _first_rank: [_model_usage_mapping(row) for row in rows]
     elif topic == "alert_metrics":
         statement = _alert_group_statement(project_ids, date_from, date_to)
-        mapper = lambda row, _rank: _alert_mapping(session, row)
+        mapper = lambda rows, _first_rank: _alert_mappings(session, rows)
     else:
         raise AppError(
             "report_topic_unsupported",
@@ -960,10 +950,8 @@ def _iter_topic_batches(
     rank = 0
     try:
         for partition in result.partitions(batch_size):
-            rows = []
-            for row in partition:
-                rank += 1
-                rows.append(mapper(row, rank))
+            rows = mapper(list(partition), rank + 1)
+            rank += len(rows)
             if rows:
                 yield rows
     finally:
@@ -1126,35 +1114,34 @@ def _project_reference_group_statement(
     )
 
 
-def _project_reference_mapping(
+def _project_reference_mappings(
     session: Session,
-    row,
+    rows: list,
     date_from: datetime | None,
     date_to: datetime | None,
     *,
-    rank: int,
-) -> dict:
-    mapping = row._mapping
-    project_id = mapping["source_project_id"]
-    pending = _count_reference_events(
-        session,
-        {project_id},
-        date_from,
-        date_to,
-    )
-    return {
-        "rank": rank,
-        "source_project_id": project_id,
-        "source_project": mapping["source_project"],
-        "reference_count": int(mapping["reference_count"]),
-        "target_project_count": int(mapping["target_project_count"]),
-        "referenced_document_count": int(
-            mapping["referenced_document_count"]
-        ),
-        "new_references_30d": int(mapping["reference_count"]),
-        "pending_source_events": pending,
-        "quality_score": max(0, 100 - pending * 5),
-    }
+    first_rank: int,
+) -> list[dict]:
+    """CHG-524 QBATCH524-006: one grouped query for the pending source events of a page or export batch."""
+    pending_by_project = _grouped_reference_events(session, {row._mapping["source_project_id"] for row in rows}, date_from, date_to)
+    result = []
+    for rank, row in enumerate(rows, start=first_rank):
+        mapping = row._mapping
+        pending = int(pending_by_project.get(mapping["source_project_id"], 0))
+        result.append({
+            "rank": rank,
+            "source_project_id": mapping["source_project_id"],
+            "source_project": mapping["source_project"],
+            "reference_count": int(mapping["reference_count"]),
+            "target_project_count": int(mapping["target_project_count"]),
+            "referenced_document_count": int(
+                mapping["referenced_document_count"]
+            ),
+            "new_references_30d": int(mapping["reference_count"]),
+            "pending_source_events": pending,
+            "quality_score": max(0, 100 - pending * 5),
+        })
+    return result
 
 
 def _document_reference_group_statement(
@@ -1187,62 +1174,61 @@ def _document_reference_group_statement(
     )
 
 
-def _document_reference_mapping(
+def _document_reference_mappings(
     session: Session,
-    row,
+    rows: list,
     date_from: datetime | None,
     date_to: datetime | None,
     *,
-    rank: int,
-) -> dict:
-    mapping = row._mapping
-    project_id = mapping["source_project_id"]
-    document_id = mapping["source_document_id"]
-    latest_version = session.scalar(
-        select(DocumentVersion)
-        .where(
-            DocumentVersion.document_id == document_id,
-            DocumentVersion.project_id == project_id,
-            DocumentVersion.status == "active",
+    first_rank: int,
+) -> list[dict]:
+    """CHG-524 QBATCH524-006: the active versions and per-project figures of a page or export batch, one query each."""
+    keys = {(row._mapping["source_document_id"], row._mapping["source_project_id"]) for row in rows}
+    project_ids = {project_id for _document_id, project_id in keys}
+    latest_versions = {
+        (version.document_id, version.project_id): version
+        for version in session.scalars(
+            select(DocumentVersion)
+            .where(
+                DocumentVersion.document_id.in_({document_id for document_id, _project_id in keys}),
+                DocumentVersion.status == "active",
+            )
+            .distinct(DocumentVersion.document_id, DocumentVersion.project_id)
+            .order_by(
+                DocumentVersion.document_id,
+                DocumentVersion.project_id,
+                DocumentVersion.version_major.desc(),
+                DocumentVersion.extraction_revision.desc(),
+                DocumentVersion.id.desc(),
+            )
         )
-        .order_by(
-            DocumentVersion.version_major.desc(),
-            DocumentVersion.extraction_revision.desc(),
-            DocumentVersion.id.desc(),
-        )
-        .limit(1)
-    )
-    return {
-        "rank": rank,
-        "source_document_id": document_id,
-        "document_name": mapping["document_name"],
-        "source_project_id": project_id,
-        "source_project": mapping["source_project"],
-        "reference_count": int(mapping["reference_count"]),
-        "target_project_count": int(mapping["target_project_count"]),
-        "active_version": latest_version.version_label if latest_version else None,
-        "last_source_update": _iso(
-            latest_version.updated_at if latest_version else None
-        ),
-        "pending_sync_count": _count_reference_events(
-            session,
-            {project_id},
-            date_from,
-            date_to,
-        ),
-        "qa_hit_count": _count_chats(
-            session,
-            {project_id},
-            date_from,
-            date_to,
-        ),
-        "human_correct_rate": _human_correct_rate(
-            session,
-            {project_id},
-            date_from,
-            date_to,
-        ),
-    }
+    } if keys else {}
+    pending = _grouped_reference_events(session, project_ids, date_from, date_to)
+    chats = _grouped_values(session, ChatRecord.project_id, project_ids, *_date_conditions(ChatRecord.created_at, date_from, date_to))
+    correct_rates = _grouped_human_correct_rates(session, project_ids, date_from, date_to)
+    result = []
+    for rank, row in enumerate(rows, start=first_rank):
+        mapping = row._mapping
+        project_id = mapping["source_project_id"]
+        document_id = mapping["source_document_id"]
+        latest_version = latest_versions.get((document_id, project_id))
+        result.append({
+            "rank": rank,
+            "source_document_id": document_id,
+            "document_name": mapping["document_name"],
+            "source_project_id": project_id,
+            "source_project": mapping["source_project"],
+            "reference_count": int(mapping["reference_count"]),
+            "target_project_count": int(mapping["target_project_count"]),
+            "active_version": latest_version.version_label if latest_version else None,
+            "last_source_update": _iso(
+                latest_version.updated_at if latest_version else None
+            ),
+            "pending_sync_count": int(pending.get(project_id, 0)),
+            "qa_hit_count": int(chats.get(project_id, 0)),
+            "human_correct_rate": correct_rates.get(project_id, _rate(0, 0)),
+        })
+    return result
 
 
 def _alert_group_statement(
@@ -1282,27 +1268,33 @@ def _alert_group_statement(
     )
 
 
-def _alert_mapping(session: Session, row) -> dict:
-    mapping = row._mapping
-    project_id = mapping["project_id"]
-    project = session.get(Project, project_id) if project_id else None
-    severity_rank = int(mapping["severity_rank"] or 1)
-    return {
-        "level": "high"
-        if severity_rank >= 3
-        else "medium"
-        if severity_rank == 2
-        else "low",
-        "alert_type": mapping["alert_type"],
-        "project_id": project_id,
-        "project_name": project.name
-        if project
-        else "全系統"
-        if project_id is None
-        else "",
-        "count": int(mapping["count"]),
-        "oldest_at": _iso(mapping["oldest_at"]),
-    }
+def _alert_mappings(session: Session, rows: list) -> list[dict]:
+    """CHG-524 QBATCH524-006: the projects of a page or export batch in one query."""
+    project_ids = {row._mapping["project_id"] for row in rows if row._mapping["project_id"]}
+    projects = {project.id: project for project in session.scalars(select(Project).where(Project.id.in_(project_ids)))} if project_ids else {}
+    result = []
+    for row in rows:
+        mapping = row._mapping
+        project_id = mapping["project_id"]
+        project = projects.get(project_id) if project_id else None
+        severity_rank = int(mapping["severity_rank"] or 1)
+        result.append({
+            "level": "high"
+            if severity_rank >= 3
+            else "medium"
+            if severity_rank == 2
+            else "low",
+            "alert_type": mapping["alert_type"],
+            "project_id": project_id,
+            "project_name": project.name
+            if project
+            else "全系統"
+            if project_id is None
+            else "",
+            "count": int(mapping["count"]),
+            "oldest_at": _iso(mapping["oldest_at"]),
+        })
+    return result
 
 
 def _date_conditions(date_column, date_from: datetime | None, date_to: datetime | None) -> list:
@@ -1335,17 +1327,6 @@ def _projects(session: Session, project_ids: set[UUID] | None, limit: int | None
     return list(session.scalars(statement))
 
 
-def _count_documents(session: Session, project_ids: set[UUID] | None, status: str | None = None, *, deleted: bool | None = None) -> int:
-    query = select(func.count()).select_from(Document)
-    if project_ids is not None:
-        query = query.where(Document.project_id.in_(project_ids))
-    if status:
-        query = query.where(Document.status == status)
-    if deleted is not None:
-        query = query.where(Document.is_deleted.is_(deleted))
-    return int(session.scalar(query) or 0)
-
-
 def _count_chats(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None) -> int:
     return _count_project_dated(session, ChatRecord, ChatRecord.created_at, project_ids, date_from, date_to)
 
@@ -1367,24 +1348,6 @@ def _count_project_dated(session: Session, model, date_column, project_ids: set[
     return int(session.scalar(query) or 0)
 
 
-def _count_citations(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None) -> int:
-    query = select(
-        func.coalesce(
-            func.sum(func.jsonb_array_length(ChatRecord.reference_docs)),
-            0,
-        )
-    )
-    query = _chat_filters(query, project_ids, date_from, date_to)
-    return int(session.scalar(query) or 0)
-
-
-def _avg_chat_latency(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None) -> float | None:
-    query = select(func.avg(ChatRecord.latency_ms)).where(ChatRecord.latency_ms.is_not(None))
-    query = _chat_filters(query, project_ids, date_from, date_to)
-    value = session.scalar(query)
-    return float(value) if value is not None else None
-
-
 def _chat_filters(query, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None):
     if project_ids is not None:
         query = query.where(ChatRecord.project_id.in_(project_ids))
@@ -1396,8 +1359,20 @@ def _chat_filters(query, project_ids: set[UUID] | None, date_from: datetime | No
 
 
 def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None, _limit: int) -> list[dict]:
-    validation_total = _count_validation_runs(session, project_ids, date_from, date_to)
-    validation_completed = _count_project_dated(session, ValidationRun, ValidationRun.created_at, project_ids, date_from, date_to, "completed")
+    # CHG-524 QBATCH524-006: validation runs and documents are each counted in one query.
+    validation_query = select(func.count(ValidationRun.id), func.count(ValidationRun.id).filter(ValidationRun.status == "completed")).where(
+        *_date_conditions(ValidationRun.created_at, date_from, date_to))
+    if project_ids is not None:
+        validation_query = validation_query.where(ValidationRun.project_id.in_(project_ids))
+    validation_total, validation_completed = (int(value or 0) for value in session.execute(validation_query).one())
+    document_query = select(
+        func.count(Document.id),
+        func.count(Document.id).filter(Document.status == "active", Document.is_deleted.is_(False)),
+        func.count(Document.id).filter(Document.is_deleted.is_(True)),
+    )
+    if project_ids is not None:
+        document_query = document_query.where(Document.project_id.in_(project_ids))
+    document_count, active_documents, deleted_documents = (int(value or 0) for value in session.execute(document_query).one())
     chat_aggregates = _chat_filters(
         select(
             func.count(ChatRecord.id).label("chat_count"),
@@ -1427,9 +1402,9 @@ def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_
     no_answer = int(chat_row.no_answer_count or 0)
     cited = int(chat_row.cited_count or 0)
     values = {
-        "document_count": _count_documents(session, project_ids),
-        "active_documents": _count_documents(session, project_ids, "active", deleted=False),
-        "deleted_documents": _count_documents(session, project_ids, deleted=True),
+        "document_count": document_count,
+        "active_documents": active_documents,
+        "deleted_documents": deleted_documents,
         "chat_count": chat_count,
         "no_answer_rate": _rate(no_answer, chat_count),
         "cited_answer_rate": _rate(cited, chat_count),
@@ -2095,6 +2070,24 @@ def _project_date_filters(query, model, date_column, project_ids: set[UUID] | No
     if date_to:
         query = query.where(date_column <= date_to)
     return query
+
+
+def _grouped_reference_events(session: Session, project_ids: set[UUID], date_from: datetime | None, date_to: datetime | None) -> dict:
+    """Unresolved reference events per source project (the per-project form of `_count_reference_events`)."""
+    return _grouped_values(session, DocumentReferenceEvent.source_project_id, project_ids, DocumentReferenceEvent.resolved_at.is_(None),
+                           *_date_conditions(DocumentReferenceEvent.created_at, date_from, date_to))
+
+
+def _grouped_human_correct_rates(session: Session, project_ids: set[UUID], date_from: datetime | None, date_to: datetime | None) -> dict:
+    """The per-project form of `_human_correct_rate`, one GROUP BY query."""
+    if not project_ids:
+        return {}
+    statement = select(
+        ChatRecord.project_id,
+        func.sum(case((ChatRecord.evaluation != "not_evaluated", 1), else_=0)),
+        func.sum(case((ChatRecord.evaluation == "correct", 1), else_=0)),
+    ).where(ChatRecord.project_id.in_(project_ids), *_date_conditions(ChatRecord.created_at, date_from, date_to)).group_by(ChatRecord.project_id)
+    return {project_id: _rate(int(correct or 0), int(evaluated or 0)) for project_id, evaluated, correct in session.execute(statement)}
 
 
 def _count_reference_events(session: Session, project_ids: set[UUID], date_from: datetime | None, date_to: datetime | None) -> int:

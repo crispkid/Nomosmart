@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import ssl
 import urllib.error
@@ -15,7 +16,7 @@ from uuid import UUID
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, get_settings, create_neo4j_driver
+from app.core.config import Settings, get_settings, shared_neo4j_driver
 from app.core.errors import AppError
 from app.db.models import (
     ActiveVersionManifest,
@@ -38,10 +39,12 @@ from app.db.models import (
 )
 from app.domain.embeddings import EmbeddingBatch, load_canonical_embeddings, load_published_embeddings, resolve_index_retrieval_text
 from app.domain.graph_sync_jobs import enqueue_graph_sync, notify_graph_failure
-from app.domain.notifications import emit_notification_event
+from app.domain.notifications import emit_notification_event, resolve_review_task_notifications
 from app.domain.approval_access import eligible_manager_reviewer, other_owner_ids
 from app.domain.search import vector_document_id
 from app.services.audit import add_audit
+
+logger = logging.getLogger(__name__)
 
 
 MANAGER_REVIEW = "manager_review"
@@ -168,10 +171,10 @@ class LiveOpenSearchPublishedAdapter:
         base = self.settings.opensearch_url.rstrip("/")
         context = self.settings.opensearch_ssl_context
         self._ensure_index(base, index, profile, context, verify=True)
-        lines: list[str] = []
+        entries: list[tuple[str, str]] = []
         for chunk, doc_id, vector, retrieval_text in zip(chunks, document_ids, vectors, retrieval_texts, strict=True):
-            lines.append(json.dumps({"index": {"_index": index, "_id": doc_id}}, ensure_ascii=False))
-            lines.append(
+            entries.append((
+                json.dumps({"index": {"_index": index, "_id": doc_id}}, ensure_ascii=False),
                 json.dumps(
                     {
                         "index_scope": "published",
@@ -208,15 +211,16 @@ class LiveOpenSearchPublishedAdapter:
                         "published_at": datetime.now(UTC).isoformat(),
                     },
                     ensure_ascii=False,
-                )
-            )
-        # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
-        payload = self._request("POST", f"{base}/_bulk?refresh=wait_for", ("\n".join(lines) + "\n").encode("utf-8"), context=context,
-                                content_type="application/x-ndjson", read_json=True)
-        # FIX516-002: a bulk HTTP 200 can still hold failed items; publish only when every chunk was indexed.
-        from app.domain.extraction_pipeline import validate_bulk_result
-        validate_bulk_result(payload, index=index, document_ids=list(document_ids),
-                             error_code="opensearch_published_write_failed", message="OpenSearch published operation failed")
+                ),
+            ))
+        from app.domain.extraction_pipeline import BULK_TIMEOUT_SECONDS, bulk_batches, validate_bulk_result
+        for body, batch_ids in bulk_batches(entries, list(document_ids)):  # CHG-520 IDX520-001
+            # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
+            payload = self._request("POST", f"{base}/_bulk?refresh=wait_for", body, context=context,
+                                    content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
+            # FIX516-002: a bulk HTTP 200 can still hold failed items; publish only when every chunk was indexed.
+            validate_bulk_result(payload, index=index, document_ids=batch_ids,
+                                 error_code="opensearch_published_write_failed", message="OpenSearch published operation failed")
         return PublishedIndexResult(index_name=index, document_ids=document_ids, checksum=checksum)
 
     def delete_staging_documents(self, *, version: DocumentVersion) -> None:
@@ -255,6 +259,7 @@ class LiveOpenSearchPublishedAdapter:
         allow_existing_index: bool = False,
         allow_missing: bool = False,
         read_json: bool = False,
+        timeout: float = 10,
     ) -> object:
         request = urllib.request.Request(url, data=body, method=method, headers={"content-type": content_type})
         username = self.settings.opensearch_username.get_secret_value()
@@ -263,7 +268,7 @@ class LiveOpenSearchPublishedAdapter:
             token = b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
             request.add_header("authorization", f"Basic {token}")
         try:
-            with urllib.request.urlopen(request, timeout=10, context=context) as response:  # noqa: S310 - operator-configured Development endpoint
+            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:  # noqa: S310 - operator-configured Development endpoint
                 if response.status >= 400:
                     raise AppError("opensearch_published_write_failed", "OpenSearch published operation failed", status_code=502)
                 if read_json:
@@ -325,22 +330,12 @@ class LiveNeo4jGraphSyncAdapter:
         return GraphSyncResult(len(result.graph["nodes"]), len(result.graph["edges"]) + reference_edges)
 
     def delete_version(self, *, version_id: UUID) -> None:
-        driver = self._driver()
-        try:
-            with driver.session(database=self.settings.neo4j_database) as session:
-                session.execute_write(_delete_version_graph, version_id)
-                remaining = session.execute_read(_count_version_graph, version_id)
-                if remaining:
-                    raise AppError("project_archive_graph_delete_unverified", "Archived project graph version still exists after deletion", status_code=503)
-        finally:
-            driver.close()
-
-    def _driver(self):
-        try:
-            from neo4j import GraphDatabase  # type: ignore[import-not-found]
-        except Exception as exc:  # pragma: no cover - depends on optional runtime driver
-            raise AppError("neo4j_driver_unavailable", "Neo4j driver is required for live graph sync", status_code=503) from exc
-        return create_neo4j_driver(self.settings)
+        # CHG-525 GRAPHPERF525-003: the process-wide driver and its connection pool, not a new driver per call.
+        with shared_neo4j_driver(self.settings).session(database=self.settings.neo4j_database) as session:
+            session.execute_write(_delete_version_graph, version_id)
+            remaining = session.execute_read(_count_version_graph, version_id)
+            if remaining:
+                raise AppError("project_archive_graph_delete_unverified", "Archived project graph version still exists after deletion", status_code=503)
 
 
 def _delete_version_chunks(tx, version_id: UUID) -> None:
@@ -481,6 +476,8 @@ def approve_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, l
     task.status = "approved"
     task.completed_at = now
     task.lock_version += 1
+    resolve_review_task_notifications(session, document_version_id=task.document_version_id, approval_task_id=task.id,
+                                      reason="review_task_approved")  # CHG-520 NOTIF520-001
     session.add(ReviewRecord(project_id=task.project_id, document_id=task.document_id, document_version_id=task.document_version_id, review_stage=task.review_stage, reviewer_id=actor_user_id, delegated_from_user_id=_delegated_from(task, actor_user_id), status="approved", comment=comment, created_at=now))
     if task.review_stage == MANAGER_REVIEW:
         _complete_pipeline_step(session, version.id, MANAGER_REVIEW, "Manager review approved")
@@ -517,6 +514,8 @@ def reject_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, lo
     task.status = "rejected"
     task.completed_at = now
     task.lock_version += 1
+    resolve_review_task_notifications(session, document_version_id=task.document_version_id, approval_task_id=task.id,
+                                      reason="review_task_rejected")  # CHG-520 NOTIF520-001
     request.status = "rejected"
     request.current_task_id = None
     version.status = "review_rejected"
@@ -609,7 +608,6 @@ def publish_version(
     version.inactive_reason = None
     version.lock_version += 1
     document.status = "active"
-    search_adapter.delete_staging_documents(version=version)
     graph_job = GraphSyncJob(project_id=version.project_id, document_id=document.id, document_version_id=version.id, trigger_type="document_published", status="running", created_at=now)
     session.add(graph_job)
     session.flush()
@@ -639,6 +637,13 @@ def publish_version(
         notify_graph_failure(session, graph_job)
         session.commit()
         raise
+    # CHG-520 PUB520-001: the staging index goes only after the graph is synchronized; a graph failure rolls the
+    # publication back and the version still needs it (document chat test). The graph cannot be rolled back, so a
+    # failed delete leaves an unused index instead of undoing the publication.
+    try:
+        search_adapter.delete_staging_documents(version=version)
+    except AppError as exc:
+        logger.warning("publish_staging_index_delete_failed", extra={"document_version_id": str(version.id), "error_code": exc.code})
     request = session.scalar(select(ApprovalRequest).where(ApprovalRequest.document_version_id == version.id).order_by(desc(ApprovalRequest.created_at)).limit(1))
     if request:
         request.status = "published"
