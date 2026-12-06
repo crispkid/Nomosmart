@@ -23,6 +23,8 @@ export type ApprovalListFilters = {
   priority?: string; source_type?: string; date_from?: string; date_to?: string;
   /** CHG-497 DUE497-002: pending list order; "due" = earliest due first. */
   sort?: "due";
+  /** CHG-535 PERF535-002: my submissions only; each document's newest submission. */
+  latest_only?: "true";
 };
 export function listApprovalFilterOptions(apiFetch: ApiFetch, filters: { kind: "project" | "submitter"; tab: ApprovalTab; project_id?: string; q?: string }, cursor?: string | null, signal?: AbortSignal) {
   const params = new URLSearchParams({ limit: "20" });

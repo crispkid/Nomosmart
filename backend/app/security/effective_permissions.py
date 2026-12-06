@@ -46,10 +46,11 @@ def user_grants(session: Session, user_id: UUID) -> tuple[PermissionGrant, ...]:
     roles = _active_roles(session, user_id)
     if any(is_system_admin_role(role) for role in roles):
         return full_managed_grants()
-    grants: list[PermissionGrant] = []
-    for role in roles:
-        grants.extend(role_grants(session, role))
-    return tuple(grants)
+    if not roles:
+        return ()
+    # CHG-535 PERF535-003: the grants of every active role in one query (the roles above are active and not deleted)
+    rows = session.scalars(select(RolePermission).where(RolePermission.role_id.in_([role.id for role in roles])))
+    return tuple(_grant(row) for row in rows if (row.module_name, row.function_name) not in RETIRED_PERMISSIONS)
 
 
 def user_is_system_admin(session: Session, user_id: UUID) -> bool:

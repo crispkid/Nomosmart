@@ -23,7 +23,18 @@ const nextConfig: NextConfig = {
   typescript: {
     tsconfigPath: process.env.NODE_ENV === "development" ? "tsconfig.dev.json" : "tsconfig.json"
   },
-  allowedDevOrigins: allowedDevOrigins()
+  allowedDevOrigins: allowedDevOrigins(),
+  // CHG-535 AUTHFIX535-007 (Q3 A): NomoSmart is never shown inside another site's frame, and content types are not guessed.
+  async headers() {
+    return [{
+      source: "/:path*",
+      headers: [
+        { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "X-Content-Type-Options", value: "nosniff" },
+      ],
+    }];
+  }
 };
 
 export default nextConfig;

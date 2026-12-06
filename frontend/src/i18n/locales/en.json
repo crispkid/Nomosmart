@@ -2751,6 +2751,7 @@
   "projectSettingsApply": "Apply to selected projects",
   "projectSettingsPutMemberHelp": "Adds this user to the selected projects with the role; where the user is already a member, the role changes.",
   "projectSettingsRemoveMemberHelp": "Removes this user from the selected projects; a project's only project owner is never removed.",
+  "projectSettingsUserSearchFailed": "People cannot be searched right now. Try again later.",
   "projectSettingsFindUser": "Search",
   "projectSettingsUser": "User",
   "projectSettingsChooseUser": "Choose a user",

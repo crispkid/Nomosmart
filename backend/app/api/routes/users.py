@@ -11,7 +11,7 @@ from app.db.models import AuthSession, IdentityUnlockGrant, Role, RolePermission
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
 from app.security.effective_permissions import user_grants, user_is_system_admin
-from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, MENU_MODULE, SYSTEM_PEOPLE, PermissionAction, grants_within, has_system_permission, require_menu_permission, require_system_permission
+from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, MENU_MODULE, SYSTEM_IDENTITY, SYSTEM_PEOPLE, SYSTEM_PROJECT_SETTINGS, PermissionAction, grants_within, has_system_permission, require_menu_permission, require_system_permission
 from app.services.audit import add_audit
 
 
@@ -43,6 +43,7 @@ def list_users(
     scope: str = Query(default="system", pattern="^(system|project_members)$"),
     q: str | None = Query(default=None, max_length=100),
     auth_source: str | None = Query(default=None, max_length=100),
+    directory_source_id: UUID | None = None,
     is_active: bool | None = None,
     offset: int = Query(default=0, ge=0),
     limit: int = Query(default=50, ge=1, le=200),
@@ -67,7 +68,10 @@ def list_users(
                 .distinct()
         )
     else:
-        require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
+        # CHG-535 AUTHFIX535-004 (Q2 A): administrators who bind identities or add project members pick people too.
+        if not any(has_system_permission(context.grants, area, action) for area, action in (
+                (SYSTEM_IDENTITY, PermissionAction.EDIT), (SYSTEM_PROJECT_SETTINGS, PermissionAction.EDIT))):
+            require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
         statement = select(User)
     if q and q.strip():
         value = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -75,6 +79,9 @@ def list_users(
         statement = statement.where(or_(*(column.ilike(pattern, escape="\\") for column in (User.display_name, User.given_name, User.family_name, User.email, User.employee_id, User.department, User.auth_source, User.keycloak_user_id, cast(User.id, String)))))
     if auth_source:
         statement = statement.where(User.auth_source == auth_source)
+    if directory_source_id is not None:
+        # CHG-535 AUTHFIX535-005: filter before paging so an identity-binding search never misses a person.
+        statement = statement.where(User.directory_source_id == directory_source_id)
     if is_active is not None:
         statement = statement.where(User.is_active.is_(is_active))
     response.headers["X-Total-Count"] = str(session.scalar(select(func.count()).select_from(statement.subquery())) or 0)
