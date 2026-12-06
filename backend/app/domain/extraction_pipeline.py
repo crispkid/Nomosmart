@@ -27,7 +27,7 @@ from app.core.errors import AppError
 from app.db.models import AIModel, AIModelUsageEvent, Chunk, ChunkTag, Document, DocumentVersion, DocumentVersionTag, EmbeddingProfile, OutboxEvent, PipelineRun, PipelineRunStep, Project, Tag
 from app.domain.ai_provider import AIProviderResult, generate_knowledge_tags
 from app.domain.document_layout import build_document_layout, renderable_source_anchors
-from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json
+from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_retry, retry_policy_for
 from app.domain.embeddings import (
     _embedding_auth_headers,
     _int,
@@ -1636,12 +1636,14 @@ def _ask_pipeline_tagging_model(
     `_FailedTaggingCall` carrying its usage record; `_run_tagging_calls` collects it after every finished call."""
     usage = {**record, "usage_purpose": usage_purpose, "metadata": {"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"}}
     started = perf_counter()
-    try:
-        result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, settings=settings, system_prompt=prompt, allow_empty=allow_empty)
-    except AppError as exc:
-        raise _FailedTaggingCall(exc, {**usage, "status": "failed", "error_code": exc.code,
-                                       "latency_ms": max(0, int((perf_counter() - started) * 1000))}) from exc
-    succeeded = {**usage, "status": "success", "token_usage": result.token_usage, "latency_ms": max(0, int((perf_counter() - started) * 1000))}
+    with provider_retry(retry_policy_for(model, settings, usage_purpose)) as sent:  # CHG-529 RLRETRY529-004
+        try:
+            result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, settings=settings, system_prompt=prompt, allow_empty=allow_empty)
+        except AppError as exc:
+            raise _FailedTaggingCall(exc, {**usage, "status": "failed", "error_code": exc.code, "attempt_number": max(1, sent.attempts),
+                                           "latency_ms": max(0, int((perf_counter() - started) * 1000))}) from exc
+    succeeded = {**usage, "status": "success", "token_usage": result.token_usage, "attempt_number": max(1, sent.attempts),
+                 "latency_ms": max(0, int((perf_counter() - started) * 1000))}
     try:
         tags = _result_tags(result, allow_empty=allow_empty)
     except AppError as exc:  # answered (and recorded as a success) but unusable: fails the step as before
@@ -1723,8 +1725,10 @@ def _generate_pipeline_tags(
 ) -> AIProviderResult:
     step = session.scalar(select(PipelineRunStep).where(PipelineRunStep.run_id == pipeline.id, PipelineRunStep.step_name == "auto_tag"))
     started = perf_counter()
+    sent = None
     try:
-        result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, settings=settings, system_prompt=prompt, allow_empty=allow_empty)
+        with provider_retry(retry_policy_for(model, settings, usage_purpose)) as sent:  # CHG-529 RLRETRY529-004
+            result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, settings=settings, system_prompt=prompt, allow_empty=allow_empty)
     except AppError as exc:
         record_model_usage(
             session,
@@ -1733,6 +1737,7 @@ def _generate_pipeline_tags(
             source_channel="pipeline",
             status="failed",
             error_code=exc.code,
+            attempt_number=max(1, sent.attempts if sent else 1),
             latency_ms=max(0, int((perf_counter() - started) * 1000)),
             project_id=project.id,
             document_id=version.document_id,
@@ -1750,6 +1755,7 @@ def _generate_pipeline_tags(
         source_channel="pipeline",
         status="success",
         token_usage=result.token_usage,
+        attempt_number=max(1, sent.attempts),
         latency_ms=max(0, int((perf_counter() - started) * 1000)),
         project_id=project.id,
         document_id=version.document_id,

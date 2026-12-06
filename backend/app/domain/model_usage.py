@@ -103,14 +103,14 @@ def record_reconciliation_embedding_usage(
     document_version_id: UUID, status: str, chunk_count: int,
     token_usage: dict[str, Any] | None = None, vector_count: int | None = None,
     latency_ms: int | None = None, error_code: str | None = None, attempted: bool = True,
-    created_at: datetime | None = None, session_factory: sessionmaker[Session] | None = None,
+    created_at: datetime | None = None, session_factory: sessionmaker[Session] | None = None, attempt_number: int = 1,
 ) -> AIModelUsageEvent:
     """One committed manual-build attempt; no pending business parents."""
     if model.model_type != "Embedding" or status not in {"success", "failed"}:
         raise AppError("embedding_usage_identity_conflict", "Embedding usage context is invalid", status_code=409)
     expected = _build_model_usage_event(model=model, event_id=event_id, usage_purpose="embedding_build",
         source_channel="pipeline", status=status, token_usage=token_usage, vector_count=vector_count,
-        chunk_count=chunk_count, latency_ms=latency_ms, error_code=error_code, attempted=attempted,
+        chunk_count=chunk_count, latency_ms=latency_ms, error_code=error_code, attempted=attempted, attempt_number=attempt_number,
         project_id=project_id, document_id=document_id, document_version_id=document_version_id,
         created_at=created_at, metadata={"model_config_version": model.config_version})
     return _commit_usage_event(expected, session_factory=session_factory, conflict_code="embedding_usage_identity_conflict")

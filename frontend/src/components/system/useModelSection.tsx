@@ -13,7 +13,7 @@ import { formatDateTime } from "@/lib/dateFormat";
 import { UiValidationError } from "@/lib/transportError";
 import { SettingsCard } from "../SettingsCard";
 import { EmptyInlineState, SectionHeader, StateBadge } from "./SystemUi";
-import { RERANK_PROVIDERS, aiProviders, containsSecretConfigKey, modelConfigValue, modelRow, nativePdfConfigFromForm, nativePdfLimitFields, nativePdfLimitLabels, nativePdfProfile, normalizedProvider, pairedEmbeddingModelIds, providerHelpKey, providerNeedsCredential, type ModelDeleteDependency } from "./modelHelpers";
+import { RERANK_PROVIDERS, RETRY_MODEL_TYPES, aiProviders, applyRetryFields, containsSecretConfigKey, modelConfigValue, modelRow, nativePdfConfigFromForm, nativePdfLimitFields, nativePdfLimitLabels, nativePdfProfile, normalizedProvider, pairedEmbeddingModelIds, providerHelpKey, providerNeedsCredential, type ModelDeleteDependency } from "./modelHelpers";
 import type { FeedbackMessage as FeedbackNotice } from "@/lib/feedback";
 import type { TranslationKey } from "@/lib/i18nClient";
 import type { ModalState, ModelRow } from "./modalState";
@@ -200,6 +200,7 @@ export function createModelActions(state: ModelState, deps: ModelDeps) {
       if (hasPricing && !costCurrency) throw new UiValidationError("systemModelPricingCurrencyRequired");
       if (costCurrency) config.cost_currency = costCurrency;
       else delete config.cost_currency;
+      applyRetryFields(config, formData, modelType);
       if (provider === "Custom") {
         const headersText = String(formData.get("headers_json") || "{}");
         let headers: Record<string, unknown> = {};
@@ -335,6 +336,13 @@ export function createModelView(state: ModelState, actions: ModelActions, deps: 
           <label><span>{t("systemModelCostCurrency")}</span><DropdownSelect defaultValue={modelConfigValue(modal.model, "cost_currency")} name="cost_currency"><option value="">{t("systemModelCostCurrencyPlaceholder")}</option>{["TWD", "USD", "JPY", "EUR", "GBP", "CNY", "HKD", "SGD", "AUD", "CAD", "KRW"].map((currency) => <option key={currency}>{currency}</option>)}</DropdownSelect></label>
         </div>
       </div>
+      {RETRY_MODEL_TYPES.has(modelTypeDraft) ? <div className="system-model-pairing">
+        <div className="system-model-pairing-header"><strong>{t("systemModelRetryTitle")}</strong><p>{t("systemModelRetryHelp")}</p></div>
+        <div className="identity-form-grid">
+          <label><span>{t("systemModelRetryMaxAttempts")}</span><input defaultValue={modelConfigValue(modal.model, "retry_max_attempts")} max={10} min={0} name="retry_max_attempts" placeholder={t("systemModelRetryUseSystem")} step={1} type="number" /></label>
+          <label><span>{t("systemModelRetryMaxWait")}</span><input defaultValue={modelConfigValue(modal.model, "retry_max_wait_seconds")} max={120} min={1} name="retry_max_wait_seconds" placeholder={t("systemModelRetryUseSystem")} step={1} type="number" /></label>
+        </div>
+      </div> : null}
       <label><span>{t("systemApiKeyRetainExisting")}</span><input autoComplete="new-password" disabled={modelCredentialClearDraft} name="api_key" type="password" /></label>
       <label><span>{t("labelSecretReference")}</span><input defaultValue={modal.model?.raw?.api_key_secret_ref ?? ""} disabled={modelCredentialClearDraft} name="api_key_secret_ref" placeholder={t("systemSecretReferencePlaceholder")} /></label>
       <AIModelCredentialClearControl clearDraft={modelCredentialClearDraft} configured={Boolean(modal.model?.raw?.api_key_configured)} confirmation={modelCredentialClearConfirmation} modelName={modal.model?.name ?? ""} onClearChange={(checked) => { setModelCredentialClearDraft(checked); setModelCredentialClearConfirmation(""); }} onConfirmationChange={setModelCredentialClearConfirmation} />

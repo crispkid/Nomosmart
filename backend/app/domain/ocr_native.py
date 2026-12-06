@@ -17,6 +17,7 @@ from app.domain.ocr_document_receipts import DocumentOCRJournal
 from app.domain.ocr_timeout_policy import OCRRequestWindow
 from app.domain.ocr_token_settings import native_from_snapshot
 from app.integrations.ocr_transport import post_ocr_json
+from app.integrations.provider_http import provider_retry, retry_policy_for
 
 
 @dataclass(frozen=True)
@@ -125,6 +126,13 @@ def native_output_limit(tokens, capabilities) -> int:
     return output_limit
 
 
+def ocr_retry_policy(model, settings):
+    """CHG-529 RLRETRY529-004 / RLRETRY529-007: OCR retries 429, 503 and 529 like the other background calls (Peter
+    2026-12-06「B」). A retried 5xx may have been processed and charged; the call counts those retries
+    (`unconfirmed_retries`) and the receipt's usage event records them."""
+    return retry_policy_for(model, settings, "ocr_extract")
+
+
 @dataclass(repr=False)
 class PreparedNativeOCRCall:
     journal: object
@@ -145,6 +153,9 @@ class PreparedNativeOCRCall:
     attempted: bool = False
     markdown: str | None = None
     observed_row: object | None = None
+    retry: object | None = None  # CHG-529: RetryPolicy for this document's OCR requests
+    attempts: int = 1  # requests sent for the call, retries included (usage attempt_number)
+    unconfirmed_retries: int = 0  # retried 5xx answers: requests the provider may have processed and charged
 
 
 class NativePDFOCRAdapter:
@@ -210,18 +221,20 @@ class NativePDFOCRAdapter:
             snapshot=snapshot, request_sha256=request_hash, credential_fingerprint=sha256(credential.encode()).hexdigest())
         self.last_journal = journal
         headers = {"Content-Type": "application/json", "Authorization": "Bearer " + credential}
+        retry = ocr_retry_policy(model, self.settings)
         def prepared(row, dispatch):
             return PreparedNativeOCRCall(journal=journal, storage=storage, row=row, dispatch=dispatch,
                 request=request, headers=headers, verify=verify, window=window, capabilities=capabilities,
-                tokens=tokens, snapshot=snapshot, request_cap=request_cap, response_cap=response_cap)
+                tokens=tokens, snapshot=snapshot, request_cap=request_cap, response_cap=response_cap, retry=retry)
         cached = journal.inspect_existing()
         if cached is not None:
             return prepared(cached, False)
         # Count exactly the same source, prompts and model. It is an external
         # document submission, not a claim of free or local preflight.
         count_request = {"model": request["model"], "input": request["input"], "truncation": "disabled"}
-        count = post_ocr_json(url=capabilities.count_url, headers=headers, body=count_request, verify=verify,
-            window=window, max_request_bytes=request_cap, max_response_bytes=response_cap)
+        with provider_retry(retry):
+            count = post_ocr_json(url=capabilities.count_url, headers=headers, body=count_request, verify=verify,
+                window=window, max_request_bytes=request_cap, max_response_bytes=response_cap)
         input_tokens = count.get("input_tokens")
         if type(input_tokens) is not int or input_tokens <= 0:
             raise AppError("ocr_native_token_count_unavailable", "Provider input-token count is unavailable", status_code=502)
@@ -238,7 +251,8 @@ class NativePDFOCRAdapter:
     def _failure(self, call, error, *, status, attempted, usage=None, response_sha256=None, provider_id=None):
         call.journal.finalize(status=status, attempted=attempted, usage=usage or {}, error_code=error.code,
             provider_response_id=provider_id, response_sha256=response_sha256,
-            latency_ms=max(0, int((perf_counter() - call.started) * 1000)))
+            latency_ms=max(0, int((perf_counter() - call.started) * 1000)), attempt_number=call.attempts,
+            unconfirmed_retries=call.unconfirmed_retries)
         error.ocr_usage_recorded, error.ocr_receipt_id = True, str(call.journal.receipt_id)
 
     def call_provider(self, call):
@@ -247,9 +261,13 @@ class NativePDFOCRAdapter:
         call.started = perf_counter()
         try:
             call.journal.assert_can_dispatch()
-            call.response = post_ocr_json(url=call.capabilities.responses_url, headers=call.headers,
-                body=call.request, verify=call.verify, window=call.window,
-                max_request_bytes=call.request_cap, max_response_bytes=call.response_cap)
+            with provider_retry(call.retry) as sent:
+                try:
+                    call.response = post_ocr_json(url=call.capabilities.responses_url, headers=call.headers,
+                        body=call.request, verify=call.verify, window=call.window,
+                        max_request_bytes=call.request_cap, max_response_bytes=call.response_cap)
+                finally:
+                    call.attempts, call.unconfirmed_retries = max(1, sent.attempts), sent.unconfirmed
             call.attempted = True
             return call.response
         except AppError as error:
@@ -296,7 +314,8 @@ class NativePDFOCRAdapter:
             call.markdown = markdown
             call.observed_row = call.journal.finalize(status="confirmed_completed", attempted=True, usage=usage,
                 provider_response_id=provider_id, output_sha256=sha256(body).hexdigest(), output_bytes=len(body),
-                response_sha256=response_hash, latency_ms=max(0, int((perf_counter() - call.started) * 1000)))
+                response_sha256=response_hash, latency_ms=max(0, int((perf_counter() - call.started) * 1000)),
+                attempt_number=call.attempts, unconfirmed_retries=call.unconfirmed_retries)
             return call.observed_row
         except AppError as error:
             self._failure(call, error, status=status, attempted=True, usage=usage,

@@ -6,11 +6,13 @@ from contextvars import ContextVar
 import json
 import logging
 import ssl
+import time
 
 import httpx
 
 from app.core.errors import AppError
 from app.domain.ocr_timeout_policy import OCRRequestWindow, diagnostic_error, safe_provider_error
+from app.integrations.provider_http import current_retry, parse_retry_after
 
 
 _private_request = ContextVar("private_ocr_http", default=False)
@@ -101,6 +103,7 @@ async def _request(url: str, headers: dict[str, str], content: bytes,
                             error = AppError("ocr_adapter_provider_rejected", "OCR adapter provider rejected the request",
                                              status_code=502, details=details)
                             error.ocr_diagnostics = {"error_kind": "provider_rejected", "phase": "response", "attempted": True}
+                            error.retry_after = parse_retry_after(response.headers.get("Retry-After"))  # CHG-529
                             raise error
                         if max_response_bytes is None:
                             raw = await response.aread()
@@ -148,5 +151,23 @@ def post_ocr_json(*, url: str, headers: dict[str, str], body: dict[str, object],
                                kind="unknown", attempted=False)
     content = json.dumps(body).encode("utf-8")
     window.check(attempted=False)
-    with asyncio.Runner() as runner:
-        return runner.run(_request(url, headers, content, verify, window, max_request_bytes, max_response_bytes))
+    # CHG-529 RLRETRY529-004: inside provider_retry(policy) a retryable rejection is sent again after a wait,
+    # but only while the wait still fits in this document's OCR deadline; otherwise the original error stands.
+    policy, sent = current_retry()
+    retry = 0
+    while True:
+        if sent is not None:
+            sent.attempts += 1
+        try:
+            with asyncio.Runner() as runner:
+                return runner.run(_request(url, headers, content, verify, window, max_request_bytes, max_response_bytes))
+        except AppError as error:
+            status = error.details.get("status_code") if error.code == "ocr_adapter_provider_rejected" else None
+            wait = policy.wait_before(retry + 1, status, getattr(error, "retry_after", None)) if policy is not None and type(status) is int else None
+            if wait is None or wait >= window.remaining():
+                raise
+            retry += 1
+            if sent is not None:
+                sent.note_retry(status)
+            policy.log_retry(status_code=status, retry=retry, wait=wait)
+            time.sleep(wait)

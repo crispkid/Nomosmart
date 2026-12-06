@@ -9,20 +9,135 @@ effect, as with urllib.
 from __future__ import annotations
 
 import json
+import logging
 import os
+import random
 import ssl
 import threading
-from typing import Any
+import time
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from typing import Any, Iterator
 
 import httpx
+
+logger = logging.getLogger(__name__)
 
 
 class ProviderRejectedError(Exception):
     """The provider answered with a non-2xx status (including 3xx, which is not followed)."""
 
-    def __init__(self, status_code: int) -> None:
+    def __init__(self, status_code: int, retry_after: float | None = None) -> None:
         super().__init__(f"provider returned HTTP {status_code}")
         self.status_code = status_code
+        self.retry_after = retry_after
+
+
+# CHG-529 RLRETRY529-003: too many requests (429), unavailable (503) and overloaded (529) are retried.
+RETRYABLE_STATUSES = frozenset({429, 503, 529})
+RETRY_CONFIG_KEYS = ("retry_max_attempts", "retry_max_wait_seconds")
+RETRY_MODEL_TYPES = frozenset({"Tagging", "OCR", "Embedding"})
+
+
+@dataclass(frozen=True)
+class RetryPolicy:
+    """How a call in CHG-529 scope waits and resends after a retryable rejection."""
+    max_retries: int
+    max_wait_seconds: float
+    model_id: str = ""
+    purpose: str = ""
+    statuses: frozenset[int] = RETRYABLE_STATUSES
+
+    def wait_before(self, retry: int, status_code: int, retry_after: float | None) -> float | None:
+        """Seconds to wait before resend number `retry` (1-based), or None to give up with the error."""
+        if status_code not in self.statuses or retry > self.max_retries:
+            return None
+        if retry_after is not None:  # the provider's own answer; longer than allowed means give up now
+            return retry_after if retry_after <= self.max_wait_seconds else None
+        return min(self.max_wait_seconds, 2 ** (retry - 1) * random.uniform(0.5, 1.5))  # noqa: S311 - jitter, not security
+
+    def log_retry(self, *, status_code: int, retry: int, wait: float) -> None:
+        # RLRETRY529-005: identifiers and timing only; never content, prompts or keys.
+        logger.warning("provider_retry model_id=%s purpose=%s status=%s retry=%s wait_seconds=%.2f",
+                       self.model_id, self.purpose, status_code, retry, wait)
+
+
+@dataclass
+class RetryOutcome:
+    """Requests actually sent for one call (the usage record's attempt_number), and how many of the answers that were
+    retried were 5xx: the provider may have processed (and charged for) those requests (CHG-529 RLRETRY529-007)."""
+    attempts: int = 0
+    unconfirmed: int = 0
+
+    def note_retry(self, status_code: int) -> None:
+        if status_code >= 500:
+            self.unconfirmed += 1
+
+
+_RETRY: ContextVar[tuple[RetryPolicy | None, RetryOutcome] | None] = ContextVar("provider_retry", default=None)
+
+
+def current_retry() -> tuple[RetryPolicy | None, RetryOutcome | None]:
+    """The retry policy and request counter of the enclosing `provider_retry` block, for other transports (OCR)."""
+    state = _RETRY.get()
+    return state if state is not None else (None, None)
+
+
+@contextmanager
+def provider_retry(policy: RetryPolicy | None) -> Iterator[RetryOutcome]:
+    """Calls to post_provider_json inside this block use `policy` (None: no retry) and count their requests."""
+    outcome = RetryOutcome()
+    token = _RETRY.set((policy, outcome))
+    try:
+        yield outcome
+    finally:
+        _RETRY.reset(token)
+
+
+def retry_policy_for(model: object, settings: object, purpose: str) -> RetryPolicy | None:
+    """RLRETRY529-002: the model's own retry values first, each falling back to the system setting."""
+    config = getattr(model, "config", None)
+    config = config if isinstance(config, dict) else {}
+    retries = config.get("retry_max_attempts")
+    wait = config.get("retry_max_wait_seconds")
+    retries = int(retries) if _bounded_int(retries, 0, 10) else int(getattr(settings, "provider_retry_max_attempts", 0))
+    wait = int(wait) if _bounded_int(wait, 1, 120) else int(getattr(settings, "provider_retry_max_wait_seconds", 30))
+    if retries <= 0:
+        return None
+    return RetryPolicy(max_retries=retries, max_wait_seconds=float(wait), model_id=str(getattr(model, "id", "")), purpose=purpose)
+
+
+def _bounded_int(value: object, low: int, high: int) -> bool:
+    return type(value) is int and low <= value <= high
+
+
+def validate_retry_config(model_type: str, config: object) -> str | None:
+    """The first invalid retry key of a model config as `config.<key>`, or None (RLRETRY529-002)."""
+    if not isinstance(config, dict):
+        return None
+    for key, (low, high) in zip(RETRY_CONFIG_KEYS, ((0, 10), (1, 120))):
+        if key in config and (model_type not in RETRY_MODEL_TYPES or not _bounded_int(config[key], low, high)):
+            return f"config.{key}"
+    return None
+
+
+def parse_retry_after(value: str | None) -> float | None:
+    """Seconds from a Retry-After header: a number of seconds or an HTTP date; None when absent or invalid."""
+    if not value:
+        return None
+    text = value.strip()
+    if text.isdecimal():
+        return float(int(text))
+    try:
+        when = parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    return max(0.0, (when - datetime.now(UTC)).total_seconds())
 
 
 class ProviderUnavailableError(Exception):
@@ -85,7 +200,30 @@ def provider_client(verify_tls: bool) -> httpx.Client:
 
 
 def post_provider_json(url: str, body: dict[str, Any], *, headers: dict[str, str] | None, timeout_seconds: float, verify_tls: bool) -> Any:
-    """POST a JSON body and return the decoded JSON response, raising the two provider error types."""
+    """POST a JSON body and return the decoded JSON response, raising the two provider error types.
+
+    Inside `provider_retry(policy)` a retryable rejection is resent after a wait, as the policy allows (CHG-529);
+    elsewhere every call sends exactly one request, as before."""
+    state = _RETRY.get()
+    policy, outcome = state if state is not None else (None, None)
+    retry = 0
+    while True:
+        if outcome is not None:
+            outcome.attempts += 1
+        try:
+            return _post_once(url, body, headers=headers, timeout_seconds=timeout_seconds, verify_tls=verify_tls)
+        except ProviderRejectedError as exc:
+            wait = policy.wait_before(retry + 1, exc.status_code, exc.retry_after) if policy is not None else None
+            if wait is None:
+                raise
+            retry += 1
+            if outcome is not None:
+                outcome.note_retry(exc.status_code)
+            policy.log_retry(status_code=exc.status_code, retry=retry, wait=wait)
+            time.sleep(wait)
+
+
+def _post_once(url: str, body: dict[str, Any], *, headers: dict[str, str] | None, timeout_seconds: float, verify_tls: bool) -> Any:
     client = provider_client(verify_tls)
     try:
         response = client.post(
@@ -97,7 +235,7 @@ def post_provider_json(url: str, body: dict[str, Any], *, headers: dict[str, str
     except (httpx.TransportError, TimeoutError, OSError) as exc:
         raise ProviderUnavailableError(str(type(exc).__name__)) from exc
     if not response.is_success:
-        raise ProviderRejectedError(response.status_code)
+        raise ProviderRejectedError(response.status_code, parse_retry_after(response.headers.get("Retry-After")))
     try:
         return json.loads(response.content.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
