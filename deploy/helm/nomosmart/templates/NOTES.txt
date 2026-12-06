@@ -43,13 +43,9 @@ Peripheral modes:
   OpenSearch: {{ .Values.opensearch.mode }}
   Neo4j: {{ .Values.neo4j.mode }}
 
-Neo4j Community accepted risk:
-  {{ .Values.acceptedRisks.changeId }} / neo4j_community_admin_equivalent
-The service credential supports rotation/audit, not role-level isolation.
-Keep the Service ClusterIP-only and retain its specific NetworkPolicy.
+Keep the Neo4j Service ClusterIP-only and retain its NetworkPolicy.
 
 Retained PVCs are not automatically deleted. Provide required datastore TLS/CA
 and Ingress TLS Secrets. Trust the configured CA; never bypass TLS warnings.
-A local Docker Desktop profile does not qualify production HA.
 
 See docs/AUTHENTICATION.en.md for protocol bootstrap, upgrade and recovery.

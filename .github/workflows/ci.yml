@@ -32,10 +32,10 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci --no-audit --no-fund
+      # CI537-003: `next build` type-checks with tsconfig.json (no ignoreBuildErrors).
+      # It runs once, inside the frontend image build of the images job, so this job
+      # only lints (a separate `tsc --noEmit` or `npm run build` here repeated it).
       - run: npm run lint
-      # CI537-003: `next build` type-checks with tsconfig.json (no ignoreBuildErrors),
-      # so a separate `tsc --noEmit` repeated the same check.
-      - run: npm run build
 
   backend:
     runs-on: ubuntu-24.04
