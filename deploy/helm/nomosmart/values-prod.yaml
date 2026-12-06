@@ -75,8 +75,6 @@ postgresql:
       pullPolicy: IfNotPresent
     instances: 3
     synchronousReplicas: 1
-    minSyncReplicas: 1
-    maxSyncReplicas: 1
     topologyKey: kubernetes.io/hostname
     podDisruptionBudget:
       minAvailable: 2
@@ -123,7 +121,6 @@ opensearch:
     name: nomosmart-opensearch
     replicas: 3
     bootstrapMode: fresh
-    shardReplicas: 1
     topologyKey: kubernetes.io/hostname
     podDisruptionBudget:
       minAvailable: 2
@@ -138,9 +135,7 @@ bootstrap:
 
 frontend:
   env:
-    NEXT_PUBLIC_APP_ORIGIN: https://nomosmart.local
     NEXT_PUBLIC_API_BASE_URL: /api/backend
-    FRONTEND_APP_ORIGIN: https://nomosmart.local
     FRONTEND_PUBLIC_API_BASE_URL: /api/backend
 
 secrets:

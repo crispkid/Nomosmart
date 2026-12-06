@@ -99,13 +99,15 @@ spec:
               {{- include "nomosmart.selectorLabels" . | nindent 14 }}
               app.kubernetes.io/component: postgresql
       ports: [{protocol: TCP, port: 5432}]
+    # CHG-537 HELM537-006 (E65): the operator's own namespace and Pod labels; omitted podLabels
+    # (also reuse-values) keep the upstream CloudNativePG label.
     - from:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: cnpg-system
+              kubernetes.io/metadata.name: {{ .Values.postgresql.operator.namespace | default "cnpg-system" | quote }}
           podSelector:
             matchLabels:
-              app.kubernetes.io/name: cloudnative-pg
+              {{- toYaml (.Values.postgresql.operator.podLabels | default (dict "app.kubernetes.io/name" "cloudnative-pg")) | nindent 14 }}
       ports: [{protocol: TCP, port: 8000}]
     {{- end }}
 {{- end }}

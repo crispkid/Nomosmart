@@ -8,6 +8,7 @@ directory and is bound to the package by a local evidence-binding record.
 from __future__ import annotations
 
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -41,11 +42,66 @@ def verify_reviewed_evidence(*, repo: Path, commit: str, release_id: str, image_
     return inputs
 
 
+# CHG-537 HELM537-003 (E62, Q6 A): the shipped Docker Desktop overlay names the release images by
+# version; the release tool writes that version and the signed release refuses a different one.
+DOCKER_DESKTOP_OVERLAY = "deploy/helm/nomosmart/values-docker-desktop.yaml"
+_OVERLAY_TAG = re.compile(r'^(    tag: )"([^"\n]*)"$', re.MULTILINE)
+
+
+def _overlay_image_tags(text: str) -> dict[str, str]:
+    """The quoted `image.frontend.tag` and `image.backend.tag` of the overlay, by component."""
+    block = re.search(r"(?m)^image:\n((?:  .*\n)+)", text)
+    if not block:
+        return {}
+    tags, component = {}, None
+    for line in block.group(1).splitlines():
+        heading = re.fullmatch(r"  (frontend|backend):", line)
+        if heading:
+            component = heading.group(1)
+            continue
+        tag = _OVERLAY_TAG.fullmatch(line)
+        if tag and component:
+            tags[component] = tag.group(2)
+    return tags
+
+
+def check_overlay_version(root: Path, release_id: str) -> dict:
+    """Fail unless the Docker Desktop overlay's frontend and backend tags equal the release version."""
+    from .cli import ReleaseBuildError
+    path = root / DOCKER_DESKTOP_OVERLAY
+    tags = _overlay_image_tags(path.read_text(encoding="utf-8"))
+    if set(tags) != {"frontend", "backend"}:
+        raise ReleaseBuildError("Docker Desktop overlay must set image.frontend.tag and image.backend.tag")
+    differing = {component: tag for component, tag in sorted(tags.items()) if tag != release_id}
+    if differing:
+        raise ReleaseBuildError("Docker Desktop overlay image version differs from the release "
+            + release_id + ": " + ", ".join(f"{name}={tag}" for name, tag in differing.items()))
+    return {"overlay": DOCKER_DESKTOP_OVERLAY, "version": release_id}
+
+
+def write_overlay_version(repo: Path, release_id: str) -> dict:
+    """Write the release version into the overlay's two image tags, leaving every other line unchanged."""
+    from .cli import ReleaseBuildError
+    if not re.fullmatch(r"\d+\.\d+\.\d+", release_id):
+        raise ReleaseBuildError("release ID must be a semantic version")
+    path = repo.resolve() / DOCKER_DESKTOP_OVERLAY
+    text = path.read_text(encoding="utf-8")
+    block = re.search(r"(?m)^image:\n((?:  .*\n)+)", text)
+    if not block or set(_overlay_image_tags(text)) != {"frontend", "backend"}:
+        raise ReleaseBuildError("Docker Desktop overlay must set image.frontend.tag and image.backend.tag")
+    updated_block = _OVERLAY_TAG.sub(lambda match: f'{match.group(1)}"{release_id}"', block.group(1))
+    updated = text[:block.start(1)] + updated_block + text[block.end(1):]
+    if updated != text:
+        path.write_text(updated, encoding="utf-8")
+    return {**check_overlay_version(repo.resolve(), release_id), "changed": updated != text}
+
+
 def _stage_signed_release(inputs, staging: Path, *, commit: str, release_id: str, signing_fingerprint: str):
     from . import contract_v6
     from .cli import _chart_digest, _chart_version, _git, _payload_inventory
     repo = inputs["repo"]
     runtime_inventory = copy_protocol_runtime(repo, staging)
+    check_overlay_version(staging, release_id)
     chart = staging / "deploy/helm/nomosmart"
     manifest = {
         "schema_version": contract_v6.SCHEMA_VERSION, "package_type": contract_v6.PACKAGE_TYPE,

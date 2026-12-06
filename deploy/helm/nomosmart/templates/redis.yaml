@@ -102,8 +102,6 @@ spec:
               appendonly yes
               appendfsync everysec
               protected-mode yes
-              masteruser $REDIS_REPLICATION_USERNAME
-              masterauth $REDIS_REPLICATION_PASSWORD
               replica-announce-ip $POD_NAME.{{ $name }}-headless.{{ .Release.Namespace }}.svc.cluster.local
               replica-announce-port {{ .Values.redis.service.port }}
               EOF
@@ -112,6 +110,11 @@ spec:
                   *) printf 'replicaof %s-0.%s-headless.{{ .Release.Namespace }}.svc.cluster.local %s\n' "{{ $name }}" "{{ $name }}" "{{ .Values.redis.service.port }}" >> /data/redis.conf ;;
                 esac
               fi
+              # CHG-537 HELM537-004 (E63): replication credentials always come from the current Secret,
+              # never from a value persisted on the volume, so a rotated password takes effect on restart.
+              grep -Ev '^(masteruser|masterauth)([[:space:]]|$)' /data/redis.conf > /data/redis.conf.next || true
+              printf 'masteruser %s\nmasterauth %s\n' "$REDIS_REPLICATION_USERNAME" "$REDIS_REPLICATION_PASSWORD" >> /data/redis.conf.next
+              mv /data/redis.conf.next /data/redis.conf
               sed -i "s|^replica-announce-ip .*|replica-announce-ip $POD_NAME.{{ $name }}-headless.{{ .Release.Namespace }}.svc.cluster.local|" /data/redis.conf
               sed -i -E "s|^(replicaof [^[:space:]]+\\.{{ $name }}-headless)([[:space:]])|\\1.{{ .Release.Namespace }}.svc.cluster.local\\2|" /data/redis.conf
               exec redis-server /data/redis.conf

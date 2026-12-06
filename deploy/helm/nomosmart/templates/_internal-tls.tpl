@@ -1,5 +1,5 @@
 {{- define "nomosmart.internalCaVolumeMount" -}}
-{{- if and .Values.authentication.previousKeysSecretName (not .omitAuthKeys) }}
+{{- if .Values.authentication.previousKeysSecretName }}
 - name: authentication-keyring
   mountPath: /run/nomosmart-auth-keys
   readOnly: true
@@ -43,7 +43,7 @@
 {{- end -}}
 
 {{- define "nomosmart.internalCaVolume" -}}
-{{- if and .Values.authentication.previousKeysSecretName (not .omitAuthKeys) }}
+{{- if .Values.authentication.previousKeysSecretName }}
 - name: authentication-keyring
   emptyDir: {medium: Memory, sizeLimit: 1Mi}
 - name: authentication-old-keys

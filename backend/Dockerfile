@@ -1,68 +1,77 @@
 # syntax=docker/dockerfile:1.7
 
-FROM ubuntu:24.04@sha256:69cecf4bbf72d2d44a9eef1b71fb98c7fb973d78af11399deccef19beb008ad9 AS builder
-WORKDIR /app
+# IMG537-005: Ubuntu packages come from the Ubuntu snapshot service at a fixed
+# date instead of exact version pins, which disappear from the live mirrors.
+# Move the date forward deliberately; the weekly image workflow also builds
+# with the current date so a broken newer snapshot shows up early.
+ARG UBUNTU_SNAPSHOT=20261206T000000Z
 
-ARG OPENSSL_VERSION=3.0.13-0ubuntu3.18
-ARG APT_VERSION=2.8.4ubuntu0.1
+# Trust bootstrap only: apt needs a CA bundle to reach the HTTPS snapshot
+# service. Nothing from this stage is shipped; packages stay GPG-verified.
+FROM ubuntu:24.04@sha256:69cecf4bbf72d2d44a9eef1b71fb98c7fb973d78af11399deccef19beb008ad9 AS ca-bootstrap
+RUN apt-get -o Acquire::Retries=3 update \
+  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends ca-certificates \
+  && rm -rf /var/lib/apt/lists/*
 
+FROM ubuntu:24.04@sha256:69cecf4bbf72d2d44a9eef1b71fb98c7fb973d78af11399deccef19beb008ad9 AS os-base
+ARG UBUNTU_SNAPSHOT
 ENV DEBIAN_FRONTEND=noninteractive
+# The snapshot service covers archive.ubuntu.com and security.ubuntu.com
+# (amd64). ports.ubuntu.com (arm64) has no public snapshot, so arm64 builds
+# use the live ports mirror and say so in the build log.
+RUN --mount=type=bind,from=ca-bootstrap,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/bootstrap-ca.crt \
+  set -eu; \
+  arch="$(dpkg --print-architecture)"; \
+  if [ "$arch" = amd64 ]; then \
+    printf 'APT::Snapshot "%s";\n' "$UBUNTU_SNAPSHOT" > /etc/apt/apt.conf.d/50snapshot; \
+  else \
+    echo "NOTICE: no public Ubuntu snapshot for $arch; using the live mirror" >&2; \
+  fi; \
+  apt_opts="-o Acquire::Retries=3 -o Acquire::https::CaInfo=/tmp/bootstrap-ca.crt"; \
+  apt-get $apt_opts update; \
+  if [ "$arch" = amd64 ]; then \
+    sources="$(apt-cache policy | grep -E '^ *[0-9]+ https?://')"; \
+    echo "$sources" | grep -q "snapshot\.ubuntu\.com/ubuntu/$UBUNTU_SNAPSHOT " \
+      && ! echo "$sources" | grep -vq "snapshot\.ubuntu\.com/ubuntu/$UBUNTU_SNAPSHOT " \
+      || { echo "ERROR: apt package sources are not snapshot $UBUNTU_SNAPSHOT" >&2; exit 1; }; \
+  fi; \
+  apt-get $apt_opts upgrade -y; \
+  apt-get $apt_opts install -y --no-install-recommends ca-certificates openssl python3; \
+  rm -rf /var/lib/apt/lists/*
+
+FROM os-base AS builder
+WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-RUN apt-get -o Acquire::Retries=0 update \
-  && apt-get -o Acquire::Retries=0 install -y --no-install-recommends \
-    apt=${APT_VERSION} \
-    libapt-pkg6.0t64=${APT_VERSION} \
-    ca-certificates \
-    openssl=${OPENSSL_VERSION} \
-    libssl3t64=${OPENSSL_VERSION} \
-    python3 \
-    python3-venv \
+RUN apt-get -o Acquire::Retries=3 update \
+  && apt-get -o Acquire::Retries=3 install -y --no-install-recommends python3-venv \
   && rm -rf /var/lib/apt/lists/*
+RUN python3 -m venv /opt/uv \
+  && printf '%s\n' 'uv==0.13.4 --hash=sha256:e90ab42825587821096cb0d071e387468da38cfa22818c91f9c0b3c0453048e8 --hash=sha256:05e4332791b4d55b6dde8695b7fa6079b26991519f44760887c5dfbd5ca4fe53 --hash=sha256:7b3cdf868e5415631fe797b648c0d6945d38d388f23367bdd0b6332e80a1fcb0' \
+    | /opt/uv/bin/pip install --no-cache-dir --require-hashes -r /dev/stdin
 
+# IMG537-002: dependencies only; application code is copied in the runner, so
+# a code change does not reinstall them. The project is virtual (uv.lock
+# `source = { virtual = "." }`), so the venv holds dependencies only.
+# IMG537-001: the venv ships precompiled bytecode.
 COPY pyproject.toml uv.lock ./
 COPY vendor/anyio/4.14.2+nomosmart.2 ./vendor/anyio/4.14.2+nomosmart.2
 COPY vendor/python-multipart/0.0.32+nomosmart.1 ./vendor/python-multipart/0.0.32+nomosmart.1
-COPY app ./app
-COPY main.py migrate.py models.py ./
-RUN python3 -m venv /opt/uv \
-  && printf '%s\n' 'uv==0.13.4 --hash=sha256:e90ab42825587821096cb0d071e387468da38cfa22818c91f9c0b3c0453048e8 --hash=sha256:05e4332791b4d55b6dde8695b7fa6079b26991519f44760887c5dfbd5ca4fe53 --hash=sha256:7b3cdf868e5415631fe797b648c0d6945d38d388f23367bdd0b6332e80a1fcb0' \
-    | /opt/uv/bin/pip install --no-cache-dir --require-hashes -r /dev/stdin \
-  && UV_PROJECT_ENVIRONMENT=/opt/venv /opt/uv/bin/uv sync --frozen --no-dev --no-editable
+RUN UV_PROJECT_ENVIRONMENT=/opt/venv UV_COMPILE_BYTECODE=1 \
+  /opt/uv/bin/uv sync --frozen --no-dev --no-editable --no-install-project
 
-FROM ubuntu:24.04@sha256:69cecf4bbf72d2d44a9eef1b71fb98c7fb973d78af11399deccef19beb008ad9 AS runner
+FROM os-base AS runner
 WORKDIR /app
 
-ARG OPENSSL_VERSION=3.0.13-0ubuntu3.18
-ARG APT_VERSION=2.8.4ubuntu0.1
-ARG BROTLI_VERSION=1.1.0-2ubuntu0.1
-ARG PCRE2_VERSION=10.42-4ubuntu2.2
-ARG PERL_VERSION=5.38.2-3.2ubuntu0.7
-ARG ZLIB_VERSION=1:1.3.dfsg-3.1ubuntu2.3
-
-ENV DEBIAN_FRONTEND=noninteractive
 ENV HOME="/home/nomosmart"
 ENV PATH="/opt/venv/bin:$PATH"
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
 
-RUN apt-get -o Acquire::Retries=0 update \
-  && apt-get -o Acquire::Retries=0 install -y --no-install-recommends \
-    apt=${APT_VERSION} \
-    libapt-pkg6.0t64=${APT_VERSION} \
-    ca-certificates \
-    curl \
-    openssl=${OPENSSL_VERSION} \
-    libssl3t64=${OPENSSL_VERSION} \
-    libpq5 \
-    libbrotli1=${BROTLI_VERSION} \
-    libpcre2-8-0=${PCRE2_VERSION} \
-    perl-base=${PERL_VERSION} \
-    zlib1g=${ZLIB_VERSION} \
-    python3 \
-  && rm -rf /var/lib/apt/lists/* \
-  && groupadd --gid 10001 nomosmart \
+# IMG537-003: no curl or libpq5; psycopg2-binary bundles libpq and the
+# healthchecks use python3.
+RUN groupadd --gid 10001 nomosmart \
   && useradd --uid 10001 --gid nomosmart --home-dir /home/nomosmart --create-home --shell /usr/sbin/nologin nomosmart
 
 COPY --from=builder /opt/venv /opt/venv
@@ -71,6 +80,10 @@ COPY app ./app
 # PDF recognition uses the configured native document model; no local OCR tools.
 COPY main.py migrate.py models.py ./
 COPY scripts/soft_deleted_residue_cleanup.py ./scripts/soft_deleted_residue_cleanup.py
+# IMG537-001: compile with the image's own python3 so processes do not compile
+# at start (the runtime user cannot write bytecode). Hash-based pycs do not
+# depend on file timestamps.
+RUN python3 -m compileall -q --invalidation-mode checked-hash app main.py migrate.py models.py scripts
 
 USER nomosmart
 EXPOSE 8000

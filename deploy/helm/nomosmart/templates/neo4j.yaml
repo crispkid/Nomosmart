@@ -1,4 +1,5 @@
 {{- if eq .Values.neo4j.mode "bundled" }}
+{{- $heap := .Values.neo4j.heap | default dict }}
 apiVersion: v1
 kind: Service
 metadata:
@@ -55,13 +56,19 @@ spec:
             {{- end }}
             - name: NEO4J_AUTH
               valueFrom: {secretKeyRef: {name: {{ include "nomosmart.secretName" . }}, key: NEO4J_AUTH}}
-            - {name: NEO4J_server_memory_heap_initial__size, value: 512m}
-            - {name: NEO4J_server_memory_heap_max__size, value: 512m}
+            # CHG-537 HELM537-011 (O21): heap from values; omitted keys (also reuse-values) keep 512m.
+            - {name: NEO4J_server_memory_heap_initial__size, value: {{ $heap.initialSize | default "512m" | quote }}}
+            - {name: NEO4J_server_memory_heap_max__size, value: {{ $heap.maxSize | default "512m" | quote }}}
           volumeMounts: [{name: data, mountPath: /data}]
           readinessProbe: {httpGet: {path: /, port: http}, initialDelaySeconds: 20, periodSeconds: 20, failureThreshold: 12}
           livenessProbe: {tcpSocket: {port: bolt}, initialDelaySeconds: 40, periodSeconds: 30}
           resources:
             {{- toYaml .Values.neo4j.resources | nindent 12 }}
+      {{- if not .Values.neo4j.persistence.enabled }}
+      volumes:
+        - {name: data, emptyDir: {}}
+      {{- end }}
+  {{- if .Values.neo4j.persistence.enabled }}
   volumeClaimTemplates:
     - metadata: {name: data, annotations: {helm.sh/resource-policy: keep}}
       spec:
@@ -70,4 +77,5 @@ spec:
         storageClassName: {{ .Values.neo4j.persistence.storageClass | quote }}
         {{- end }}
         resources: {requests: {storage: {{ .Values.neo4j.persistence.size }}}}
+  {{- end }}
 {{- end }}

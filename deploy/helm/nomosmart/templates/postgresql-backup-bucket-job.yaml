@@ -32,18 +32,21 @@ spec:
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: prepare-bucket
-          image: "{{ .Values.image.backend.repository }}:{{ .Values.image.backend.tag }}"
+          {{- include "nomosmart.backendImage" . | nindent 10 }}
           resources:
             {{- toYaml .Values.jobs.resources | nindent 12 }}
-          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
           command: ["python", "-m", "app.deployment.storage_bootstrap"]
           args: ["--bucket", {{ .Values.postgresql.backup.bucket | quote }}]
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          envFrom:
-            - configMapRef:
-                name: {{ include "nomosmart.fullname" . }}-config
+          {{- include "nomosmart.configEnvFrom" . | nindent 10 }}
+          # CHG-537 HELM537-007 (E66): the bucket is created where Barman Cloud writes the backups
+          # (postgresql.backup.endpointURL, trusted with postgresql.backup.caSecretName), for bundled
+          # and external RustFS/S3 alike; these explicit values take precedence over the shared ConfigMap.
           env:
+            - {name: S3_ENDPOINT_URL, value: {{ .Values.postgresql.backup.endpointURL | quote }}}
+            - {name: S3_CA_CERT_PATH, value: /etc/nomosmart/tls/rustfs-ca.crt}
+            - {name: S3_POSTGRESQL_BACKUP_BUCKET, value: {{ .Values.postgresql.backup.bucket | quote }}}
             - name: S3_ACCESS_KEY_ID
               valueFrom:
                 secretKeyRef:
