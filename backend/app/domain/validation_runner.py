@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from time import perf_counter
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.api.schemas import ProjectChatCitation
@@ -90,7 +90,7 @@ def execute_validation_run(session: Session, run_id: UUID, *, max_items: int | N
     run.status = "running"
     run.started_at = run.started_at or now
     session.commit()
-    for item in pending_items:
+    for position, item in enumerate(pending_items):
         session.refresh(run)
         session.refresh(project)
         if project.status != "active":
@@ -100,6 +100,13 @@ def execute_validation_run(session: Session, run_id: UUID, *, max_items: int | N
             break
         if run.status == "cancelled":
             break
+        try:
+            # CHG-520 VAL520-005: a model the manifest fixes may be turned off during the run. Stop before paying for
+            # answers that cannot be scored, as the check before the run does.
+            _require_manifest_models(session, run)
+        except AppError as exc:
+            _stop_remaining(session, pending_items[position:], exc)
+            break
         previous = _previous_turn(session, item)
         if item.turn_index is not None and item.turn_index > 1 and (previous is None or previous.chat_record_id is None or previous.status in {"error", "blocked", "cancelled"}):
             # MTVAL436-004: without the earlier answer this turn cannot be asked; no model call, no score.
@@ -107,8 +114,10 @@ def execute_validation_run(session: Session, run_id: UUID, *, max_items: int | N
             item.error_code = "previous_turn_failed"
             item.error_message = "The previous turn of this scenario has no answer"
             session.commit()
+            _record_progress(session, run)
             continue
         _execute_item(session, run, project, item, previous=previous)
+        _record_progress(session, run)
         if item.error_code in QUERY_USAGE_STOP_CODES:
             break
     session.refresh(run)
@@ -137,6 +146,7 @@ def _execute_item(session: Session, run: ValidationRun, project: Project, item: 
     asked_at = datetime.now(UTC)
     chat_model: AIModel | None = None
     provider_result = None
+    answer_usage_recorded = False
     try:
         _validate_input_item(item)
         manifest = run.execution_manifest or {}
@@ -237,6 +247,7 @@ def _execute_item(session: Session, run: ValidationRun, project: Project, item: 
                 actor_user_id=run.created_by,
                 metadata={"run_scope": run.run_scope},
             )
+            answer_usage_recorded = True
         item.answer = provider_result.answer
         item.reference_docs = [citation_persistence_payload(citation) for citation in citations]
         item.chat_record_id = record.id
@@ -253,7 +264,7 @@ def _execute_item(session: Session, run: ValidationRun, project: Project, item: 
         item.token_usage = provider_result.token_usage
         session.commit()
     except AppError as exc:
-        if chat_model is not None:
+        if chat_model is not None and not answer_usage_recorded:  # CHG-520 VAL520-005: one event per answer
             _record_validation_usage(
                 session,
                 run,
@@ -533,6 +544,31 @@ def _validate_input_item(item: ValidationRunItem) -> None:
             "Validation input item no longer matches its immutable content hash",
             status_code=409,
         )
+
+
+def _require_manifest_models(session: Session, run: ValidationRun) -> None:
+    _manifest_model(session, run, "chat_model_id", "Chat")
+    _manifest_model(session, run, "judge_model_id", "Judge", required=False)
+
+
+def _stop_remaining(session: Session, items: list[ValidationRunItem], exc: AppError) -> None:
+    for item in items:
+        session.refresh(item)
+        if item.status == "pending":
+            item.status = "error"
+            item.error_code = exc.code
+            item.error_message = exc.message
+    session.commit()
+
+
+def _record_progress(session: Session, run: ValidationRun) -> None:
+    """CHG-520 VAL520-007: the counts follow each finished item; the run status changes only at the end."""
+    items = session.execute(select(ValidationRunItem.status).where(ValidationRunItem.run_id == run.id,
+                                                                    ValidationRunItem.is_current.is_(True))).scalars().all()
+    completed = sum(1 for status in items if status in {"passed", "needs_review", "completed", "skipped"})
+    failed = sum(1 for status in items if status in {"failed", "error", "blocked"})
+    session.execute(update(ValidationRun).where(ValidationRun.id == run.id).values(completed_count=completed, failed_count=failed))
+    session.commit()
 
 
 def _refresh_run_counts(session: Session, run: ValidationRun) -> None:

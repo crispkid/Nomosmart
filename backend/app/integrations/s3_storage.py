@@ -175,7 +175,9 @@ class S3ObjectStorage(ObjectStorage):
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = now.strftime("%Y%m%d")
         host = parsed.netloc
-        canonical_uri = quote(parsed.path or "/", safe="/")
+        # CHG-520 S3520-001: the URL path is already percent-encoded once per segment (`_object_url`), which is the
+        # SigV4 canonical form for S3; encoding it again signs "%2520" for a space and the server answers 403.
+        canonical_uri = parsed.path or "/"
         headers = {
             "host": host,
             "x-amz-content-sha256": payload_hash,
