@@ -6,7 +6,6 @@ backend:
   env:
     APP_ENV: development
     OPENSEARCH_VERIFY_TLS: "true"
-    S3_USE_SSL: "true"
     S3_VERIFY_TLS: "true"
 
 bootstrap:

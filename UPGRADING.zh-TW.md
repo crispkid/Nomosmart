@@ -62,6 +62,10 @@
   `BREAK_GLASS_USERNAME`、`BREAK_GLASS_SYSTEM_ADMIN_GROUP`、`IDENTITY_SYNC_ENABLED`、`IDENTITY_SYNC_SCHEDULE`、
   `DEFAULT_TIMEZONE`、`STAGING_INDEX_TTL_DAYS` 已不再讀取，可以從 `nomosmart.env` 與 Helm values 覆寫檔刪除；
   留著也沒有影響。目錄同步時間照舊在「系統管理 → 身分」設定。
+- **`S3_USE_SSL` 已不再讀取。** S3 連線是否使用 TLS 依 `S3_ENDPOINT_URL` 的開頭決定；production 照舊要求端點以
+  `https://` 開頭、`S3_VERIFY_TLS=true`。可以從 `nomosmart.env` 與 Helm values 覆寫檔刪除 `S3_USE_SSL`；留著也沒有影響。
+- **緊急帳號狀態。** 只有在 `BREAK_GLASS_ALERTING_EVIDENCE` 填了告警路徑時，告警證據才顯示為已設定。這個值為空或仍是
+  `CHANGE_ME` 範例值的環境（例如測試環境）現在會顯示需要處理；填入告警路徑即可。production 環境本來就必須設定。
 - **全文編輯改依角色範本。** 自訂範本沒有「編輯切片與標籤」的成員，不能再編輯文件全文。需要保留這項能力的成員，
   請在其範本加上這項操作。專案擁有者可以編輯全文（成員角色是「檢視者」也可以）；內建「編輯者」範本不變。
 - **目錄篩選條件。** 下次儲存身分驗證設定時，使用者與群組篩選條件必須是以括號包住的 LDAP 篩選

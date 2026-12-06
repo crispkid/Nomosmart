@@ -26,6 +26,8 @@
 - Helm：`imagePullSecrets`、`nodeSelector`、`tolerations` 現在套用到所有 Pod，包含內建資料服務與 Job；
   `podAnnotations`、`affinity` 套用到應用程式 Deployment 與 Job；開啟 HA 時，各元件沿用自己的 HA affinity。
 - 驗證頁在批次執行中改讀取進度檢視，只重新讀取狀態有變的題目。
+- 「系統管理 → 身分」的緊急帳號狀態，只有在 `BREAK_GLASS_ALERTING_EVIDENCE` 填了告警路徑時才把告警證據顯示為已設定；
+  空值或仍是 `CHANGE_ME` 範例值時，顯示需要處理。
 - HTTP 資料來源與其連線測試把共用位址範圍 `100.64.0.0/10`（含 IPv4 對應的 IPv6 寫法）視同其他私有位址：除非該範圍列在 `HTTP_SOURCE_ALLOWED_CIDRS`，或主機列在 `HTTP_SOURCE_ALLOWED_HOSTS`，否則拒絕連線。
 
 ### 移除
@@ -35,6 +37,8 @@
   `BREAK_GLASS_USERNAME`、`BREAK_GLASS_SYSTEM_ADMIN_GROUP`、`IDENTITY_SYNC_ENABLED`、`IDENTITY_SYNC_SCHEDULE`、
   `DEFAULT_TIMEZONE`、`STAGING_INDEX_TTL_DAYS`。已從 Compose 範本、Helm values 與安裝工具移除；
   仍設定這些變數的既有檔案照常可用。
+- `S3_USE_SSL`。S3 連線是否使用 TLS 依 `S3_ENDPOINT_URL` 的開頭決定；production 照舊要求端點以 `https://` 開頭、
+  `S3_VERIFY_TLS` 為 `true`。仍設定 `S3_USE_SSL` 的既有檔案照常可用。
 - 文件與版本回應不再包含內部欄位 `storage_bucket`、`storage_key`。下載不受影響。
 - 沒有使用的內附套件 `anyio 4.14.2+nomosmart.1`；後端照舊使用 `4.14.2+nomosmart.2`。
 

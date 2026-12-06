@@ -73,6 +73,13 @@ and the migration path; use the contract shipped in that version's package.
   `IDENTITY_SYNC_ENABLED`, `IDENTITY_SYNC_SCHEDULE`, `DEFAULT_TIMEZONE` and `STAGING_INDEX_TTL_DAYS` are
   no longer read. You can delete them from `nomosmart.env` and from Helm values overrides; leaving them in
   place does no harm. Directory sync timing stays in System Management → Identity.
+- **`S3_USE_SSL` is no longer read.** TLS to S3 follows the `S3_ENDPOINT_URL` scheme. Production still
+  requires an `https://` endpoint and `S3_VERIFY_TLS=true`. You can delete `S3_USE_SSL` from `nomosmart.env`
+  and from Helm values overrides; leaving it in place does no harm.
+- **Emergency access status.** The alert route evidence shows as configured only when
+  `BREAK_GLASS_ALERTING_EVIDENCE` names an alert route. Installations where it is empty or a `CHANGE_ME`
+  placeholder (for example test environments) now show that action is needed; set the value to clear it.
+  Production installations already set it.
 - **Full-text editing follows role templates.** Members whose custom template lacks "Edit chunks and tags"
   can no longer edit a document's full text. Give that operation to the templates of members who should
   keep it. Project Owners can edit the full text, also when their member role is Viewer; the built-in Editor
