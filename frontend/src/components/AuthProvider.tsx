@@ -2,7 +2,7 @@
 
 import { useModalFocus } from "@/components/useModalFocus";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { BrowserTitle } from "@/lib/browserTitle";
 import { transportFetch } from "@/lib/transportError";
 import { FeedbackProvider } from "./FeedbackProvider";
@@ -41,6 +41,7 @@ const draftStorage = "nomosmart-session-draft-pointer";
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { locale, t } = useI18n();
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [applicationAccess, setApplicationAccess] = useState<AuthValue["applicationAccess"]>("checking");
@@ -49,7 +50,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [deadline, setDeadline] = useState<string | null>(null);
   const [connectionFailed, setConnectionFailed] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [recheckResult, setRecheckResult] = useState<"idle" | "denied" | "failed">("idle");
   const [restorePrompt, setRestorePrompt] = useState<DraftPointer | null>(null);
   // Focus stays in the prompt; Escape must not discard or restore a draft implicitly.
   const restoreDialogRef = useModalFocus(Boolean(restorePrompt), () => undefined);
@@ -124,16 +124,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
       const response = await apiFetch(`${apiBaseUrl()}/auth/me`);
       if (closing.current) return;
-      if (response.status === 403) { setApplicationAccess("denied"); setRecheckResult("denied"); }
+      if (response.status === 403) setApplicationAccess("denied");
       else if (response.ok) {
         const user = await response.json() as CurrentUser;
-        setCurrentUser(user); setApplicationAccess("granted"); setRecheckResult("idle");
+        setCurrentUser(user); setApplicationAccess("granted");
         csrf.current = user.csrf_token ?? state.csrf_token;
         setDeadline(user.idle_expires_at ?? state.idle_expires_at);
       } else throw new Error("session_profile_failed");
       setAuthReady(true); setConnectionFailed(false); setAuthError(null);
     } catch {
-      if (!closing.current) { setConnectionFailed(true); setRecheckResult("failed"); setAuthError(t("authLoadFailed")); }
+      if (!closing.current) { setConnectionFailed(true); setAuthError(t("authLoadFailed")); }
     } finally { setChecking(false); }
   }, [apiFetch, expire, t]);
 
@@ -247,8 +247,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const canViewModule = useCallback((module: string) => canAnyView(currentUser?.permissions ?? [], module), [currentUser]);
   const value = useMemo(() => ({ tokens: null, installTokens: rejectRetiredTokens, currentUser, applicationAccess, authReady, authError, userDisplayName, apiFetch, logout, can: hasPermission, canViewModule, operationGuards }), [currentUser, applicationAccess, authReady, authError, userDisplayName, apiFetch, logout, hasPermission, canViewModule, operationGuards]);
   const ready = authReady && currentUser && applicationAccess === "granted";
+  // CHG-534 DENY534-001/003: a denied account always lands on /access-denied; an admitted one never stays there.
+  useEffect(() => {
+    if (!isProtected) return;
+    if (applicationAccess === "denied" && pathname !== "/access-denied") router.replace("/access-denied");
+    else if (ready && pathname === "/access-denied") router.replace("/");
+  }, [applicationAccess, isProtected, pathname, ready, router]);
   return <AuthContext.Provider value={value}><GraphLayoutSession identity={ready ? identity : null}><FeedbackProvider currentUser={currentUser} enabled={Boolean(ready)}>
-    {!isProtected ? children : connectionFailed ? <AuthConnectionRecovery busy={checking} failed onRetry={() => { void probe(); }} /> : applicationAccess === "denied" ? <ApplicationAccessDenied onLogout={logout} onRecheck={probe} recheckResult={recheckResult} rechecking={checking} userDisplayName={userDisplayName} /> : ready ? children : <><BrowserTitle label={t("authCheckingSession")} /><main className="auth-loading" role={authError ? "alert" : "status"}>{authError || t("authCheckingSession")}</main></>}
+    {!isProtected ? children : connectionFailed ? <AuthConnectionRecovery busy={checking} failed onRetry={() => { void probe(); }} /> : applicationAccess === "denied" ? <ApplicationAccessDenied /> : ready ? children : <><BrowserTitle label={t("authCheckingSession")} /><main className="auth-loading" role={authError ? "alert" : "status"}>{authError || t("authCheckingSession")}</main></>}
     {restorePrompt ? <div ref={restoreDialogRef as React.RefObject<HTMLDivElement>} className="auth-session-modal" role="dialog" aria-modal="true" aria-labelledby="draft-restore-title"><section><h2 id="draft-restore-title">{t("restoreDraftTitle")}</h2><p>{t("restoreDraftHelp")}</p><footer><button className="action-button secondary" onClick={() => { void finishDraft(false); }} type="button">{t("discardDraft")}</button><button className="action-button" onClick={() => { void finishDraft(true); }} type="button">{t("restoreDraft")}</button></footer></section></div> : null}
   </FeedbackProvider></GraphLayoutSession></AuthContext.Provider>;
 }

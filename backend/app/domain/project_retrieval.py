@@ -17,7 +17,7 @@ from app.core.config import get_settings
 from app.core.errors import AppError, error_code
 from app.db.models import AIModel, ActiveVersionManifest, Chunk, ChunkReference, Document, DocumentVersion, EmbeddingProfile, Project
 from app.domain.ai_provider import generate_rag_answer
-from app.domain.chat_citations import chunk_display_markdown
+from app.domain.chat_citations import attach_document_titles, chunk_display_markdown
 from app.domain.chat_retrieval import fuse_ranked_hits, is_markdown_heading_only, is_structural_only
 from app.domain.chunk_artifacts import chunk_artifacts_verified, require_ready_chunk_artifacts
 from app.domain.embeddings import embed_query
@@ -241,6 +241,7 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
                                                       enabled=qa["reference_expansion_enabled"], limit=qa["reference_expansion_max_chunks"],
                                                       tuning=tuning))
         _mark_superseded(session, project_id, citations)
+    attach_document_titles(session, project_id, citations)
     tuning.trace["citations"] = len(citations)
     return citations
 

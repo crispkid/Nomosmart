@@ -1533,6 +1533,8 @@ class ProjectChatCitation(BaseModel):
     page: int | None = None
     source_mapping: list[Any] = Field(default_factory=list)
     index_name: str | None = None
+    # CHG-534 CITE534-001: the document's current name, read for each response and never persisted.
+    document_title: str | None = None
     display_markdown: str | None = None
     generation_text: str | None = Field(default=None, exclude=True)
     raw_markdown: str | None = Field(default=None, exclude=True)

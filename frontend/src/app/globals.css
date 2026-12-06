@@ -10293,7 +10293,6 @@ small {
 .state-page-brand { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
 .state-card { width: min(100%, 480px); box-sizing: border-box; display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 28px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); text-align: center; }
 .state-card h1, .state-card h2 { margin: 0; font-size: 18px; font-weight: 600; line-height: 1.4; }
-.state-card-eyebrow { margin: 0; color: var(--text2); font-size: 12px; font-weight: 500; }
 .state-card-description { max-width: 420px; margin: 0; color: var(--text2); line-height: 1.6; }
 .state-card-icon { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; }
 .state-card-icon.tone-neutral { background: var(--neutral-soft); color: var(--neutral-ink); }
@@ -10302,17 +10301,12 @@ small {
 .state-card .feedback-message { width: 100%; box-sizing: border-box; text-align: left; }
 .state-card-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 4px; }
 .forbidden-state { margin: 48px auto; }
-.application-access-account { width: 100%; box-sizing: border-box; display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 6px; background: var(--surface2); font-size: 13px; text-align: left; }
-.application-access-account span { color: var(--text2); }
-.application-access-account strong { min-width: 0; font-weight: 500; overflow-wrap: anywhere; text-align: right; }
 .recovery-reload-note { margin: 0; color: var(--text2); font-size: 13px; }
 @media (prefers-reduced-motion: reduce) { .auth-loading::before { animation: none; } }
 @media (max-width: 640px) {
   .state-card { padding: 24px 16px; }
   .state-card-actions { width: 100%; flex-direction: column; }
   .state-card-actions .action-button { width: 100%; min-height: 44px; justify-content: center; }
-  .application-access-account { flex-direction: column; gap: 4px; }
-  .application-access-account strong { text-align: left; }
 }
 
 
