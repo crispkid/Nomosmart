@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.1",
-  "required_version": "074",
+  "required_version": "075",
   "targets": {
     "SQL": {
-      "file": "V074__project_role_templates.sql",
-      "checksum": 211231438,
-      "sha256": "5cde11182c65fb2381ec6f8d400b83f6f0a61e131b7c8124045500467203a9e5"
+      "file": "V075__lookup_indexes.sql",
+      "checksum": -676671939,
+      "sha256": "9bfe70ff4c5873fd9a8f656daa94c62ce7b1f10d2c8d0e44df8b7620c68d1392"
     }
   }
 }

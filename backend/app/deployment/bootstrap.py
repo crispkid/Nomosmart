@@ -437,6 +437,22 @@ def _ensure_neo4j_service_identity(settings: DeploymentBootstrapSettings) -> Boo
 
 
 
+def _ensure_graph_schema(settings: DeploymentBootstrapSettings, *, as_admin: bool) -> dict:
+    """CHG-536 GRAPHIDX536-004: create the knowledge-graph constraints and indexes on every `ensure` run. Never blocks a
+    deployment: a failure (for example a service identity without schema privileges) is reported and the graph keeps
+    working without the indexes. The report lists labels and duplicate node ids only, never node content."""
+    from app.domain.graph_schema import ensure_graph_schema
+    auth = (settings.neo4j_admin_username.strip(), settings.neo4j_admin_password.get_secret_value()) if as_admin else None
+    try:
+        with create_neo4j_driver(settings, auth=auth) as driver:
+            with driver.session(database=settings.neo4j_database) as session:
+                report = {"status": "ready", **ensure_graph_schema(session).summary()}
+    except Exception as exc:  # sanitized: the error type only
+        report = {"status": "failed", "code": "graph_schema_failed", "error_type": type(exc).__name__}
+    print(json.dumps({"graph_schema": report}, sort_keys=True), file=sys.stderr)
+    return report
+
+
 def run_bootstrap(settings: DeploymentBootstrapSettings, *, ensure: bool) -> list[BootstrapCheck]:
     _release_id(settings)
     _reject_retired_security_environment()
@@ -445,6 +461,8 @@ def run_bootstrap(settings: DeploymentBootstrapSettings, *, ensure: bool) -> lis
     if provision_external:
         _ensure_opensearch_service_identity(settings)
         _ensure_neo4j_service_identity(settings)
+    if ensure:
+        _ensure_graph_schema(settings, as_admin=provision_external)
     checks = [
         database_check,
         _redis_check(settings),
