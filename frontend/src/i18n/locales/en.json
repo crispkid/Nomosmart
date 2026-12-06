@@ -1610,7 +1610,7 @@
   "systemModelCostCurrencyPlaceholder": "Select currency",
   "systemModelPricingNonNegative": "Model pricing must be a number greater than or equal to zero.",
   "systemModelRetryTitle": "Retry when the provider is busy",
-  "systemModelRetryHelp": "When the model answers 429, 503 or 529, wait and send again. Leave blank to use the system setting (NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS, NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS); values here take precedence. A 503 sometimes means the provider already handled the request, so a resend may be billed twice.",
+  "systemModelRetryHelp": "When the model answers 429, 503 or 529, wait and send again. Leave blank to use the system setting (NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS, NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS); values here take precedence. A 503 or 529 sometimes means the provider already handled the request, so a resend may be billed twice.",
   "systemModelRetryMaxAttempts": "Retries (0–10)",
   "systemModelRetryMaxWait": "Longest wait per retry, seconds (1–120)",
   "systemModelRetryUseSystem": "Use system setting",

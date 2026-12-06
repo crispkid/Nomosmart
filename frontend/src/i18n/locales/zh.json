@@ -1610,7 +1610,7 @@
   "systemModelCostCurrencyPlaceholder": "選擇幣別",
   "systemModelPricingNonNegative": "模型單價必須為大於或等於 0 的數值。",
   "systemModelRetryTitle": "遇到請求過多時重試",
-  "systemModelRetryHelp": "模型回應 429、503 或 529 時等待後重送。留白使用系統設定（NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS、NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS）；這裡的設定優先。503 有時代表供應商已處理請求，重送可能重複計費。",
+  "systemModelRetryHelp": "模型回應 429、503 或 529 時等待後重送。留白使用系統設定（NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS、NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS）；這裡的設定優先。503 或 529 有時代表供應商已處理請求，重送可能重複計費。",
   "systemModelRetryMaxAttempts": "重試次數（0–10）",
   "systemModelRetryMaxWait": "每次最多等待秒數（1–120）",
   "systemModelRetryUseSystem": "使用系統設定",

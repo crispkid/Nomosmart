@@ -167,5 +167,7 @@ def post_ocr_json(*, url: str, headers: dict[str, str], body: dict[str, object],
             if wait is None or wait >= window.remaining():
                 raise
             retry += 1
+            if sent is not None:
+                sent.note_retry(status)
             policy.log_retry(status_code=status, retry=retry, wait=wait)
             time.sleep(wait)

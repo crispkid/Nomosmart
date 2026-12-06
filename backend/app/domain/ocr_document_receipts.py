@@ -164,7 +164,7 @@ class DocumentOCRJournal:
     def finalize(self, *, status: str, attempted: bool, usage: dict | None, error_code: str | None = None,
                  provider_response_id: str | None = None, output_sha256: str | None = None,
                  output_bytes: int | None = None, response_sha256: str | None = None,
-                 latency_ms: int | None = None, attempt_number: int = 1):
+                 latency_ms: int | None = None, attempt_number: int = 1, unconfirmed_retries: int = 0):
         if status not in TERMINAL_STATES or type(attempted) is not bool or self.receipt_id is None:
             raise AppError("ocr_document_receipt_conflict", "Document observation is invalid", status_code=409)
         observation = {"status": status, "attempted": attempted, "usage": usage or {}, "error_code": error_code,
@@ -195,7 +195,9 @@ class DocumentOCRJournal:
                 pipeline_run_id=row.run_id, pipeline_step_id=row.step_id, actor_user_id=run.triggered_by if run else None,
                 metadata={"input_mode": "native_pdf", "receipt_id": str(row.id), "source_sha256": row.source_sha256,
                     "request_sha256": row.request_sha256, "model_config_version": frozen["config_version"],
-                    "provider_result_unconfirmed": status == "unknown", "physical_page_count": None})
+                    "provider_result_unconfirmed": status == "unknown", "physical_page_count": None,
+                    # CHG-529 RLRETRY529-007: retried 5xx answers that the provider may also have processed and charged.
+                    "unconfirmed_retries": unconfirmed_retries})
             row.status, row.attempted, row.usage = status, attempted, usage or {}
             row.usage_event_id, row.observation_sha256 = event.id, observed_hash
             row.provider_response_id, row.output_sha256, row.output_bytes = provider_response_id, output_sha256, output_bytes

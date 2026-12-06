@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from base64 import b64encode
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 import math
@@ -126,14 +126,11 @@ def native_output_limit(tokens, capabilities) -> int:
     return output_limit
 
 
-# CHG-529 RLRETRY529-004 / RLRETRY529-007 (Parked): OCR resends only after 429, which the receipt journal records as a
-# confirmed rejection. A 5xx is an unconfirmed, possibly paid dispatch that the journal never resends.
-OCR_RETRYABLE_STATUSES = frozenset({429})
-
-
 def ocr_retry_policy(model, settings):
-    policy = retry_policy_for(model, settings, "ocr_extract")
-    return replace(policy, statuses=OCR_RETRYABLE_STATUSES) if policy is not None else None
+    """CHG-529 RLRETRY529-004 / RLRETRY529-007: OCR retries 429, 503 and 529 like the other background calls (Peter
+    2026-12-06「B」). A retried 5xx may have been processed and charged; the call counts those retries
+    (`unconfirmed_retries`) and the receipt's usage event records them."""
+    return retry_policy_for(model, settings, "ocr_extract")
 
 
 @dataclass(repr=False)
@@ -158,6 +155,7 @@ class PreparedNativeOCRCall:
     observed_row: object | None = None
     retry: object | None = None  # CHG-529: RetryPolicy for this document's OCR requests
     attempts: int = 1  # requests sent for the call, retries included (usage attempt_number)
+    unconfirmed_retries: int = 0  # retried 5xx answers: requests the provider may have processed and charged
 
 
 class NativePDFOCRAdapter:
@@ -253,7 +251,8 @@ class NativePDFOCRAdapter:
     def _failure(self, call, error, *, status, attempted, usage=None, response_sha256=None, provider_id=None):
         call.journal.finalize(status=status, attempted=attempted, usage=usage or {}, error_code=error.code,
             provider_response_id=provider_id, response_sha256=response_sha256,
-            latency_ms=max(0, int((perf_counter() - call.started) * 1000)), attempt_number=call.attempts)
+            latency_ms=max(0, int((perf_counter() - call.started) * 1000)), attempt_number=call.attempts,
+            unconfirmed_retries=call.unconfirmed_retries)
         error.ocr_usage_recorded, error.ocr_receipt_id = True, str(call.journal.receipt_id)
 
     def call_provider(self, call):
@@ -268,7 +267,7 @@ class NativePDFOCRAdapter:
                         body=call.request, verify=call.verify, window=call.window,
                         max_request_bytes=call.request_cap, max_response_bytes=call.response_cap)
                 finally:
-                    call.attempts = max(1, sent.attempts)
+                    call.attempts, call.unconfirmed_retries = max(1, sent.attempts), sent.unconfirmed
             call.attempted = True
             return call.response
         except AppError as error:
@@ -316,7 +315,7 @@ class NativePDFOCRAdapter:
             call.observed_row = call.journal.finalize(status="confirmed_completed", attempted=True, usage=usage,
                 provider_response_id=provider_id, output_sha256=sha256(body).hexdigest(), output_bytes=len(body),
                 response_sha256=response_hash, latency_ms=max(0, int((perf_counter() - call.started) * 1000)),
-                attempt_number=call.attempts)
+                attempt_number=call.attempts, unconfirmed_retries=call.unconfirmed_retries)
             return call.observed_row
         except AppError as error:
             self._failure(call, error, status=status, attempted=True, usage=usage,

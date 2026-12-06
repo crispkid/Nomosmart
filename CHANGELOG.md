@@ -16,7 +16,7 @@ image digests and known limitations.
 
 - Settings `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS` (0–10, default 0) and `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS`
   (1–120, default 30): Tagging, Embedding builds and OCR can wait and send again when the provider answers 429, 503
-  or 529 (OCR: 429 only). Tagging, OCR and Embedding models can set their own values, which take precedence.
+  or 529. Tagging, OCR and Embedding models can set their own values, which take precedence.
   Chat is unchanged. With the default nothing is retried.
 - Setting `NOMOSMART_TAGGING_MAX_CONCURRENCY` (1–16, default 1): the processing auto-tag step can send several
   Tagging Model calls at once. With the default it asks one at a time as before; tag results are the same either way.

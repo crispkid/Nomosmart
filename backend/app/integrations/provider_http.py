@@ -67,8 +67,14 @@ class RetryPolicy:
 
 @dataclass
 class RetryOutcome:
-    """Requests actually sent for one call (the usage record's attempt_number)."""
+    """Requests actually sent for one call (the usage record's attempt_number), and how many of the answers that were
+    retried were 5xx: the provider may have processed (and charged for) those requests (CHG-529 RLRETRY529-007)."""
     attempts: int = 0
+    unconfirmed: int = 0
+
+    def note_retry(self, status_code: int) -> None:
+        if status_code >= 500:
+            self.unconfirmed += 1
 
 
 _RETRY: ContextVar[tuple[RetryPolicy | None, RetryOutcome] | None] = ContextVar("provider_retry", default=None)
@@ -200,6 +206,8 @@ def post_provider_json(url: str, body: dict[str, Any], *, headers: dict[str, str
             if wait is None:
                 raise
             retry += 1
+            if outcome is not None:
+                outcome.note_retry(exc.status_code)
             policy.log_retry(status_code=exc.status_code, retry=retry, wait=wait)
             time.sleep(wait)
 
