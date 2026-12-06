@@ -11,11 +11,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import Chunk
+from app.db.models import Chunk, Document
 
 
 _CITATION_MARKER = re.compile(r"\[(\d+)\]")
-_TRANSIENT_CITATION_FIELDS = {"display_markdown", "generation_text", "raw_markdown"}
+_TRANSIENT_CITATION_FIELDS = {"display_markdown", "document_title", "generation_text", "raw_markdown"}
 _PERSISTED_CITATION_FIELDS = {
     "document_id",
     "document_version_id",
@@ -193,6 +193,7 @@ def hydrate_citation_groups(
         else {}
     )
 
+    titles = document_titles(session, project_id, {chunk.document_id for chunk in chunks_by_id.values()})
     hydrated_groups: list[list[Any]] = []
     for group in normalized_groups:
         hydrated: list[Any] = []
@@ -206,9 +207,28 @@ def hydrate_citation_groups(
                 if response_citation.get("chunk_index") is None:
                     response_citation["chunk_index"] = chunk.chunk_index
                 response_citation["display_markdown"] = chunk_display_markdown(chunk)
+                response_citation["document_title"] = titles.get(chunk.document_id)
             hydrated.append(response_citation)
         hydrated_groups.append(hydrated)
     return hydrated_groups
+
+
+def document_titles(session: Session, project_id: UUID, document_ids: set[UUID]) -> dict[UUID, str]:
+    """CHG-534 CITE534-001: current names of the project's documents, read once per response."""
+
+    if not document_ids:
+        return {}
+    return dict(session.execute(
+        select(Document.id, Document.title).where(
+            Document.id.in_(document_ids), Document.project_id == project_id, Document.is_deleted.is_(False))).all())
+
+
+def attach_document_titles(session: Session, project_id: UUID, citations: Sequence[Any]) -> None:
+    """CHG-534 CITE534-001: give freshly retrieved citations their document's current name."""
+
+    titles = document_titles(session, project_id, {citation.document_id for citation in citations})
+    for citation in citations:
+        citation.document_title = titles.get(citation.document_id)
 
 
 def chunk_display_markdown(chunk: Chunk) -> str:

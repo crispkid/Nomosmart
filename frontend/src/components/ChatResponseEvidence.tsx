@@ -159,7 +159,7 @@ export function ChatResponseEvidence({
               <div><dt>{t("labelChunk")}</dt><dd>{selected.citation.chunk_index !== null && selected.citation.chunk_index !== undefined ? format("chatCitationChunkNumber", { number: selected.citation.chunk_index }) : t("chatCitationChunkNumberUnavailable")}</dd></div>
               <div><dt>{t("chatCitationTechnicalId")}</dt><dd>{selected.citation.chunk_id}</dd></div>
               <div><dt>{t("labelVersion")}</dt><dd>{selected.citation.document_version_id}</dd></div>
-              <div><dt>{t("labelDocument")}</dt><dd>{selected.citation.document_id}</dd></div>
+              <div><dt>{t("labelDocument")}</dt><dd>{selected.citation.document_title || selected.citation.document_id}</dd></div>
               <div><dt>{t("labelIndex")}</dt><dd>{selected.citation.index_name || t("citationPublishedIndex")}</dd></div>
             </dl>
             <div className="modal-actions">
