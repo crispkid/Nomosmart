@@ -47,6 +47,7 @@ _FIELDS = {
     PublicApiRequestLog: (
         "id", "question_encrypted", "answer_encrypted", "citations_encrypted",
         "end_user_metadata_encrypted", "rewritten_query_encrypted", "end_user_identity_hash", "end_user_employee_id",
+        "redacted_at",
     ),
     ChatFeedbackEvent: (
         "id", "public_response_id", "integration_client_id", "idempotency_key_hash",
@@ -88,6 +89,7 @@ class Cell:
 class RotationPlan:
     cells: list[Cell] = field(default_factory=list, repr=False)
     identities: list[tuple[object, str]] = field(default_factory=list, repr=False)
+    cleared_identities: list[object] = field(default_factory=list, repr=False)
     expired_public_operations: list[UUID] = field(default_factory=list, repr=False)
     digest: str = ""
     counts: dict[str, int] = field(default_factory=dict)
@@ -95,7 +97,8 @@ class RotationPlan:
 
     def summary(self) -> dict:
         return {"inventory_digest": self.digest, "tool_source_digest": self.source_digest, "encrypted_cells": len(self.cells),
-                "identity_hashes": len(self.identities), "fields": self.counts,
+                "identity_hashes": len(self.identities), "cleared_identity_hashes": len(self.cleared_identities),
+                "fields": self.counts,
                 "expired_public_replay_rows": len(self.expired_public_operations)}
 
 
@@ -243,7 +246,12 @@ def _plan(session: Session, *, current: bytes, candidate: bytes, before: str, af
                 counts[model.__tablename__ + "." + column] += 1
                 if column == "end_user_metadata_encrypted":
                     metadata = json.loads(plaintext)
-            if model in {PublicApiRequestLog, ChatFeedbackEvent} and row.end_user_identity_hash:
+            if (model is PublicApiRequestLog and row.end_user_identity_hash and row.redacted_at is not None
+                    and not row.end_user_metadata_encrypted):
+                # CHG-521: retention removed the employee id with the content, so the hash cannot be
+                # recomputed under the new key; rotation clears it (the response no longer takes feedback).
+                result.cleared_identities.append(row)
+            elif model in {PublicApiRequestLog, ChatFeedbackEvent} and row.end_user_identity_hash:
                 employee = metadata.get("employee_id") if isinstance(metadata, dict) else row.end_user_employee_id
                 if (not isinstance(employee, str) or not employee.strip()
                         or not hmac.compare_digest(row.end_user_identity_hash, _fingerprint(current, employee))):
@@ -301,10 +309,16 @@ def rotate(engine, *, expected_digest: str, operation_id: UUID, writers_quiesced
                     raise refusal("app_key_previous_generation_still_valid")
             for row, employee in plan.identities:
                 row.end_user_identity_hash = _fingerprint(candidate, employee)
+            for row in plan.cleared_identities:
+                row.end_user_identity_hash = None
             session.flush()
             for row, employee in plan.identities:
                 session.refresh(row, attribute_names=["end_user_identity_hash"])
                 if not hmac.compare_digest(row.end_user_identity_hash, _fingerprint(candidate, employee)):
+                    raise refusal("app_key_postwrite_verification_failed")
+            for row in plan.cleared_identities:
+                session.refresh(row, attribute_names=["end_user_identity_hash"])
+                if row.end_user_identity_hash is not None:
                     raise refusal("app_key_postwrite_verification_failed")
             if plan.expired_public_operations:
                 session.execute(delete(IdempotencyKey).where(IdempotencyKey.id.in_(plan.expired_public_operations),
@@ -335,8 +349,10 @@ def inspect_operation(engine, *, expected_database: str, operation_id: UUID) -> 
         if not rows:
             return {"status": "NOT_COMMITTED_READBACK", "operation_id": str(operation_id)}
         fields = ("inventory_digest", "tool_source_digest", "encrypted_cells", "identity_hashes", "fields", "expired_public_replay_rows")
+        # Operations recorded before CHG-521 never cleared an identity hash.
         return {"status": "COMMITTED_READBACK_REQUIRES_CONSUMER_VERIFICATION", "operation_id": str(operation_id),
-                **{name: rows[0].summary[name] for name in fields}}
+                **{name: rows[0].summary[name] for name in fields},
+                "cleared_identity_hashes": rows[0].summary.get("cleared_identity_hashes", 0)}
 
 
 def main() -> int:

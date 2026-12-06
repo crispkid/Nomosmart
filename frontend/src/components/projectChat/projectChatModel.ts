@@ -1,6 +1,6 @@
 // Project chat test model: types and pure helpers (split from ProjectChatTest, OPT424-038).
 import { UiValidationError } from "@/lib/transportError";
-import { type ChatTurnContext, type ConversationMode, type ProjectChatCitation, type ProjectChatConversationResponse } from "@/lib/api";
+import { type ChatTurnContext, type ConversationMode, type ProjectChatCitation, type ProjectChatConversationResponse, type ValidationRunItem } from "@/lib/api";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
 import { checkScenarios, scenarioFields } from "@/lib/validationScenarios";
 import { type TranslationKey } from "@/lib/i18nClient";
@@ -9,6 +9,19 @@ import { operationalErrorMessage } from "@/lib/operationalMessages";
 export type ChatDocument = { id: string; documentId: string; title: string; version: string; source: string; chunks: number; documentStatus: string; versionStatus: string };
 export type Entry = { id: number; recordId?: string; validationItemId?: string; question: string; answer?: string; citations?: ProjectChatCitation[]; loading?: boolean; error?: string; status?: "answered" | "no_answer"; retrievalStrategy?: string; context?: ChatTurnContext };
 export type Judgment = "correct" | "revision";
+
+/**
+ * CHG-520 VAL520-001: a validation entry follows its input question. A retry gives the question a new
+ * item id but keeps its input_item_id, so entries store and look up the input_item_id.
+ */
+export function validationItemsByInput(items: ValidationRunItem[]): Map<string, ValidationRunItem> {
+  return new Map(items.map((item) => [item.input_item_id, item]));
+}
+
+/** CHG-520 VAL520-003: opening the upload dialog keeps a queued or running run, so its polling goes on. */
+export function keepsValidationRunOnUpload(status: string | undefined): boolean {
+  return status === "queued" || status === "running";
+}
 export type CsvValidationQuestion = {
   question: string;
   expected_answer?: string | null;
