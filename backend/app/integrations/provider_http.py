@@ -51,6 +51,17 @@ def verify_tls_setting(config: object) -> bool:
     return bool(value)
 
 
+def timeout_setting(value: object, *, default: int, maximum: int | None = None) -> int:
+    """A configured timeout in seconds (CHG-520 PROBE520-001): free-form JSON, so a missing or non-numeric value
+    uses the default instead of failing the request; at least 1 second, at most `maximum` when given."""
+    try:
+        seconds = default if value is None or value == "" else int(value)
+    except (TypeError, ValueError):
+        seconds = default
+    seconds = max(1, seconds)
+    return min(seconds, maximum) if maximum is not None else seconds
+
+
 def _tls_verification(verify_tls: bool) -> ssl.SSLContext | bool:
     if not verify_tls:
         return ssl._create_unverified_context()  # noqa: S323 - operator-configured per model

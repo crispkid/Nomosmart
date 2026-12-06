@@ -159,7 +159,6 @@ class Settings(MigrationProbeSettings):
     s3_object_prefix: str = ""
     s3_access_key_id: SecretStr = SecretStr("")
     s3_secret_access_key: SecretStr = SecretStr("")
-    s3_use_ssl: bool = False
     s3_verify_tls: bool = False
     s3_ca_cert_path: str = ""
 
@@ -399,7 +398,7 @@ class Settings(MigrationProbeSettings):
             errors.append("PUBLIC_API_CONTENT_RETENTION_DAYS must not exceed PUBLIC_API_RECORD_RETENTION_DAYS")
         if not self.deployment_bootstrap_release.strip():
             errors.append("DEPLOYMENT_BOOTSTRAP_RELEASE must identify the current deployment")
-        if not self.break_glass_alerting_evidence.strip() or "CHANGE_ME" in self.break_glass_alerting_evidence.upper():
+        if not self.break_glass_alerting_configured:
             errors.append("BREAK_GLASS_ALERTING_EVIDENCE must identify a real production alert route")
 
         self._require_production_https("FRONTEND_APP_ORIGIN", self.frontend_app_origin, errors)
@@ -409,8 +408,9 @@ class Settings(MigrationProbeSettings):
         for origin in self.cors_origins:
             self._require_production_https("CORS_ALLOWED_ORIGINS", origin, errors)
 
-        if not self.s3_use_ssl or not self.s3_verify_tls:
-            errors.append("S3_USE_SSL and S3_VERIFY_TLS must be enabled")
+        # CHG-522 S3TLS522-001: TLS follows the S3_ENDPOINT_URL scheme (https required above); S3_USE_SSL is retired.
+        if not self.s3_verify_tls:
+            errors.append("S3_VERIFY_TLS must be enabled")
         if not self.opensearch_verify_tls:
             errors.append("OPENSEARCH_VERIFY_TLS must be enabled")
         if not Path(self.kubernetes_secret_mount_root).is_absolute():
@@ -442,6 +442,12 @@ class Settings(MigrationProbeSettings):
         host = (parsed.hostname or "").lower()
         if parsed.scheme != "https" or not host or host in {"localhost", "127.0.0.1", "::1"}:
             errors.append(f"{name} must use a non-local HTTPS URL")
+
+    @property
+    def break_glass_alerting_configured(self) -> bool:
+        """CHG-522 BGALERT522-001, D522-04: the alert route evidence is set and is not a template placeholder."""
+        evidence = self.break_glass_alerting_evidence.strip()
+        return bool(evidence) and "CHANGE_ME" not in evidence.upper()
 
     @property
     def cors_origins(self) -> list[str]:

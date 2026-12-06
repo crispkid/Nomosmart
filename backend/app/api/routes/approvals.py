@@ -691,6 +691,7 @@ def publish_document_version(
     require_project_scope(version.project_id, set(context.visible_project_ids))
     if session.get(ProjectOwner, (version.project_id, context.user_id)) is None:
         raise AppError("project_owner_required", "Project Owner relationship is required to publish", status_code=403)
+    _require_active_project(session, version.project_id)  # CHG-520 REEMB520-001: archived or rebuilding projects refuse
     document = session.get(Document, version.document_id)
     if document is None or document.is_deleted or document.status == "deleted":
         # CHG-452 REVDEL452-003: an approved version of a deleted document is not published.
@@ -736,6 +737,7 @@ def switch_document_version_active(
     require_project_scope(version.project_id, set(context.visible_project_ids))
     if session.get(ProjectOwner, (version.project_id, context.user_id)) is None:
         raise AppError("project_owner_required", "Project Owner relationship is required to switch active version", status_code=403)
+    _require_active_project(session, version.project_id)  # CHG-520 REEMB520-001: archived or rebuilding projects refuse
     document = session.get(Document, version.document_id)
     if document is None:
         raise AppError("document_not_found", "Document was not found", status_code=404)

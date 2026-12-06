@@ -8,7 +8,7 @@ from sqlalchemy import delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db.models import (
     AIModelUsageEvent,
     ActiveVersionManifest,
@@ -16,14 +16,17 @@ from app.db.models import (
     ApprovalTask,
     ChatRecord,
     Chunk,
+    ChunkReference,
     ChunkTag,
     DataConnection,
     DataSyncRun,
     Document,
     DocumentContentState,
+    DocumentContentUpdate,
     DocumentReference,
     DocumentReferenceEvent,
     DocumentVersion,
+    DocumentVersionStation,
     DocumentVersionTag,
     EmbeddingBuild,
     EmbeddingBuildVector,
@@ -145,6 +148,9 @@ def begin_project_archive(
         raise AppError("stale_project_version", "Project was changed by another request", status_code=409)
     if confirmation_name != project.name:
         raise AppError("project_confirmation_mismatch", "Project name confirmation does not match", status_code=422)
+    # CHG-520 ARCH520-001: archiving is a project write; it waits for the project's rebuild (REEMB511-004).
+    from app.domain.embedding_rebuild import require_project_not_rebuilding
+    require_project_not_rebuilding(session, project.id)
 
     impact = archive_impact(session, project)
     now = datetime.now(UTC)
@@ -233,11 +239,12 @@ def execute_project_archive_cleanup(session: Session, *, settings: Settings, run
         session.commit()
         return
 
+    token = uuid4()
     run.status = "running"
     run.started_at = run.started_at or now
     run.heartbeat_at = now
-    run.lease_token = uuid4()
-    run.lease_expires_at = now + timedelta(hours=1)
+    run.lease_token = token
+    run.lease_expires_at = now + ARCHIVE_LEASE
     run.attempt += 1
     run.error_code = None
     run.error_message = None
@@ -248,12 +255,15 @@ def execute_project_archive_cleanup(session: Session, *, settings: Settings, run
     try:
         _assert_archive_cleanup_safe(session, project.id, unfinished_versions, cleanup_run_id=run_id)
         deleted_s3 = _delete_unfinished_s3_objects(settings, session, unfinished_versions, retained_versions)
+        _renew_archive_lease(session, run_id, token)
         deleted_search = _delete_unfinished_search_artifacts(settings, unfinished_versions, retained_versions)
+        _renew_archive_lease(session, run_id, token)
         deleted_graph = _delete_unfinished_graph_artifacts(settings, unfinished_versions)
+        _renew_archive_lease(session, run_id, token)
         counts = _purge_unfinished_database_rows(session, project.id, unfinished_versions, cleanup_run_id=run_id)
         run = session.scalar(select(ProjectArchiveRun).where(ProjectArchiveRun.id == run_id).with_for_update())
-        if run is None:
-            session.rollback()
+        if run is None or run.status != "running" or run.lease_token != token:
+            session.rollback()  # CHG-520 ARCH520-003: another worker owns the run now; its result stands.
             return
         run.status = "completed"
         run.completed_at = datetime.now(UTC)
@@ -270,12 +280,28 @@ def execute_project_archive_cleanup(session: Session, *, settings: Settings, run
         session.commit()
     except Exception as exc:
         session.rollback()
+        if error_code(exc, "") == "archive_cleanup_lease_lost":
+            return
         run = session.scalar(select(ProjectArchiveRun).where(ProjectArchiveRun.id == run_id).with_for_update())
-        if run is not None:
-            _fail_run(session, run, getattr(exc, "code", "project_archive_cleanup_failed"))
+        if run is not None and run.lease_token == token:
+            _fail_run(session, run, error_code(exc, "project_archive_cleanup_failed"))
             add_audit(session, actor_user_id=run.requested_by, action="project.archive.cleanup.failed", resource_type="project", resource_id=run.project_id, result="failed", request_id=None, summary={"archive_run_id": str(run.id), "error_code": run.error_code, "attempt": run.attempt})
             session.commit()
         raise
+
+
+ARCHIVE_LEASE = timedelta(hours=1)
+
+
+def _renew_archive_lease(session: Session, run_id: UUID, token: UUID) -> None:
+    """CHG-520 ARCH520-003: extend the lease in its own transaction; the cleanup's own work stays uncommitted."""
+    now = datetime.now(UTC)
+    with Session(bind=session.get_bind()) as heartbeat:
+        renewed = heartbeat.execute(update(ProjectArchiveRun).where(ProjectArchiveRun.id == run_id, ProjectArchiveRun.status == "running",
+            ProjectArchiveRun.lease_token == token).values(heartbeat_at=now, lease_expires_at=now + ARCHIVE_LEASE)).rowcount
+        heartbeat.commit()
+    if not renewed:
+        raise AppError("archive_cleanup_lease_lost", "The archive cleanup was taken over by another worker", status_code=409)
 
 
 def recover_stale_project_archive_runs(session: Session) -> int:
@@ -487,6 +513,9 @@ def _purge_unfinished_database_rows(session: Session, project_id: UUID, versions
     session.execute(delete(ApprovalTask).where(ApprovalTask.document_version_id.in_(version_ids)))
     session.execute(delete(ApprovalRequest).where(ApprovalRequest.document_version_id.in_(version_ids)))
     session.execute(delete(GraphSyncJob).where(GraphSyncJob.document_version_id.in_(version_ids)))
+    _delete_content_update_jobs(session, or_(DocumentContentUpdate.document_version_id.in_(version_ids),
+        DocumentContentUpdate.source_version_id.in_(version_ids),
+        DocumentContentUpdate.pipeline_run_id.in_(pipeline_ids) if pipeline_ids else False))
     if pipeline_ids:
         session.execute(delete(PipelineRun).where(PipelineRun.id.in_(pipeline_ids)))
     if sync_ids:
@@ -501,6 +530,8 @@ def _purge_unfinished_database_rows(session: Session, project_id: UUID, versions
         DocumentContentState.project_id == project_id,
         DocumentContentState.document_version_id.in_(version_ids)))
     session.execute(update(DocumentVersion).where(DocumentVersion.source_version_id.in_(version_ids)).values(source_version_id=None))
+    # CHG-520 ARCH520-002: the four-station state has no cascade; it goes with its version.
+    session.execute(delete(DocumentVersionStation).where(DocumentVersionStation.document_version_id.in_(version_ids)))
     session.execute(delete(DocumentVersion).where(DocumentVersion.id.in_(version_ids)))
 
     deleted_documents = 0
@@ -527,7 +558,12 @@ def _purge_unfinished_database_rows(session: Session, project_id: UUID, versions
                 .values(document_id=None, pipeline_run_id=None, pipeline_step_id=None)
             )
             session.execute(delete(DataSyncRun).where(DataSyncRun.document_id == document_id))
+            _delete_content_update_jobs(session, DocumentContentUpdate.document_id == document_id)
             session.execute(delete(PipelineRun).where(PipelineRun.document_id == document_id))
+            # CHG-520 ARCH520-002: references from other documents become unresolved, as when a document is deleted.
+            session.execute(update(ChunkReference).where(ChunkReference.target_document_id == document_id)
+                            .values(target_document_id=None, status="unresolved", updated_at=datetime.now(UTC),
+                                    lock_version=ChunkReference.lock_version + 1))
             session.execute(update(DocumentVersion).where(DocumentVersion.source_document_id == document_id).values(source_document_id=None))
             session.execute(delete(DocumentReferenceEvent).where(DocumentReferenceEvent.source_document_id == document_id))
             session.execute(delete(Document).where(Document.id == document_id))
@@ -535,6 +571,15 @@ def _purge_unfinished_database_rows(session: Session, project_id: UUID, versions
     used_tag_ids = select(ChunkTag.tag_id).union(select(DocumentVersionTag.tag_id))
     session.execute(delete(Tag).where(Tag.project_id == project_id, ~Tag.id.in_(used_tag_ids)))
     return {"versions": len(version_ids), "documents": deleted_documents}
+
+
+def _delete_content_update_jobs(session: Session, where) -> None:
+    """CHG-520 ARCH520-002: content update jobs of removed versions, with their queued events."""
+    job_ids = list(session.scalars(select(DocumentContentUpdate.id).where(where)))
+    if job_ids:
+        session.execute(delete(OutboxEvent).where(OutboxEvent.aggregate_type == "document_content_update",
+                                                  OutboxEvent.aggregate_id.in_(job_ids)))
+        session.execute(delete(DocumentContentUpdate).where(DocumentContentUpdate.id.in_(job_ids)))
 
 
 def _delete_unfinished_outbox_events(

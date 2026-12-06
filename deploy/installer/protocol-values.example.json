@@ -71,7 +71,6 @@
     "env": {
       "REDIS_HA_MODE": "standalone",
       "REDIS_TLS_CA_CERT_PATH": "/etc/nomosmart/tls/redis-ca.crt",
-      "S3_USE_SSL": "true",
       "S3_VERIFY_TLS": "true",
       "OPENSEARCH_VERIFY_TLS": "true",
       "FRONTEND_APP_ORIGIN": "https://nomosmart.example.invalid",
