@@ -216,6 +216,9 @@ backend:
     REPORT_EXPORT_BATCH_SIZE: "500"
     REPORT_EXPORT_TIMEOUT_SECONDS: "300"
     NOMOSMART_MODEL_USAGE_WRITE_TIMEOUT_SECONDS: "10"
+    # Tagging Model calls one document's auto-tag step sends at once (1-16). Calls at once across the
+    # deployment = worker replicas x worker.concurrency x this value; keep it within the provider's rate limit.
+    NOMOSMART_TAGGING_MAX_CONCURRENCY: "1"
     # Celery beat intervals in seconds (OPT424-019).
     NOMOSMART_BEAT_DIRECTORY_SCHEDULE_CHECK_SECONDS: "60"
     NOMOSMART_BEAT_DATA_SOURCE_SYNC_SECONDS: "60"

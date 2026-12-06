@@ -13,6 +13,8 @@
 
 ### 新增
 
+- 設定 `NOMOSMART_TAGGING_MAX_CONCURRENCY`（1–16，預設 1）：處理流程的自動貼標步驟可以同時送出多個貼標模型請求。
+  預設值照舊一次問一個；不論設定多少，標籤結果都相同。
 - API：`GET /projects/{project_id}/chat/validation-runs/{run_id}?view=progress` 回傳執行狀態與每題的 id、狀態
   （不含答案）；`GET /projects/{project_id}/chat/validation-runs/{run_id}/items?item_ids=…` 回傳指定題目的完整內容，
   一次最多 50 題。不帶 `view` 的讀取不變。

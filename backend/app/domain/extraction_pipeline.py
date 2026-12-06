@@ -5,17 +5,20 @@ import json
 import logging
 import re
 import ssl
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
 from base64 import b64encode
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from time import perf_counter
-from typing import Any, Protocol
+from typing import Any, Callable, Protocol
 from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import delete, desc, select
+from sqlalchemy import inspect as sa_inspect
 from sqlalchemy.orm import Session
 from app.domain.tag_store import get_or_create_project_tag, get_or_create_project_tags
 
@@ -1508,43 +1511,56 @@ def _apply_llm_tags(
     kept_document_tags = [tag.name for tag in session.scalars(select(Tag).join(DocumentVersionTag, DocumentVersionTag.tag_id == Tag.id).where(
         DocumentVersionTag.document_version_id == version.id, DocumentVersionTag.source == "llm"))]
     step_id = session.scalar(select(PipelineRunStep.id).where(PipelineRunStep.run_id == pipeline.id, PipelineRunStep.step_name == "auto_tag"))
-    usage: list[dict[str, object]] = []
-
-    def ask(text: str, *, max_tags: int, allow_empty: bool, usage_purpose: str, chunk_id: UUID | None = None) -> AIProviderResult:
-        return _ask_pipeline_tagging_model(settings=settings, model=model, prompt=prompt, text=text, max_tags=max_tags, allow_empty=allow_empty,
-                                            usage_purpose=usage_purpose, project=project, version=version, pipeline=pipeline, step_id=step_id,
-                                            usage=usage, chunk_id=chunk_id)
+    if sa_inspect(model).unloaded:
+        session.refresh(model)  # CHG-528 D528-03: calls may run on other threads, which must not lazy-load through this session
+    record = {"model": model, "source_channel": "pipeline", "project_id": project.id, "document_id": version.document_id,
+              "document_version_id": version.id, "pipeline_run_id": pipeline.id, "pipeline_step_id": step_id, "actor_user_id": actor_user_id}
 
     # CHG-527 TAGLOCK527-002: every Tagging model call comes first and writes nothing, so no row lock is held while a model
     # answers; everything is then written at once (TAGBATCH527-001). A failed call still writes what finished (D527-05).
+    # CHG-528 TAGPAR528-002/003: up to `tagging_max_concurrency` calls run at once; results keep the chunk order.
+    calls: list[Callable[[], tuple[TaggingAnswer, list[dict[str, object]]]]] = []
+
+    def call(text: str, *, max_tags: int, allow_empty: bool, usage_purpose: str, chunk_id: UUID | None = None) -> int:
+        calls.append(lambda: _ask_pipeline_tagging_model(settings=settings, model=model, prompt=prompt, text=text, max_tags=max_tags,
+                                                         allow_empty=allow_empty, usage_purpose=usage_purpose, record=record, chunk_id=chunk_id))
+        return len(calls) - 1
+
+    document_call: int | None = None
+    if (version.chunk_strategy or {}).get("document_tag_receipt") == document_receipt and kept_document_tags:
+        # CHG-442 STAGE442-009/010: the document text is unchanged; keep its tags without a model call.
+        document_tags = kept_document_tags
+    else:
+        document_call = call(document_source, max_tags=8, allow_empty=False, usage_purpose="document_auto_tag")
+        document_tags = []
+    planned: list[tuple[Chunk, str, int | None]] = []
+    for chunk in chunks:
+        chunk_text = (chunk.retrieval_text or chunk.markdown_content or chunk.content or "").strip()
+        # Unchanged chunk (same input, model and prompt): its tags, manual ones included, stay as they are.
+        reused = tag_receipt_matches(chunk, model=model, prompt=prompt, text=chunk_text)
+        planned.append((chunk, chunk_text, None if reused else call(chunk_text, max_tags=5, allow_empty=True, usage_purpose="chunk_auto_tag",
+                                                                    chunk_id=chunk.id)))
+    answers, usage, failure = _run_tagging_calls(calls, settings.tagging_max_concurrency)
+
     document: dict[str, object] | None = None
+    if document_call is not None and answers[document_call] is not None:
+        document_result, document_tags = answers[document_call]
+        document = {"tags": document_tags, "metadata": _tag_metadata(document_result, model=model, pipeline=pipeline, scope="document")}
     called_chunks: list[tuple[Chunk, dict[str, object], list[str]]] = []
     chunk_results: list[dict[str, object]] = []
     reused_tag_chunks = 0
-    failure: AppError | None = None
-    try:
-        if (version.chunk_strategy or {}).get("document_tag_receipt") == document_receipt and kept_document_tags:
-            # CHG-442 STAGE442-009/010: the document text is unchanged; keep its tags without a model call.
-            document_tags = kept_document_tags
-        else:
-            document_result = ask(document_source, max_tags=8, allow_empty=False, usage_purpose="document_auto_tag")
-            document_tags = _result_tags(document_result)
-            document = {"tags": document_tags, "metadata": _tag_metadata(document_result, model=model, pipeline=pipeline, scope="document")}
-        for chunk in chunks:
-            chunk_text = (chunk.retrieval_text or chunk.markdown_content or chunk.content or "").strip()
-            if tag_receipt_matches(chunk, model=model, prompt=prompt, text=chunk_text):
-                # Unchanged chunk (same input, model and prompt): its tags, manual ones included, stay as they are.
-                reused_tag_chunks += 1
-                chunk_results.append({"chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "reused": True})
-                continue
-            chunk_result = ask(chunk_text, max_tags=5, allow_empty=True, usage_purpose="chunk_auto_tag", chunk_id=chunk.id)
-            chunk_tags = _result_tags(chunk_result, allow_empty=True)
-            chunk_metadata = _tag_metadata(chunk_result, model=model, pipeline=pipeline, scope="chunk", chunk_id=chunk.id)
-            chunk_metadata["tag_input_sha256"] = hashlib.sha256(chunk_text.encode()).hexdigest()
-            called_chunks.append((chunk, chunk_metadata, chunk_tags))
-            chunk_results.append({"chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "tags": chunk_tags})
-    except AppError as exc:
-        failure = exc
+    for chunk, chunk_text, index in planned:
+        if index is None:
+            reused_tag_chunks += 1
+            chunk_results.append({"chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "reused": True})
+            continue
+        if answers[index] is None:
+            continue  # failed, or not started after a failure
+        chunk_result, chunk_tags = answers[index]
+        chunk_metadata = _tag_metadata(chunk_result, model=model, pipeline=pipeline, scope="chunk", chunk_id=chunk.id)
+        chunk_metadata["tag_input_sha256"] = hashlib.sha256(chunk_text.encode()).hexdigest()
+        called_chunks.append((chunk, chunk_metadata, chunk_tags))
+        chunk_results.append({"chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "tags": chunk_tags})
 
     version.llm_model_id = model.id
     _delete_rule_tag_links(session, version, chunks)
@@ -1599,6 +1615,9 @@ def _link_llm_tag(session: Session, links: dict, key, make, *, metadata: dict[st
     link.source, link.confidence_score, link.metadata_, link.created_by = "llm", None, metadata, actor_user_id
 
 
+TaggingAnswer = tuple[AIProviderResult, list[str]]
+
+
 def _ask_pipeline_tagging_model(
     *,
     settings: Settings,
@@ -1608,26 +1627,83 @@ def _ask_pipeline_tagging_model(
     max_tags: int,
     allow_empty: bool,
     usage_purpose: str,
-    project: Project,
-    version: DocumentVersion,
-    pipeline: PipelineRun,
-    step_id: UUID | None,
-    usage: list[dict[str, object]],
+    record: dict[str, object],
     chunk_id: UUID | None = None,
-) -> AIProviderResult:
-    """One Tagging model call. Its usage record is appended to `usage` for the caller to write later (CHG-527)."""
-    record = {"model": model, "usage_purpose": usage_purpose, "source_channel": "pipeline", "project_id": project.id,
-              "document_id": version.document_id, "document_version_id": version.id, "pipeline_run_id": pipeline.id,
-              "pipeline_step_id": step_id, "actor_user_id": pipeline.triggered_by,
-              "metadata": {"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"}}
+) -> tuple[TaggingAnswer, list[dict[str, object]]]:
+    """One Tagging model call; touches no database session, so it may run on a worker thread (CHG-528 D528-03).
+
+    Returns the result with its tags, and its usage record for the caller to write later (CHG-527). A failure is raised as
+    `_FailedTaggingCall` carrying its usage record; `_run_tagging_calls` collects it after every finished call."""
+    usage = {**record, "usage_purpose": usage_purpose, "metadata": {"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"}}
     started = perf_counter()
     try:
         result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, settings=settings, system_prompt=prompt, allow_empty=allow_empty)
     except AppError as exc:
-        usage.append({**record, "status": "failed", "error_code": exc.code, "latency_ms": max(0, int((perf_counter() - started) * 1000))})
-        raise
-    usage.append({**record, "status": "success", "token_usage": result.token_usage, "latency_ms": max(0, int((perf_counter() - started) * 1000))})
-    return result
+        raise _FailedTaggingCall(exc, {**usage, "status": "failed", "error_code": exc.code,
+                                       "latency_ms": max(0, int((perf_counter() - started) * 1000))}) from exc
+    succeeded = {**usage, "status": "success", "token_usage": result.token_usage, "latency_ms": max(0, int((perf_counter() - started) * 1000))}
+    try:
+        tags = _result_tags(result, allow_empty=allow_empty)
+    except AppError as exc:  # answered (and recorded as a success) but unusable: fails the step as before
+        raise _FailedTaggingCall(exc, succeeded) from exc
+    return (result, tags), [succeeded]
+
+
+class _FailedTaggingCall(Exception):
+    def __init__(self, error: AppError, usage: dict[str, object]):
+        super().__init__(error.code)
+        self.error, self.usage = error, usage
+
+
+def _run_tagging_calls(calls: list[Callable[[], tuple[TaggingAnswer, list[dict[str, object]]]]], concurrency: int,
+                       ) -> tuple[list[TaggingAnswer | None], list[dict[str, object]], AppError | None]:
+    """CHG-528 TAGPAR528-002/003: run the Tagging calls, at most `concurrency` at once.
+
+    Answers and usage come back in call order. After the first failure no further call starts; calls already running
+    finish and are kept (D528-04). Returns (answers with None for failed or skipped calls, usage, first failure in call
+    order). An error other than AppError propagates as before."""
+    answers: list[TaggingAnswer | None] = [None] * len(calls)
+    usage: list[dict[str, object]] = []
+    if concurrency <= 1 or len(calls) <= 1:
+        for index, run in enumerate(calls):  # one at a time, exactly as before CHG-528
+            try:
+                answers[index], records = run()
+            except _FailedTaggingCall as failed:
+                usage.append(failed.usage)
+                return answers, usage, failed.error
+            usage.extend(records)
+        return answers, usage, None
+
+    stop = threading.Event()
+
+    def guarded(run):
+        if stop.is_set():
+            return None
+        try:
+            return run()
+        except BaseException:
+            stop.set()  # set on the failing thread before its future completes: no queued call starts after this
+            raise
+
+    with ThreadPoolExecutor(max_workers=min(concurrency, len(calls)), thread_name_prefix="auto-tag") as pool:
+        futures = [pool.submit(guarded, run) for run in calls]
+    failure: AppError | None = None
+    unexpected: BaseException | None = None
+    for index, future in enumerate(futures):
+        error = future.exception()
+        if error is None:
+            outcome = future.result()
+            if outcome is not None:
+                answers[index], records = outcome
+                usage.extend(records)
+        elif isinstance(error, _FailedTaggingCall):
+            usage.append(error.usage)
+            failure = failure or error.error
+        else:
+            unexpected = unexpected or error
+    if unexpected is not None:
+        raise unexpected
+    return answers, usage, failure
 
 
 def _generate_pipeline_tags(

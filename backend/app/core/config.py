@@ -135,6 +135,8 @@ class Settings(MigrationProbeSettings):
 
     database_url: SecretStr = SecretStr("postgresql+psycopg2://postgres:postgres@127.0.0.1:5432/nomosmart")
     model_usage_write_timeout_seconds: int = Field(default=10, ge=1, le=60, validation_alias="NOMOSMART_MODEL_USAGE_WRITE_TIMEOUT_SECONDS")
+    # CHG-528 TAGPAR528-001: simultaneous Tagging model calls of one pipeline auto-tag step; 1 asks one at a time.
+    tagging_max_concurrency: int = Field(default=1, ge=1, le=16, validation_alias="NOMOSMART_TAGGING_MAX_CONCURRENCY")
     db_pool_size: int = Field(default=10, ge=1, le=200, validation_alias="NOMOSMART_DB_POOL_SIZE")
     db_max_overflow: int = Field(default=20, ge=0, le=400, validation_alias="NOMOSMART_DB_MAX_OVERFLOW")
     db_pool_timeout_seconds: int = Field(default=30, ge=1, le=600, validation_alias="NOMOSMART_DB_POOL_TIMEOUT_SECONDS")
