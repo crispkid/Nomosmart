@@ -20,7 +20,7 @@ import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked, mergeChatHi
 import { t as translate } from "@/lib/i18n";
 import { formatShortDateTime as formatDateTime } from "@/lib/dateFormat";
 import { useReadResource } from "@/lib/useReadResource";
-import { readValidationRunUpdate } from "@/lib/validationRunPolling";
+import { readValidationRunUpdate, VALIDATION_SCOPE_MISMATCH, validationPollDelay } from "@/lib/validationRunPolling";
 import { useI18n } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 
@@ -41,6 +41,10 @@ export default function ChatTestPage() {
   const [detail, setDetail] = useState<KnowledgeDetailResponse | null>(null);
   const [titleRead, setTitleRead] = useState<{ fetch: typeof apiFetch; route: string } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // CHG-520 VAL520-002: errors of single actions (more history, CSV, evaluation) and of a validation poll are
+  // shown without blocking new questions; only a failed page load (loadError) does.
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [pollError, setPollError] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const [conversationEntries, setConversationEntries] = useState<ConversationEntry[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
@@ -89,6 +93,8 @@ export default function ChatTestPage() {
     setUploadOpen(false);
     setUploadError("");
     setBatchCompletedCount(null);
+    setActionError(null);
+    setPollError(null);
   }, []);
 
   // OPT424-035: the document detail and its first history page are one read resource bound to the route
@@ -117,6 +123,8 @@ export default function ChatTestPage() {
       setQuestion("");
       setUploadOpen(false);
       setLoadError(null);
+      setActionError(null);
+      setPollError(null);
     },
     onData: ({ loaded, page }) => {
       setDetail(loaded);
@@ -143,7 +151,7 @@ export default function ChatTestPage() {
       setHistoryCursor(page.next_cursor);
     } catch (error) {
       if (scopeEpoch.current.isCurrent(scope) && discardRevokedScope(error)) return;
-      if (scopeEpoch.current.isCurrent(scope)) setLoadError(operationalErrorMessage(error, t, format, "documentChatLoadFailed"));
+      if (scopeEpoch.current.isCurrent(scope)) setActionError(operationalErrorMessage(error, t, format, "documentChatLoadFailed"));
     } finally {
       if (scopeEpoch.current.isCurrent(scope)) setHistoryBusy(false);
     }
@@ -184,24 +192,26 @@ export default function ChatTestPage() {
   const readValidationRun = useCallback(async (signal: AbortSignal) => {
     const run = await readValidationRunUpdate(apiFetch, params.id, validationRunId!, lastValidationRun.current, signal);
     if (run.id !== validationRunId || run.project_id !== params.id || run.run_scope !== "document_staging"
-      || run.selected_document_ids.length !== 1 || run.selected_document_ids[0] !== versionId) throw new Error("validation_scope_mismatch");
+      || run.selected_document_ids.length !== 1 || run.selected_document_ids[0] !== versionId) throw new Error(VALIDATION_SCOPE_MISMATCH);
     return run;
   }, [apiFetch, params.id, validationRunId, versionId]);
   const pollCurrent = () => pollGuards.current !== null && scopeEpoch.current.isCurrent(pollGuards.current.scope) && selectionEpoch.current.isCurrent(pollGuards.current.selection);
   useReadResource(readValidationRun, validationRunId ?? null, Boolean(authReady && versionId && validationRunId && validationRunning), {
-    poll: (outcome) => "data" in outcome && ["queued", "running"].includes(outcome.data.status) ? 2500 : null,
+    poll: validationPollDelay,
     onStart: () => { pollGuards.current = { scope: scopeEpoch.current.capture(), selection: selectionEpoch.current.capture() }; },
     onData: (run) => {
       if (!pollCurrent()) return;
+      setPollError(null);
+      // CHG-520 VAL520-008: a poll that changed nothing returns the last read itself; nothing is rendered again.
+      if (run === lastValidationRun.current) return;
       setActiveValidationRun(run);
       setConversationEntries(validationEntries(run, t, format));
       setBatchCompletedCount(run.completed_count + run.failed_count);
     },
     onError: (error) => {
       if (!pollCurrent() || discardRevokedScope(error)) return;
-      const message = retrievalErrorMessage(error, t, format);
-      setLoadError(message);
-      setConversationEntries((entries) => entries.map((entry) => ({ ...entry, loading: false, error: message })));
+      // CHG-520 VAL520-002: polling goes on; answered questions keep their answers.
+      setPollError(retrievalErrorMessage(error, t, format));
     },
   });
 
@@ -275,7 +285,7 @@ export default function ChatTestPage() {
       window.setTimeout(() => URL.revokeObjectURL(url), 0);
     } catch (error) {
       if (!scopeEpoch.current.isCurrent(scope) || !selectionEpoch.current.isCurrent(selection) || discardRevokedScope(error)) return;
-      setLoadError(operationalErrorMessage(error, t, format, "documentChatLoadFailed"));
+      setActionError(operationalErrorMessage(error, t, format, "documentChatLoadFailed"));
     }
   }
 
@@ -378,7 +388,7 @@ export default function ChatTestPage() {
       if (selectionEpoch.current.isCurrent(selection)) setEvaluations((current) => ({ ...current, [entry.id]: { judgment: value, suggestion } }));
     } catch (error) {
       if (scopeEpoch.current.isCurrent(scope) && discardRevokedScope(error)) return;
-      if (scopeEpoch.current.isCurrent(scope) && selectionEpoch.current.isCurrent(selection)) setLoadError(operationalErrorMessage(error, t, format));
+      if (scopeEpoch.current.isCurrent(scope) && selectionEpoch.current.isCurrent(selection)) setActionError(operationalErrorMessage(error, t, format));
     }
   }
 
@@ -402,6 +412,8 @@ export default function ChatTestPage() {
               <div><dt>{t("labelChunks")}</dt><dd>{format("documentChatAvailableChunks", { count: detail?.chunks.length ?? 0 })}</dd></div>
             </dl>
             {loadError ? <FeedbackMessage tone="error">{localize(loadError)}</FeedbackMessage> : null}
+            {actionError ? <FeedbackMessage tone="error">{localize(actionError)}</FeedbackMessage> : null}
+            {pollError ? <FeedbackMessage tone="warning">{localize(pollError)}</FeedbackMessage> : null}
             {detail?.chat_access?.mode === "published" ? <Link className="text-link" href={`/project/${params.id}/import?chat_version_id=${encodeURIComponent(detail.version.id)}`}>{t("knowledgePublishedChat")}</Link> : null}
             {detail && !canContinue && !activeConversationId && !loadError ? <p role="status">{t(detail.chat_access?.mode === "history_only" || detail.chat_access?.mode === "published" ? "knowledgeChatHistoryOnly" : "projectChatVectorIndexNotReady")}</p> : null}
           </div>
