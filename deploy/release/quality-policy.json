@@ -3,8 +3,8 @@
   "policy_id": "nomosmart-risk-quality-v1",
   "scope": "local-risk-reviewed-release",
   "authority": {
-    "change_id": "CHG-515",
-    "approval_sha256": "0ceb023f25b0cd8f6c00a30bf77690788e3bfe862c10daa7ec893f30150bb40b"
+    "change_id": "CHG-531",
+    "approval_sha256": "7c245e85fa348875999cb3251f0703b88670934c6b321afce738fc84d985bd67"
   },
   "coverage": {
     "measurement_required": true,
