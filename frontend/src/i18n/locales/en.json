@@ -776,6 +776,8 @@
   "reportLiveLoading": "Loading reports…",
   "reportLiveDataHelp": "Header metrics, rankings, topic details and CSV downloads include only data within your role and project access.",
   "reportLiveLoadingHelp": "Loading reports within your access…",
+  "reportLiveFailed": "Reports unavailable",
+  "reportLiveFailedHelp": "The last query did not finish. Check the message below and run the query again.",
   "reportFilterLabel": "Report filters",
   "reportDateFrom": "From",
   "reportDateTo": "To",

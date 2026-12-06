@@ -26,8 +26,8 @@ type ApiKeySectionDeps = {
   /** Current read scope, read when a handler runs (never during render). */
   readScopeNow: () => string | null;
   cacheProjects: (rows: ProjectResponse[]) => void;
-  readSystemSection: <T>(section: string, read: () => Promise<T>, apply: (value: T) => void, outerCurrent?: () => boolean) => Promise<boolean>;
-  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean>;
+  readSystemSection: <T>(section: string, read: () => Promise<T>, apply: (value: T) => void, outerCurrent?: () => boolean) => Promise<boolean | null>;
+  reloadSystemSection: (section: string, current?: () => boolean) => Promise<boolean | null>;
   runModalMutation: <T>(write: (accepted: () => void, current: () => boolean) => Promise<T>, apply: (result: T, current: () => boolean) => void | Promise<void>, title?: TranslationKey) => Promise<void>;
   sectionReady: (section: string) => boolean;
 };
@@ -55,7 +55,7 @@ export function createApiKeyActions(state: ApiKeyState, deps: ApiKeySectionDeps)
     const { reloadSystemSection } = deps;
     const valid = current ?? (() => true);
     const success = await reloadSystemSection("clients", valid);
-    if (current && valid() && !success) throw new Error("System read could not be confirmed");
+    if (current && valid() && success === false) throw new Error("System read could not be confirmed");
   }
 
   function toggleApiKeyProjectDraft(projectId: string, checked: boolean) {

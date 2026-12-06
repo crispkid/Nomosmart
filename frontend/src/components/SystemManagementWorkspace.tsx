@@ -211,7 +211,9 @@ export default function SystemManagementWorkspace({
     if (!resource) { resource = new ReadResource<T>(); sectionResources.current.set(section, resource as ReadResource<unknown>); }
     return resource;
   }
-  async function readSystemSection<T>(section: string, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void, outerCurrent: () => boolean = () => true) {
+  // Resolves true when this read applied, false when it failed, and null when a newer read of the same section or a
+  // scope change superseded it (FIX532-001): a superseded read is not a failure, the newer read owns the result.
+  async function readSystemSection<T>(section: string, read: (signal: AbortSignal) => Promise<T>, apply: (value: T) => void, outerCurrent: () => boolean = () => true): Promise<boolean | null> {
     const scope = systemReadScope;
     const epoch = systemReadEpoch.current.version;
     const generation = (systemReadVersions.current[section] ?? 0) + 1;
@@ -222,20 +224,20 @@ export default function SystemManagementWorkspace({
     setReadState(section, { scope, phase: "loading", received: Boolean(received) });
     try {
       const result = await sectionResource<T>(section).run(read);
-      if (!result.committed || !current()) return false;
+      if (!result.committed || !current()) return null;
       const value = result.data;
       apply(value);
       setReadState(section, { scope, phase: "ready", received: true });
       return true;
     } catch (caught) {
-      if (!current()) return false;
+      if (!current()) return null;
       const error = caught as ApiError | Error;
       setReadState(section, { scope, phase: "status" in error && error.status === 403 ? "forbidden" : "error", received: Boolean(received), error });
       return false;
     }
   }
   function cacheProjects(rows: ProjectResponse[]) { setLiveProjects(current => [...new Map([...current, ...rows].map(row => [row.id, row])).values()]); }
-  async function reloadSystemSection(section: string, current: () => boolean = () => true): Promise<boolean> {
+  async function reloadSystemSection(section: string, current: () => boolean = () => true): Promise<boolean | null> {
     switch (section) {
       case "users": return readSystemSection(section, signal => listUsersPage(apiFetch, { signal, q: userQuery, authSource: userSourceFilter === "all" ? undefined : userSourceFilter, offset: (userPage - 1) * userPageSize, limit: userPageSize }), page => {
         cacheUsers(page.items); setUserTableIds(page.items.map(row => row.id)); setUserTotal(page.total);
@@ -252,12 +254,12 @@ export default function SystemManagementWorkspace({
           setSelectedRole(selected => selected || page.items[0]?.id || "");
           const last = Math.max(1, Math.ceil(page.total / rolePageSize)); if (rolePage > last) setRolePage(last);
         }, current);
-        if (success && valid() && loadedRows) {
-          updateMappingProjection();
-          const memberships = await Promise.all(loadedRows.map(role => readRoleMembers({ id: role.id }, valid)));
-          return memberships.every(Boolean) && valid();
-        }
-        return success && valid();
+        if (success === false) return false;
+        if (!success || !valid() || !loadedRows) return null;
+        updateMappingProjection();
+        const memberships = await Promise.all(loadedRows.map(role => readRoleMembers({ id: role.id }, valid)));
+        if (memberships.includes(false)) return false;
+        return memberships.every(Boolean) && valid() ? true : null;
       }
       case "models": return readSystemSection(section, signal => listModels(apiFetch, undefined, signal), rows => { setLiveModels(rows.map(modelRow)); setPromptModelDraft(selected => selected || rows.find(model => ["Chat", "Judge", "Tagging"].includes(model.model_type))?.id || ""); }, current);
       case "prompts": return readSystemSection(section, signal => listSystemPrompts(apiFetch, signal), rows => {

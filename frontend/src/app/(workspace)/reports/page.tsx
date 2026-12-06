@@ -72,6 +72,9 @@ export default function ReportsPage() {
   const [topicLoading, setTopicLoading] = useState<Partial<Record<ReportTopic, boolean>>>({});
   const [topicErrors, setTopicErrors] = useState<Partial<Record<ReportTopic, string>>>({});
   const [queryLoading, setQueryLoading] = useState(false);
+  // FIX532-003: each manual query gets a new id so parts read outside the topic batch (approval statistics) read again,
+  // even when the conditions are unchanged.
+  const [manualQueryId, setManualQueryId] = useState(0);
   const [exportingTopics, setExportingTopics] = useState<Set<ReportTopic>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const queryGeneration = useRef(0);
@@ -83,6 +86,8 @@ export default function ReportsPage() {
   useEffect(() => { messages.current = { t, format }; }, [t, format]);
   const filtersDirty = !sameFilters(draftFilters, appliedFilters);
   const hasReportData = Object.keys(responses).length > 0;
+  // FIX532-004: the banner says "loading" only while a query runs; a finished query without data says it failed.
+  const bannerState = queryLoading ? "loading" : hasReportData ? "data" : Object.values(topicErrors).some(Boolean) ? "failed" : "loading";
 
   const reportParams = useCallback((topic: ReportTopic, filters: ReportFilters, page = 1) => ({
     topic,
@@ -185,6 +190,7 @@ export default function ReportsPage() {
     }
     setAppliedOptions(filterOptions?.selected_scope === draftFilters.scope ? optionsBinding : null);
     setAppliedFilters(draftFilters);
+    setManualQueryId((value) => value + 1);
     await queryTab(activeTab, draftFilters, true);
   }
 
@@ -256,7 +262,7 @@ export default function ReportsPage() {
 
   return (
     <AppShell title={t("reports")} subtitle={<>{formatShortDate(appliedFilters.dateFrom, locale)} – {formatShortDate(appliedFilters.dateTo, locale)}</>}>
-      <p className="report-fixture-banner" role="status"><strong>{hasReportData ? t("reportLiveData") : t("reportLiveLoading")}</strong><span>{hasReportData ? t("reportLiveDataHelp") : t("reportLiveLoadingHelp")}</span></p>
+      <p className="report-fixture-banner" role="status"><strong>{t(bannerState === "data" ? "reportLiveData" : bannerState === "failed" ? "reportLiveFailed" : "reportLiveLoading")}</strong><span>{t(bannerState === "data" ? "reportLiveDataHelp" : bannerState === "failed" ? "reportLiveFailedHelp" : "reportLiveLoadingHelp")}</span></p>
       {error ? <FeedbackMessage title={t("reportLoadFailed")}>{localize(error)}</FeedbackMessage> : null}
 
       <section className="report-filter-card" aria-label={t("reportFilterLabel")}>
@@ -291,7 +297,7 @@ export default function ReportsPage() {
       {activeTab === "models" ? <ModelFilterBar filters={draftFilters} loading={queryLoading} onChange={setDraftFilters} onQuery={applyQuery} /> : null}
 
       <section className="report-results" aria-busy={queryLoading}>
-        {activeTab === "overview" ? <OverviewPanel filters={appliedFilters} projectLabel={appliedProjectLabel} table={tableProps("system_overview")} /> : null}
+        {activeTab === "overview" ? <OverviewPanel filters={appliedFilters} manualQueryId={manualQueryId} projectLabel={appliedProjectLabel} table={tableProps("system_overview")} /> : null}
         {activeTab === "projects" ? <ProjectRankingPanel ranking={tableProps("project_ranking")} owner={tableProps("owner_project_summary")} /> : null}
         {activeTab === "references" ? <ReferencePanel projects={tableProps("project_reference_ranking")} documents={tableProps("document_reference_ranking")} /> : null}
         {activeTab === "documents" ? <DocumentPanel table={tableProps("document_pipeline_metrics")} /> : null}
@@ -313,11 +319,12 @@ type TableState = {
 };
 
 /** CHG-495 (A1Reports, overview only): period KPIs, weekly approvals and the operations table; the role scope card stays (K215). */
-function OverviewPanel({ table, filters, projectLabel }: { table: TableState; filters: ReportFilters; projectLabel: string }) {
+function OverviewPanel({ table, filters, manualQueryId, projectLabel }: { table: TableState; filters: ReportFilters; manualQueryId: number; projectLabel: string }) {
   const { t } = useI18n();
   const { apiFetch, authReady, operationGuards } = useAuth();
   const readStats = useCallback((signal: AbortSignal) => getReportApprovalStats(apiFetch, { dateFrom: filters.dateFrom, dateTo: filters.dateTo, scope: filters.scope, projectId: isUuid(filters.project) ? filters.project : null }, signal), [apiFetch, filters.dateFrom, filters.dateTo, filters.project, filters.scope]);
-  const stats = useReadResource<ReportApprovalStatsResponse>(readStats, operationGuards, authReady);
+  const statsScope = useMemo(() => ({ operationGuards, manualQueryId }), [operationGuards, manualQueryId]);
+  const stats = useReadResource<ReportApprovalStatsResponse>(readStats, statsScope, authReady);
   return <div className="report-overview">
     <ReportKpiStrip loading={table.loading} metrics={table.error ? undefined : table.response?.metrics} stats={stats.status === "ready" ? stats.data ?? undefined : undefined} statsFailed={stats.status === "error"} />
     <div className="report-overview-grid">
