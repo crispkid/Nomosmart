@@ -29,7 +29,7 @@ from app.api.schemas import (
     ReferenceSourceVersionResponse,
 )
 from app.core.errors import AppError
-from app.db.models import Chunk, ChunkTag, Document, DocumentReference, DocumentReferenceEvent, DocumentVersion, DocumentVersionTag, OutboxEvent, PipelineRun, Project, ProjectMember, ProjectOwner, Tag, User
+from app.db.models import Chunk, ChunkTag, Document, DocumentReference, DocumentReferenceEvent, DocumentVersion, DocumentVersionTag, OutboxEvent, PipelineRun, Project, Tag, User
 from app.db.session import get_db
 from app.domain.document_codes import allocate_document_code
 from app.domain.notifications import resolve_business_notifications

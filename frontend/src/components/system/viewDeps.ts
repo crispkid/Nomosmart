@@ -67,6 +67,10 @@ export type WorkspaceViewDeps = {
   requestSettingsLeave: (action: () => void) => void;
   userRowName: (user: UserRow) => string;
   canEditUsers: boolean;
+  /** CHG-538 UIFIX538-003: System.Identity edit, required by the backend for a directory sync. */
+  canSyncIdentity: boolean;
+  identitySyncNotice: { tone: "info" | "success" | "warning" | "error"; text: string } | null;
+  identitySyncing: boolean;
   filteredUsers: UserRow[];
   sectionReads: Record<string, SystemReadState>;
   runIdentitySync: () => Promise<void>;

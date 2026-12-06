@@ -1,6 +1,7 @@
 "use client";
 
 import { FeedbackField } from "@/components/FeedbackMessage";
+import { saveBlobAs } from "@/lib/download";
 import { IconActionButton } from "@/components/IconActionButton";
 import { useEffect, useRef, useState } from "react";
 import { Download, Loader2 } from "lucide-react";
@@ -26,11 +27,7 @@ export function OriginalFileDownload({ metadata, compact = false, onFailureChang
     try {
       const blob = await getKnowledgeArtifactBlob(apiFetch, path!, request.signal);
       if (request.signal.aborted) return;
-      const url = URL.createObjectURL(blob), anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = metadata?.download_file_name ?? metadata?.original_file_name ?? "document";
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 0);
+      saveBlobAs(blob, metadata?.download_file_name ?? metadata?.original_file_name ?? "document");
     } catch {
       if (!request.signal.aborted) setState({ path, busy: false, failed: true });
     } finally {

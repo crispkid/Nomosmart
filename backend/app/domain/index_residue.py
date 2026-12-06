@@ -58,9 +58,8 @@ def _scope(intent, project_id, document_id, version_id, index_name):
 def verify_external_owner(adapter, index_name, project_id, document_id, version_id, *, known=False, intent=None):
     """Name prefix alone is never proof; unknown empty indices cannot be adopted."""
     base = adapter.settings.opensearch_url.rstrip("/") + "/" + index_name
-    options = {"context": adapter.settings.opensearch_ssl_context, "content_type": "application/json",
-               "allow_missing": True, "read_json": True}
-    mapping = adapter._request("GET", base+"/_mapping", b"", **options)
+    options = {"allow_missing": True, "read_json": True}
+    mapping = adapter.request("GET", base+"/_mapping", **options)
     if mapping is None:
         return False
     if not isinstance(mapping, dict) or set(mapping) != {index_name}:
@@ -79,8 +78,8 @@ def verify_external_owner(adapter, index_name, project_id, document_id, version_
                    for key in ("target_revision", "project_generation", "expected_lock"))
             or (intent is not None and owner != intent)):
             raise protected()
-    count = adapter._request("POST", base+"/_count", b'{"query":{"match_all":{}}}', **options)
-    foreign = adapter._request("POST", base+"/_count", json.dumps({"query":{"bool":{"must_not":[
+    count = adapter.request("POST", base+"/_count", b'{"query":{"match_all":{}}}', **options)
+    foreign = adapter.request("POST", base+"/_count", json.dumps({"query":{"bool":{"must_not":[
         {"bool":{"filter":[{"term":{"project_id":str(project_id)}},
                              {"term":{"document_id":str(document_id)}},
                              {"term":{"document_version_id":str(version_id)}}]}}
@@ -127,9 +126,8 @@ def known_index_names(session, version_id) -> set[str]:
 
 
 def discover_indices(adapter, base_name):
-    payload = adapter._request("GET", adapter.settings.opensearch_url.rstrip("/")+
-        "/_cat/indices/"+base_name+"*?format=json&h=index&expand_wildcards=all", b"",
-        context=adapter.settings.opensearch_ssl_context, content_type="application/json", read_json=True)
+    payload = adapter.request("GET", adapter.settings.opensearch_url.rstrip("/")+
+        "/_cat/indices/"+base_name+"*?format=json&h=index&expand_wildcards=all", read_json=True)
     if not isinstance(payload, list) or any(not isinstance(row, dict) or not isinstance(row.get("index"), str) for row in payload):
         raise protected()
     names = {row["index"] for row in payload}

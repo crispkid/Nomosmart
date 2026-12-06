@@ -5,8 +5,6 @@ import logging
 import re
 import ssl
 import urllib.error
-import urllib.request
-from base64 import b64encode
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from hashlib import sha256
@@ -37,6 +35,7 @@ from app.db.models import (
     ReviewRecord,
     User,
 )
+from app.integrations import opensearch_client
 from app.domain.embeddings import EmbeddingBatch, load_canonical_embeddings, load_published_embeddings, resolve_index_retrieval_text
 from app.domain.graph_sync_jobs import enqueue_graph_sync, notify_graph_failure
 from app.domain.notifications import emit_notification_event, resolve_review_task_notifications
@@ -135,10 +134,9 @@ class LiveOpenSearchPublishedAdapter:
 
     def _read_evidence(self, index: str, operation: str, payload: dict | None = None) -> dict:
         body = json.dumps(payload).encode("utf-8") if payload is not None else b""
-        request = self._request_with_auth("POST" if payload is not None else "GET",
-            f"{self.settings.opensearch_url.rstrip('/')}/{index}/{operation}", body, content_type="application/json")
         try:
-            with urllib.request.urlopen(request, timeout=10, context=self.settings.opensearch_ssl_context) as response:  # noqa: S310 - configured isolated/operator endpoint
+            with opensearch_client.open_request(self.settings, "POST" if payload is not None else "GET",
+                    f"{self.settings.opensearch_url.rstrip('/')}/{index}/{operation}", body, timeout=10) as response:
                 data = response.read(32 * 1024 * 1024 + 1)
             if len(data) > 32 * 1024 * 1024:
                 _invalid_published_evidence()
@@ -169,8 +167,7 @@ class LiveOpenSearchPublishedAdapter:
         document_ids = [vector_document_id(version.embedding_profile_id, version.id, chunk.id) for chunk in chunks]
         checksum = chunk_checksum(chunks)
         base = self.settings.opensearch_url.rstrip("/")
-        context = self.settings.opensearch_ssl_context
-        self._ensure_index(base, index, profile, context, verify=True)
+        self._ensure_index(base, index, profile, verify=True)
         entries: list[tuple[str, str]] = []
         for chunk, doc_id, vector, retrieval_text in zip(chunks, document_ids, vectors, retrieval_texts, strict=True):
             entries.append((
@@ -216,8 +213,8 @@ class LiveOpenSearchPublishedAdapter:
         from app.domain.extraction_pipeline import BULK_TIMEOUT_SECONDS, bulk_batches, validate_bulk_result
         for body, batch_ids in bulk_batches(entries, list(document_ids)):  # CHG-520 IDX520-001
             # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
-            payload = self._request("POST", f"{base}/_bulk?refresh=wait_for", body, context=context,
-                                    content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
+            payload = self.request("POST", f"{base}/_bulk?refresh=wait_for", body,
+                                   content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
             # FIX516-002: a bulk HTTP 200 can still hold failed items; publish only when every chunk was indexed.
             validate_bulk_result(payload, index=index, document_ids=batch_ids,
                                  error_code="opensearch_published_write_failed", message="OpenSearch published operation failed")
@@ -228,18 +225,15 @@ class LiveOpenSearchPublishedAdapter:
             return
         index = version.extraction_artifact_uri.removeprefix("opensearch://")
         base = self.settings.opensearch_url.rstrip("/")
-        context = self.settings.opensearch_ssl_context
-        self._request("DELETE", f"{base}/{index}", b"", context=context, content_type="application/json", allow_missing=True)
+        self.request("DELETE", f"{base}/{index}", allow_missing=True)
 
     def staging_index_exists(self, *, version: DocumentVersion) -> bool:
         if not version.extraction_artifact_uri or not version.extraction_artifact_uri.startswith("opensearch://"):
             return False
         index = version.extraction_artifact_uri.removeprefix("opensearch://")
         base = self.settings.opensearch_url.rstrip("/")
-        context = self.settings.opensearch_ssl_context
-        request = self._request_with_auth("HEAD", f"{base}/{index}", b"", content_type="application/json")
         try:
-            with urllib.request.urlopen(request, timeout=10, context=context) as response:  # noqa: S310 - operator-configured Development endpoint
+            with opensearch_client.open_request(self.settings, "HEAD", f"{base}/{index}", timeout=10) as response:
                 return response.status < 400
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
@@ -248,55 +242,31 @@ class LiveOpenSearchPublishedAdapter:
         except OSError as exc:
             raise AppError("opensearch_published_unavailable", "OpenSearch published endpoint is unavailable", status_code=503) from exc
 
-    def _request(
-        self,
-        method: str,
-        url: str,
-        body: bytes,
-        *,
-        context: ssl.SSLContext | None,
-        content_type: str,
-        allow_existing_index: bool = False,
-        allow_missing: bool = False,
-        read_json: bool = False,
-        timeout: float = 10,
-    ) -> object:
-        request = urllib.request.Request(url, data=body, method=method, headers={"content-type": content_type})
-        username = self.settings.opensearch_username.get_secret_value()
-        password = self.settings.opensearch_password.get_secret_value()
-        if username or password:
-            token = b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
-            request.add_header("authorization", f"Basic {token}")
-        try:
-            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:  # noqa: S310 - operator-configured Development endpoint
-                if response.status >= 400:
-                    raise AppError("opensearch_published_write_failed", "OpenSearch published operation failed", status_code=502)
-                if read_json:
-                    try:
-                        return json.loads(response.read().decode("utf-8"))
-                    except (ValueError, UnicodeError) as exc:
-                        raise AppError("opensearch_published_write_failed", "OpenSearch published operation failed", status_code=502) from exc
-                return None
-        except urllib.error.HTTPError as exc:
-            if allow_existing_index and exc.code == 400:
-                return None
-            if allow_missing and exc.code == 404:
-                return None
-            raise AppError("opensearch_published_write_failed", "OpenSearch published operation failed", status_code=502) from exc
-        except OSError as exc:
-            raise AppError("opensearch_published_unavailable", "OpenSearch published endpoint is unavailable", status_code=503) from exc
+    def request(self, method: str, url: str, body: bytes = b"", *, content_type: str = "application/json",
+                allow_existing_index: bool = False, allow_missing: bool = False, read_json: bool = False,
+                timeout: float = 10) -> object:
+        """One published-index request through the shared OpenSearch client, with the published error codes."""
+        return opensearch_client.request(self.settings, method, url, body, errors=opensearch_client.PUBLISHED_ERRORS,
+                                         content_type=content_type, allow_existing_index=allow_existing_index,
+                                         allow_missing=allow_missing, read_json=read_json, timeout=timeout)
 
-    def _ensure_index(self, base: str, index: str, profile: EmbeddingProfile, context: ssl.SSLContext | None, *, verify: bool = True) -> None:
+    def _request(self, method: str, url: str, body: bytes, *, context: ssl.SSLContext | None = None, content_type: str,
+                 allow_existing_index: bool = False, allow_missing: bool = False, read_json: bool = False,
+                 timeout: float = 10) -> object:
+        """Former entry point kept for its test callers; `context` is ignored (the shared client owns TLS)."""
+        return self.request(method, url, body, content_type=content_type, allow_existing_index=allow_existing_index,
+                            allow_missing=allow_missing, read_json=read_json, timeout=timeout)
+
+    def _ensure_index(self, base: str, index: str, profile: EmbeddingProfile, *, verify: bool = True) -> None:
         mapping = _vector_index_mapping(profile)
         try:
-            self._request("PUT", f"{base}/{index}", json.dumps(mapping).encode("utf-8"), context=context, content_type="application/json", allow_existing_index=False)
+            self.request("PUT", f"{base}/{index}", json.dumps(mapping).encode("utf-8"), allow_existing_index=False)
         except AppError:
-            self._request("PUT", f"{base}/{index}/_mapping", json.dumps(mapping["mappings"]).encode("utf-8"), context=context, content_type="application/json")
+            self.request("PUT", f"{base}/{index}/_mapping", json.dumps(mapping["mappings"]).encode("utf-8"))
         if not verify:
             return
-        request = self._request_with_auth("GET", f"{base}/{index}/_mapping", b"", content_type="application/json")
         try:
-            with urllib.request.urlopen(request, timeout=10, context=context) as response:  # noqa: S310 - operator-configured Development endpoint
+            with opensearch_client.open_request(self.settings, "GET", f"{base}/{index}/_mapping", timeout=10) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise AppError("vector_index_not_ready", "OpenSearch published vector mapping could not be verified", status_code=503) from exc
@@ -304,15 +274,6 @@ class LiveOpenSearchPublishedAdapter:
         vector_field = properties.get("embedding_vector") if isinstance(properties, dict) else None
         if not isinstance(vector_field, dict) or vector_field.get("dimension") != profile.vector_dimension:
             raise AppError("vector_index_not_ready", "OpenSearch published vector mapping is not ready", status_code=409)
-
-    def _request_with_auth(self, method: str, url: str, body: bytes, *, content_type: str) -> urllib.request.Request:
-        request = urllib.request.Request(url, data=body, method=method, headers={"content-type": content_type})
-        username = self.settings.opensearch_username.get_secret_value()
-        password = self.settings.opensearch_password.get_secret_value()
-        if username or password:
-            token = b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
-            request.add_header("authorization", f"Basic {token}")
-        return request
 
 
 class LiveNeo4jGraphSyncAdapter:

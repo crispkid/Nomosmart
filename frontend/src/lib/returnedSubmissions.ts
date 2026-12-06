@@ -11,15 +11,15 @@ type Submission = { id: string; document_id: string };
  * The newest returned submission of each document, in list order (the list is newest first). Pass the
  * same `seen` set for every page so a document found on an earlier page is not checked again.
  */
-export function returnedCandidates<T extends Submission>(rejected: readonly T[], seen: Set<string> = new Set()): T[] {
+function returnedCandidates<T extends Submission>(rejected: readonly T[], seen: Set<string> = new Set()): T[] {
   return rejected.filter(item => !seen.has(item.document_id) && (seen.add(item.document_id), true));
 }
 
 /** Returned-list pages read at most (20 each), so a long history cannot flood the home page. */
-export const returnedPageLimit = 5;
+const returnedPageLimit = 5;
 
 /** Open when no newer submission of the same document exists. */
-export function isOpenReturned(returned: Submission, newestOfDocument: Submission | undefined): boolean {
+function isOpenReturned(returned: Submission, newestOfDocument: Submission | undefined): boolean {
   return newestOfDocument?.id === returned.id;
 }
 

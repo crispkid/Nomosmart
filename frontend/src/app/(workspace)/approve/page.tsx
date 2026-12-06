@@ -15,8 +15,9 @@ import { ArrowRight, ArrowUpDown, CheckCircle2, ChevronRight, Loader2, RefreshCw
 import { useAuth } from "@/components/AuthProvider";
 import { AppShell, StatCard, StatusToneBadge, ToneBadge } from "@/components/AppShell";
 import { ApprovalPreview } from "@/components/approval/ApprovalPreview";
-import { getApprovalSummary, listApprovalHistoryPage, listMyApprovalSubmissionsPage, listPendingApprovalsPage, listPendingPublishApprovalsPage, listRejectedApprovalsPage, publishDocumentVersion, type ApprovalPendingPublishResponse, type ApprovalTaskResponse } from "@/lib/api";
+import { listApprovalHistoryPage, listMyApprovalSubmissionsPage, listPendingApprovalsPage, listPendingPublishApprovalsPage, listRejectedApprovalsPage, publishDocumentVersion, type ApprovalPendingPublishResponse, type ApprovalTaskResponse } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/dateFormat";
+import { readApprovalSummary } from "@/lib/approvalSummaryRead";
 import { ApprovalDueBadge } from "@/components/ApprovalDueBadge";
 import { DropdownSelect } from "@/components/DropdownSelect";
 import { t as translate, type Locale } from "@/lib/i18n";
@@ -81,7 +82,7 @@ export default function ApprovalPage() {
   const filters = filterState.scope === operationGuards ? filterState.values : emptyApprovalFilters;
   const queries = useMemo(() => ({ pending: approvalListFilters(filters, "pending"), mine: approvalListFilters(filters, "mine"), history: approvalListFilters(filters, "history"), rejected: approvalListFilters(filters, "rejected") }), [filters]);
   const applyFilters = (values: ApprovalFilterValues) => setFilterState({ scope: operationGuards, values });
-  const readSummary = useCallback(() => getApprovalSummary(apiFetch), [apiFetch]);
+  const readSummary = useCallback((signal: AbortSignal) => readApprovalSummary(apiFetch, signal), [apiFetch]);
   // CHG-497 DUE497-002: newest submitted (default) or earliest due first.
   const [pendingSort, setPendingSort] = useState<"submitted" | "due">("submitted");
   const readPending = useCallback((cursor?: string | null, signal?: AbortSignal) => listPendingApprovalsPage(apiFetch, cursor, pendingSort === "due" ? { ...queries.pending, sort: "due" } : queries.pending, signal), [apiFetch, queries.pending, pendingSort]);
@@ -89,20 +90,28 @@ export default function ApprovalPage() {
   const readHistory = useCallback((cursor?: string | null, signal?: AbortSignal) => listApprovalHistoryPage(apiFetch, cursor, queries.history, signal), [apiFetch, queries.history]);
   const readRejected = useCallback((cursor?: string | null, signal?: AbortSignal) => listRejectedApprovalsPage(apiFetch, cursor, queries.rejected, signal), [apiFetch, queries.rejected]);
   const readPublish = useCallback((cursor?: string | null, signal?: AbortSignal) => listPendingPublishApprovalsPage(apiFetch, cursor, signal), [apiFetch]);
+  // CHG-495 M20: pending-for-me first; ready-to-publish is its own tab (same list and publish action as before).
+  const [activeTab, setActiveTab] = useState<WorkbenchTab>("pending");
+  // FEREQ538-001 (O10): a list loads when its tab is first opened. The ready-to-publish list also loads at
+  // once because its total is a summary card on every tab.
+  const [openedTabs, setOpenedTabs] = useState<ReadonlySet<WorkbenchTab>>(() => new Set<WorkbenchTab>(["pending"]));
+  const opened = (tab: WorkbenchTab) => openedTabs.has(tab) || activeTab === tab;
+  const openTab = (tab: WorkbenchTab) => {
+    setActiveTab(tab);
+    setOpenedTabs((current) => current.has(tab) ? current : new Set([...current, tab]));
+  };
   const summaryRead = useReadResource(readSummary, operationGuards, authReady);
   const publishRead = usePendingPublishList(readPublish, operationGuards, authReady);
-  const pendingRead = useCursorList(readPending, operationGuards, authReady);
-  const mineRead = useCursorList(readMine, operationGuards, authReady);
-  const historyRead = useCursorList(readHistory, operationGuards, authReady);
-  const rejectedRead = useCursorList(readRejected, operationGuards, authReady);
+  const pendingRead = useCursorList(readPending, operationGuards, authReady && opened("pending"));
+  const mineRead = useCursorList(readMine, operationGuards, authReady && opened("mine"));
+  const historyRead = useCursorList(readHistory, operationGuards, authReady && opened("history"));
+  const rejectedRead = useCursorList(readRejected, operationGuards, authReady && opened("rejected"));
   const summary = summaryRead.data;
   const pending = pendingRead.items;
   const submissions = mineRead.items;
   const history = historyRead.items;
   const rejected = rejectedRead.items;
   const pendingPublish = publishRead.items;
-  // CHG-495 M20: pending-for-me first; ready-to-publish is its own tab (same list and publish action as before).
-  const [activeTab, setActiveTab] = useState<WorkbenchTab>("pending");
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
   const [publishing, setPublishing] = useState<{ scope: typeof operationGuards; versionId: string } | null>(null);
   const inFlightPublish = useRef<typeof publishing>(null);
@@ -173,10 +182,10 @@ export default function ApprovalPage() {
         {currentPublication?.generation !== undefined ? <section className="approval-result approve" role="status"><CheckCircle2 size={17} /> {format("approvalPublishedGeneration", { generation: currentPublication.generation })}</section> : null}
 
         <div aria-label={t("approvalTabsLabel")} className="ws-tabs approval-tabs" role="tablist">
-          {tabs.map((tab, index) => <button aria-controls={`${tabGroupId}-panel`} aria-selected={activeTab === tab.id} className="ws-tab" id={`${tabGroupId}-${tab.id}`} key={tab.id} onClick={() => setActiveTab(tab.id)} onKeyDown={event => {
+          {tabs.map((tab, index) => <button aria-controls={`${tabGroupId}-panel`} aria-selected={activeTab === tab.id} className="ws-tab" id={`${tabGroupId}-${tab.id}`} key={tab.id} onClick={() => openTab(tab.id)} onKeyDown={event => {
             const next = tabIndexForKey(event.key, index, tabs.length);
             if (next === null) return;
-            event.preventDefault(); setActiveTab(tabs[next].id); tabRefs.current[next]?.focus();
+            event.preventDefault(); openTab(tabs[next].id); tabRefs.current[next]?.focus();
           }} ref={node => { tabRefs.current[index] = node; }} role="tab" tabIndex={activeTab === tab.id ? 0 : -1} type="button">{t(tab.key)}{tab.count !== null ? <span className="ws-tab-count">{tab.count}</span> : null}</button>)}
         </div>
 

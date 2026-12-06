@@ -29,3 +29,15 @@ export function availableProjectMemberCandidates(
     return !members.some((member) => member.user_id === candidate.id);
   });
 }
+
+/**
+ * CHG-538 UIFIX538-004: the result of adding several members one by one. `outcomes` holds, per tried user, null for an
+ * added (or already present) member and the error for a refused one. Added users leave the pending list; refused and
+ * untried users stay, so a retry sends only them.
+ */
+export function settleProjectMemberBatch<T extends { id: string }>(pending: readonly T[], outcomes: ReadonlyMap<string, unknown>) {
+  const succeeded = (user: T) => outcomes.has(user.id) && outcomes.get(user.id) === null;
+  const failures = new Map<string, unknown>();
+  for (const user of pending) if (outcomes.has(user.id) && outcomes.get(user.id) !== null) failures.set(user.id, outcomes.get(user.id));
+  return { added: pending.filter(succeeded), remaining: pending.filter((user) => !succeeded(user)), failures };
+}

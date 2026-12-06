@@ -1,7 +1,7 @@
 // Approval, lifecycle, reference, graph, chat, report and notification requests (split from lib/api.ts, OPT424-038).
 import { apiBaseUrl } from "@/lib/oidc";
 import { MutationOutcomeUnknown, TransportError } from "@/lib/transportError";
-import { apiJson, apiResponseError, type ApiError, type ApiFetch } from "./core";
+import { apiBlob, apiJson, apiResponseError, type ApiError, type ApiFetch } from "./core";
 import type { DocumentSummary, DocumentUpdateResponse } from "./documentTypes";
 import type {
   ApprovalPendingPublishResponse, ApprovalRequestResponse, ApprovalTaskDetail, ApprovalTaskResponse, ApprovalVersionChanges,
@@ -227,9 +227,7 @@ export async function downloadProjectChatConversationCsv(apiFetch: ApiFetch, pro
   const params = new URLSearchParams();
   params.set("scope_mode", options?.scope_mode ?? "published");
   if (options?.document_version_id) params.set("document_version_id", options.document_version_id);
-  const response = await apiFetch(`${apiBaseUrl()}/projects/${projectId}/chat/conversations/${conversationId}/export.csv?${params.toString()}`, { cache: "no-store" });
-  if (!response.ok) throw await apiResponseError(response);
-  return response.blob();
+  return apiBlob(apiFetch, `/projects/${projectId}/chat/conversations/${conversationId}/export.csv?${params.toString()}`);
 }
 export async function deleteProjectChatConversation(apiFetch: ApiFetch, projectId: string, conversationId: string, options?: { scope_mode?: "published" | "document_staging"; document_version_id?: string }) {
   const params = new URLSearchParams({ scope_mode: options?.scope_mode ?? "published" });
@@ -268,11 +266,7 @@ export async function getReportSummary(apiFetch: ApiFetch, params: ReportQueryPa
 }
 export async function downloadReportCsv(apiFetch: ApiFetch, params: ReportQueryParams & { locale?: string }) {
   const query = reportQuery(params);
-  const response = await apiFetch(`${apiBaseUrl()}/reports/export.csv?${query}`, { cache: "no-store" });
-  if (!response.ok) {
-    throw await apiResponseError(response);
-  }
-  return await response.blob();
+  return apiBlob(apiFetch, `/reports/export.csv?${query}`);
 }
 function localDateTime(date: string, time: string) {
   const offset = -new Date(`${date}T${time}`).getTimezoneOffset();

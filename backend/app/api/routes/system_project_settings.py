@@ -16,6 +16,7 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.core.sql_like import contains_pattern
 from app.db.models import AIModel, Project, ProjectMember, ProjectOwner, User, ProjectRoleTemplate
 from app.db.session import get_db
 from app.domain.embedding_rebuild import require_project_not_rebuilding
@@ -113,7 +114,7 @@ def list_project_settings(
     require_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.VIEW)
     query = select(Project).where(Project.status == status)
     if q and q.strip():
-        pattern = "%" + q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        pattern = contains_pattern(q.strip())
         query = query.where(Project.name.ilike(pattern, escape="\\"))
     total = session.scalar(select(func.count()).select_from(query.subquery())) or 0
     projects = list(session.scalars(query.order_by(Project.name, Project.id).offset(offset).limit(limit)))

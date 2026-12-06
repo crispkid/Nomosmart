@@ -22,7 +22,7 @@ import { BrandMark } from "./BrandMark";
 import { isSupportedLocale, supportedLocales, useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { visibleWorkspaceNav, workspaceArea } from "@/lib/workspaceNavigation";
 import { BrowserTitle } from "@/lib/browserTitle";
-import { getApprovalSummary } from "@/lib/apiClient/projectRequests";
+import { readApprovalSummary } from "@/lib/approvalSummaryRead";
 import { useReadResource } from "@/lib/useReadResource";
 import { applyThemePreference, readThemePreference, themePreferences, writeThemePreference, type ThemePreference } from "@/lib/theme";
 import { MobileTabBar, SidebarNavigation, type NavigationItem } from "./WorkspaceNavigation";
@@ -76,7 +76,7 @@ function themeSnapshot(): ThemePreference {
   return themeChoice ?? readThemePreference(browserStorage());
 }
 
-export function useThemePreference(): [ThemePreference, (next: ThemePreference) => void] {
+function useThemePreference(): [ThemePreference, (next: ThemePreference) => void] {
   const preference = useSyncExternalStore(subscribeTheme, themeSnapshot, () => "system" as ThemePreference);
   const choose = useCallback((next: ThemePreference) => {
     writeThemePreference(browserStorage(), next);
@@ -157,7 +157,8 @@ export function WorkspaceChrome({ children }: { children: React.ReactNode }) {
   const { t, format } = useI18n();
 
   // M04: the review workspace shows how many reviews wait for the signed-in user.
-  const readSummary = useCallback((signal: AbortSignal) => getApprovalSummary((input, init) => apiFetch(input, { ...init, signal })), [apiFetch]);
+  // REVIEWSUM538-001: shared with the page on the same path, so one page load sends one summary request.
+  const readSummary = useCallback((signal: AbortSignal) => readApprovalSummary(apiFetch, signal), [apiFetch]);
   const summary = useReadResource(readSummary, `approval-summary:${pathname}`, true, { keepData: true });
   const pending = summary.status === "error" ? null : summary.data?.pending_total ?? null;
 
@@ -304,7 +305,7 @@ export function ToneBadge({ tone, children, className }: { tone: BadgeTone; chil
 }
 
 /** CHG-495 WP2: the StatusBadge tones as a ToneBadge (soft badge with a dot). */
-export function statusBadgeTone(status: string): BadgeTone {
+function statusBadgeTone(status: string): BadgeTone {
   if (["failed", "review_rejected", "deleted"].includes(status)) return "danger";
   if (["completed", "approved", "published_active", "active", "submission_ready", "publish_ready", "skipped"].includes(status)) return "accent";
   return status === "inactive" || !statusLabelKeys[status] ? "amber" : "info";
@@ -313,10 +314,6 @@ export function statusBadgeTone(status: string): BadgeTone {
 export function StatusToneBadge({ status, className }: { status: string; className?: string }) {
   const { t } = useI18n();
   return <ToneBadge className={className} tone={statusBadgeTone(status)}>{statusLabel(status, t)}</ToneBadge>;
-}
-
-export function PageGrid({ children }: { children: React.ReactNode }) {
-  return <div className="page-grid">{children}</div>;
 }
 
 export function Panel({ title, action, children }: { title: string; action?: React.ReactNode; children: React.ReactNode }) {

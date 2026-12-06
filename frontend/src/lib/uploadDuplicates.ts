@@ -20,12 +20,39 @@ export function skippedAsDuplicate(index: number, matches: readonly (DocumentDup
   return Boolean(matches?.[index]) && !uploadAnyway.includes(index);
 }
 
-export async function checkUploadDuplicates(apiFetch: ApiFetch, projectId: string, files: readonly File[]): Promise<(DocumentDuplicateMatch | null)[]> {
-  const digests = await Promise.all(files.map(contentSha256));
+// UPLOADDUP538-001 (O7): a selected file is read and hashed once; adding files hashes only the new ones.
+const fileDigests = new WeakMap<Blob, Promise<string>>();
+
+/** The content hash of a file within the upload size limit (cached per file), or null for a larger file. */
+export function uploadFileDigest(file: Blob, maxBytes: number): Promise<string> | null {
+  if (file.size > maxBytes) return null;
+  let digest = fileDigests.get(file);
+  if (!digest) {
+    digest = contentSha256(file);
+    fileDigests.set(file, digest);
+    digest.catch(() => { if (fileDigests.get(file) === digest) fileDigests.delete(file); });
+  }
+  return digest;
+}
+
+/**
+ * The match for each file, in file order. Files over `maxBytes` cannot be uploaded, so they are neither
+ * read nor checked and their entry is null (UPLOADDUP538-001).
+ */
+export async function checkUploadDuplicates(apiFetch: ApiFetch, projectId: string, files: readonly File[], maxBytes = Number.POSITIVE_INFINITY): Promise<(DocumentDuplicateMatch | null)[]> {
+  const fileDigestsInOrder = await Promise.all(files.map((file) => uploadFileDigest(file, maxBytes)));
+  const digests = fileDigestsInOrder.filter((digest): digest is string => digest !== null);
   const unique = Array.from(new Set(digests));
   const matches: DocumentDuplicateMatch[] = [];
   for (let start = 0; start < unique.length; start += HASHES_PER_REQUEST) {
     matches.push(...(await checkDocumentDuplicates(apiFetch, projectId, unique.slice(start, start + HASHES_PER_REQUEST))).matches);
   }
-  return matchesForFiles(digests, matches);
+  return matchesForSelection(fileDigestsInOrder, matches);
+}
+
+/** The match for each selected file; a file that was not hashed (over the size limit) has none. */
+export function matchesForSelection(digests: readonly (string | null)[], matches: readonly DocumentDuplicateMatch[]): (DocumentDuplicateMatch | null)[] {
+  const found = matchesForFiles(digests.filter((digest): digest is string => digest !== null), matches);
+  let next = 0;
+  return digests.map((digest) => digest === null ? null : found[next++]);
 }

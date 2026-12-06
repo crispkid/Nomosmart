@@ -136,17 +136,16 @@ def delete_retired_index(session, settings, project, document, version, index, s
         return False
     url = settings.opensearch_url.rstrip("/") + "/" + index
     # An HTTP 404 proves absence. A timeout/503 never does.
-    payload = adapter._request("POST", url + "/_count", json.dumps({"query": {"bool": {"must_not": [
+    payload = adapter.request("POST", url + "/_count", json.dumps({"query": {"bool": {"must_not": [
         {"bool": {"filter": [{"term": {"project_id": str(project.id)}},
             {"term": {"document_id": str(document.id)}}, {"term": {"document_version_id": str(version.id)}}]}}
-    ]}}}).encode(), context=settings.opensearch_ssl_context, content_type="application/json", allow_missing=True, read_json=True)
+    ]}}}).encode(), allow_missing=True, read_json=True)
     if payload is not None:
         if (not isinstance(payload, dict) or payload.get("count") != 0
             or payload.get("_shards", {}).get("failed") != 0):
             raise AppError("content_cleanup_protected", "Index contains other scope data", status_code=409)
         adapter.delete_version(project_id=project.id, version_id=version.id)
-    remains = adapter._request("GET", url, b"", context=settings.opensearch_ssl_context,
-        content_type="application/json", allow_missing=True, read_json=True)
+    remains = adapter.request("GET", url, allow_missing=True, read_json=True)
     if remains is not None:
         raise AppError("content_cleanup_failed", "Retired index remains", status_code=502)
     return True
@@ -215,14 +214,16 @@ def clean_obsolete_candidates(session, settings, project, document, version, job
             .order_by(Chunk.id).limit(BATCH_SIZE)))
         if not old:
             break
+        # CONTENT538-001: one statement per check for the whole batch instead of one per chunk; same rows change.
         for chunk in old:
             if chunk.id in active_ids or chunk.project_id != project.id or chunk.document_id != document.id:
                 raise AppError("content_cleanup_protected", "Chunk scope changed", status_code=409)
-            linked_builds = list(session.scalars(select(EmbeddingBuild).join(EmbeddingBuildVector,
-                EmbeddingBuildVector.embedding_build_id == EmbeddingBuild.id).where(EmbeddingBuildVector.chunk_id == chunk.id)))
-            if linked_builds:
-                raise AppError("content_cleanup_protected", "Obsolete chunk still has protected vectors", status_code=409)
-            session.execute(delete(ChunkTag).where(ChunkTag.chunk_id == chunk.id))
+        old_ids = [chunk.id for chunk in old]
+        if session.scalar(select(EmbeddingBuildVector.chunk_id).join(EmbeddingBuild,
+                EmbeddingBuildVector.embedding_build_id == EmbeddingBuild.id).where(EmbeddingBuildVector.chunk_id.in_(old_ids)).limit(1)):
+            raise AppError("content_cleanup_protected", "Obsolete chunk still has protected vectors", status_code=409)
+        session.execute(delete(ChunkTag).where(ChunkTag.chunk_id.in_(old_ids)))
+        for chunk in old:
             # Disconnect obsolete internal edges first; active descendants keep
             # their parent FK and therefore keep a minimal parent identity.
             chunk.parent_chunk_id = None
@@ -231,8 +232,10 @@ def clean_obsolete_candidates(session, settings, project, document, version, job
             chunk.title, chunk.section_path, chunk.heading_path, chunk.source_mapping = None, None, None, []
             chunk.chunk_strategy = {"cleanup": "obsolete_payload_removed", "content_hash": chunk.content_hash}
         session.flush()
+        referenced = set(session.scalars(select(Chunk.parent_chunk_id).where(Chunk.parent_chunk_id.in_(old_ids))))
+        referenced |= set(session.scalars(select(Chunk.superseded_by_id).where(Chunk.superseded_by_id.in_(old_ids))))
         for chunk in old:
-            if not session.scalar(select(Chunk.id).where(or_(Chunk.parent_chunk_id == chunk.id, Chunk.superseded_by_id == chunk.id)).limit(1)):
+            if chunk.id not in referenced:
                 session.delete(chunk)
         receipt["retired_chunks"] = receipt.get("retired_chunks", 0) + len(old)
         job.checkpoint = {**job.checkpoint, "cleanup": dict(receipt)}

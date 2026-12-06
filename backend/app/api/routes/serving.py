@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project
@@ -41,6 +41,7 @@ from app.api.schemas import (
 )
 from app.core.csv_export import csv_row
 from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
+from app.core.keyset import time_id_page
 from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.models import AIModel, ActiveVersionManifest, ChatFeedbackEvent, ChatRecord, Chunk, Document, DocumentVersion, EmbeddingBuild, GraphSyncJob, Notification, OutboxEvent, Project, ProjectOwner, ValidationRun, ValidationRunItem
@@ -562,10 +563,10 @@ def export_project_chat_conversation(
     }
 
     def stream_rows():
-        yield "\ufeff" + _csv_row(columns)
+        yield "\ufeff" + csv_row(columns)
         for row in records:
             compact = compact_by_record_id[row.id]
-            yield _csv_row(
+            yield csv_row(
                 [
                     row.conversation_id,
                     row.conversation_title,
@@ -836,32 +837,19 @@ def list_project_chat_validation_runs(
         }
     )
     statement = select(ValidationRun).where(*filters)
-    if cursor:
-        cursor_payload = decode_cursor(request.app.state.settings, namespace="validation-runs", value=cursor)
-        if cursor_payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current validation scope", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(cursor_payload["created_at"]))
-            cursor_id = UUID(str(cursor_payload["run_id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                ValidationRun.created_at < cursor_time,
-                (ValidationRun.created_at == cursor_time) & (ValidationRun.id < cursor_id),
-            )
-        )
-    runs = list(session.scalars(statement.order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc()).limit(limit + 1)))
-    has_more = len(runs) > limit
-    runs = runs[:limit]
-    next_cursor = None
-    if has_more and runs:
-        last = runs[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="validation-runs",
-            payload={"filter": filter_hash, "created_at": last.created_at.isoformat(), "run_id": str(last.id)},
-        )
+    runs, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="validation-runs",
+        cursor=cursor,
+        limit=limit,
+        time_column=ValidationRun.created_at,
+        id_column=ValidationRun.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current validation scope',
+        id_key='run_id',
+    )
     return ValidationRunPage(items=[_validation_run_response(session, run) for run in runs], next_cursor=next_cursor, has_more=has_more)
 
 
@@ -918,12 +906,7 @@ def export_project_chat_validation_run(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> StreamingResponse:
-    project = _get_scoped_project(session, project_id, context)
-    run = session.get(ValidationRun, run_id)
-    if run is None or run.project_id != project.id:
-        raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
-    if run.created_by != context.user_id and session.get(ProjectOwner, (project.id, context.user_id)) is None:
-        raise AppError("validation_run_forbidden", "Validation run belongs to another user", status_code=403)
+    run = _project_validation_run(session, project_id, run_id, context)
     items = list(
         session.scalars(
             select(ValidationRunItem)
@@ -986,10 +969,10 @@ def export_project_chat_validation_run(
     }
 
     def stream_rows():
-        yield "\ufeff" + _csv_row(columns)
+        yield "\ufeff" + csv_row(columns)
         for item in items:
             compact = compact_by_item_id[item.id]
-            yield _csv_row(
+            yield csv_row(
                 [
                     run.id,
                     run.run_scope,
@@ -1203,32 +1186,18 @@ def list_validation_runs(
         }
     )
     statement = select(ValidationRun).where(*filters)
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace="validation-run-inventory", value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current validation filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["created_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                ValidationRun.created_at < cursor_time,
-                (ValidationRun.created_at == cursor_time) & (ValidationRun.id < cursor_id),
-            )
-        )
-    rows = list(session.scalars(statement.order_by(ValidationRun.created_at.desc(), ValidationRun.id.desc()).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="validation-run-inventory",
-            payload={"filter": filter_hash, "created_at": last.created_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="validation-run-inventory",
+        cursor=cursor,
+        limit=limit,
+        time_column=ValidationRun.created_at,
+        id_column=ValidationRun.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current validation filters',
+    )
     return ValidationRunPage(items=[_validation_run_metadata(run) for run in rows], next_cursor=next_cursor, has_more=has_more)
 
 
@@ -1266,32 +1235,19 @@ def list_validation_run_items(
         }
     )
     statement = select(ValidationRunItem).where(*filters)
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace="validation-run-items", value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current validation item filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["created_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                ValidationRunItem.created_at > cursor_time,
-                (ValidationRunItem.created_at == cursor_time) & (ValidationRunItem.id > cursor_id),
-            )
-        )
-    rows = list(session.scalars(statement.order_by(ValidationRunItem.created_at, ValidationRunItem.id).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="validation-run-items",
-            payload={"filter": filter_hash, "created_at": last.created_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="validation-run-items",
+        cursor=cursor,
+        limit=limit,
+        time_column=ValidationRunItem.created_at,
+        id_column=ValidationRunItem.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current validation item filters',
+        descending=False,
+    )
     allowed_version_ids = _citation_version_ids([item.reference_docs for item in rows])
     if run.document_version_id is not None:
         allowed_version_ids.add(run.document_version_id)
@@ -1381,32 +1337,18 @@ def list_notifications(
         statement = statement.where(Notification.is_read.is_(is_read))
     if resolved is not None:
         statement = statement.where(Notification.resolved_at.is_not(None) if resolved else Notification.resolved_at.is_(None))
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace="notifications", value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current notification filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["created_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                Notification.created_at < cursor_time,
-                (Notification.created_at == cursor_time) & (Notification.id < cursor_id),
-            )
-        )
-    rows = list(session.scalars(statement.order_by(Notification.created_at.desc(), Notification.id.desc()).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="notifications",
-            payload={"filter": filter_hash, "created_at": last.created_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="notifications",
+        cursor=cursor,
+        limit=limit,
+        time_column=Notification.created_at,
+        id_column=Notification.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current notification filters',
+    )
     return NotificationPage(items=rows, next_cursor=next_cursor, has_more=has_more)
 
 
@@ -1427,9 +1369,13 @@ def mark_notification_read(notification_id: UUID, context: IdentityContext = Dep
 
 @router.post("/notifications/read-all", response_model=NotificationCountResponse)
 def mark_all_notifications_read(context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> NotificationCountResponse:
-    notifications = list(session.scalars(_notification_scope_query(context).where(Notification.is_read.is_(False))))
-    for notification in notifications:
-        notification.is_read = True
+    # One UPDATE over the same scope as the list: the caller's own unread notifications (system-wide or in a visible project).
+    session.execute(
+        update(Notification)
+        .where(*_notification_scope_conditions(context), Notification.is_read.is_(False))
+        .values(is_read=True)
+        .execution_options(synchronize_session=False)
+    )
     session.commit()
     return NotificationCountResponse(unread_count=0)
 
@@ -1450,11 +1396,15 @@ def resolve_notification(notification_id: UUID, context: IdentityContext = Depen
     return notification
 
 
-def _notification_scope_query(context: IdentityContext):
+def _notification_scope_conditions(context: IdentityContext) -> tuple:
     project_filters = [Notification.project_id.is_(None)]
     if context.visible_project_ids:
         project_filters.append(Notification.project_id.in_(context.visible_project_ids))
-    return select(Notification).where(Notification.recipient_user_id == context.user_id, or_(*project_filters))
+    return Notification.recipient_user_id == context.user_id, or_(*project_filters)
+
+
+def _notification_scope_query(context: IdentityContext):
+    return select(Notification).where(*_notification_scope_conditions(context))
 
 
 def _scoped_notification(session: Session, notification_id: UUID, context: IdentityContext) -> Notification:
@@ -1551,10 +1501,6 @@ def _authorized_conversation_records(
             .execution_options(populate_existing=True)
         )
     )
-
-
-def _csv_row(values: list | tuple) -> str:
-    return csv_row(["" if value is None else str(value) for value in values])
 
 
 def _conversation_summaries(session: Session, project_id: UUID, records: list[ChatRecord], *, user_id: UUID | None = None, include_records: bool = False) -> list[ProjectChatConversationResponse]:

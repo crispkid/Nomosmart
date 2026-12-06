@@ -25,12 +25,13 @@ from app.domain.document_names import ensure_title_available, validate_title
 from app.domain.tag_store import get_or_create_project_tag
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_capabilities
-from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, DocumentVersionSummary, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, KnowledgeTagResponse, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
+from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, KnowledgeTagResponse, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
 from app.core.config import get_settings
 from app.core.cursor import decode_cursor, encode_cursor
 from app.core.errors import AppError
+from app.api.document_responses import original_file_metadata, version_summary as _version_summary
 from app.domain.queued_extraction import cancel_queued_extractions, hidden_cancelled_run
-from app.db.models import AIModel, ActiveVersionManifest, ApprovalRequest, ChatRecord, Chunk, ChunkTag, DataConnection, Document, DocumentReference, DocumentReferenceEvent, DocumentVersion, DocumentVersionTag, PipelineRun, PipelineRunStep, Project, Tag, ValidationRun
+from app.db.models import ActiveVersionManifest, ApprovalRequest, ChatRecord, Chunk, ChunkTag, DataConnection, Document, DocumentReference, DocumentReferenceEvent, DocumentVersion, DocumentVersionTag, PipelineRun, PipelineRunStep, Project, Tag, ValidationRun
 from app.db.session import get_db, get_session_factory
 from app.domain.tag_details import chunk_tag_details_map as _chunk_tag_details_map, document_tag_details as _document_tag_details
 from app.domain.ai_provider import generate_knowledge_tags
@@ -1281,7 +1282,7 @@ def create_manual_chunk(
         document_id=document.id,
         document_version_id=version.id,
         chunk_index=0,
-        title=f"Manual Chunk",
+        title="Manual Chunk",
         content=manual_representation.display_text,
         markdown_content=manual_representation.raw_markdown,
         display_markdown=manual_representation.display_markdown,
@@ -1673,49 +1674,8 @@ def _source_text(version: DocumentVersion, chunks: list[ApprovalChunkEvidence]) 
 
 
 def _original_file_metadata(project_id: UUID, document_id: UUID, version: DocumentVersion, document_title: str) -> OriginalFileViewerMetadata:
-    extension = (version.canonical_extension or "").lower()
-    base = f"/projects/{project_id}/documents/{document_id}/versions/{version.id}"
-    original_url = f"{base}/original-file" if version.storage_bucket and version.storage_key else None
-    preview_url = f"{base}/preview" if version.storage_bucket and version.storage_key else None
-    viewer_type = "download_only" if original_url else "unsupported"
-    preview_status = "unavailable"
-    preview_error_code = None
-    markdown_source_mode = "pipeline_markdown"
-
-    if extension == ".pdf":
-        viewer_type = "download_only" if original_url else "unsupported"
-        preview_status = "unavailable"
-        preview_error_code = "direct_pdf_viewer_disabled"
-    elif extension in {".doc", ".docx"}:
-        viewer_type = "download_only" if original_url else "unsupported"
-        preview_status = "unavailable"
-        preview_error_code = "direct_office_viewer_disabled"
-    elif extension in {".txt", ".csv", ".json"}:
-        viewer_type = "download_only" if original_url else "unsupported"
-        preview_status = "unavailable"
-        preview_error_code = None if preview_url else "original_file_missing"
-    elif extension in {".md", ".markdown"}:
-        viewer_type = "markdown"
-        preview_status = "available" if preview_url else "unavailable"
-        preview_error_code = None if preview_url else "original_file_missing"
-        markdown_source_mode = "rendered_original_raw_markdown"
-    else:
-        preview_error_code = "preview_unsupported"
-
-    return OriginalFileViewerMetadata(
-        original_file_name=version.original_file_name,
-        download_file_name=f"{document_title}{extension or PurePath(version.original_file_name or '').suffix.lower()}",
-        extension=extension or None,
-        mime_type=version.mime_type or _mime_type(extension),
-        file_size=version.file_size,
-        viewer_type=viewer_type,
-        preview_status=preview_status,
-        preview_error_code=preview_error_code,
-        original_url=original_url,
-        preview_url=None,
-        download_url=original_url,
-        markdown_source_mode=markdown_source_mode,
-    )
+    return original_file_metadata(project_id, document_id, version, document_title,
+                                  mime_type=version.mime_type or _mime_type((version.canonical_extension or "").lower()))
 
 
 def _scoped_document_version(session: Session, project_id: UUID, document_id: UUID, version_id: UUID) -> tuple[Document, DocumentVersion]:
@@ -2384,24 +2344,6 @@ def _lifecycle_impact(session: Session, document: Document, requested_status: st
     requires_confirmation = requested_status in {"inactive", "deleted"} and (reference_count > 0 or active_version_count > 0)
     pending_review_count = session.scalar(select(func.count()).select_from(ApprovalRequest).where(ApprovalRequest.document_id == document.id, ApprovalRequest.status.in_(PENDING_REVIEW_STATUSES))) or 0
     return LifecycleImpactResponse(document_id=document.id, requested_status=requested_status, impacted_reference_count=reference_count, impacted_active_version_count=active_version_count, requires_confirmation=requires_confirmation, pending_review_count=pending_review_count)
-
-
-def _version_summary(version: DocumentVersion, *, metadata: dict | None = None) -> DocumentVersionSummary:
-    return DocumentVersionSummary(
-        id=version.id,
-        **(metadata or {}),
-        version_label=version.version_label,
-        status=version.status,
-        original_file_name=version.original_file_name,
-        canonical_extension=version.canonical_extension,
-        mime_type=version.mime_type,
-        file_size=version.file_size,
-        ocr_model_id=version.ocr_model_id,
-        ocr_config_version=version.ocr_config_version,
-        lock_version=version.lock_version,
-        created_at=version.created_at,
-        updated_at=version.updated_at,
-    )
 
 
 def _pipeline_summary(pipeline: PipelineRun) -> PipelineSummary:

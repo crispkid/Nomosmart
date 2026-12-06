@@ -2,6 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
+function pageHidden() {
+  return typeof document !== "undefined" && document.visibilityState === "hidden";
+}
+
 type ReadState<T> = { scope: unknown; load: (signal: AbortSignal) => Promise<T>; data: T | null; status: "loading" | "ready" | "error"; error: unknown };
 
 type ReadResourceOptions<T> = {
@@ -15,7 +19,8 @@ type ReadResourceOptions<T> = {
   onStart?: () => void;
   /**
    * Polling: after each current read finishes (committed or failed), returns the delay in ms until the
-   * next read, or null to stop. Re-evaluated when page visibility changes; never overlaps a read.
+   * next read, or null to stop. Never overlaps a read. POLL538-001: no read runs while the page is
+   * hidden; when it becomes visible again, polling that would continue reads once at once and resumes.
    */
   poll?: (result: { data: T } | { error: unknown }) => number | null;
 };
@@ -42,10 +47,22 @@ export function useReadResource<T>(load: (signal: AbortSignal) => Promise<T>, sc
     const state = polling.current;
     clearTimeout(state.timer);
     state.timer = undefined;
-    if (!poll.current || !state.last || state.inFlight) return;
+    if (!poll.current || !state.last || state.inFlight || pageHidden()) return;
     const delay = poll.current(state.last);
     if (delay === null) return;
-    state.timer = setTimeout(() => { void state.reload(); }, delay);
+    state.timer = setTimeout(() => {
+      state.timer = undefined;
+      if (!pageHidden()) void state.reload();
+    }, delay);
+  }, []);
+  // POLL538-001: hidden — stop the timer; visible again — read once now (if polling continues), then resume.
+  const onVisibilityChange = useCallback(() => {
+    const state = polling.current;
+    if (pageHidden()) { clearTimeout(state.timer); state.timer = undefined; return; }
+    if (!poll.current || !state.last || state.inFlight || poll.current(state.last) === null) return;
+    clearTimeout(state.timer);
+    state.timer = undefined;
+    void state.reload();
   }, []);
   // One read; resolves { committed } and rethrows the error of a current failed read.
   const run = useCallback(async (): Promise<{ committed: false } | { committed: true; data: T }> => {
@@ -100,9 +117,9 @@ export function useReadResource<T>(load: (signal: AbortSignal) => Promise<T>, sc
   const polls = Boolean(options.poll);
   useEffect(() => {
     if (!polls) return;
-    document.addEventListener("visibilitychange", schedulePoll);
-    return () => document.removeEventListener("visibilitychange", schedulePoll);
-  }, [polls, schedulePoll]);
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", onVisibilityChange);
+  }, [polls, onVisibilityChange]);
   const current = enabled && state && state.scope === scope && state.load === load ? state : null;
   const update = useCallback((change: (data: T) => T) => {
     setState((value) => value && value.scope === scope && value.load === load && value.data !== null && (value.status === "ready" || keepData)

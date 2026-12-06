@@ -8,6 +8,7 @@ from sqlalchemy import create_engine, text
 
 from app.core.config import Settings, create_neo4j_driver
 from app.core.readiness_diagnostics import ReadinessDiagnostics, run_check
+from app.integrations import opensearch_client
 from app.integrations.redis_ha import redis_client
 from app.integrations.s3_storage import S3ObjectStorage
 from app.services.identity_sync_jobs import identity_runtime_status
@@ -27,12 +28,17 @@ class DependencyStatus:
 
 
 def _redis_status(name: str, settings: Settings, url: str) -> DependencyStatus:
+    # Same mode switch as redis_client(): only redis_ha_mode == "sentinel" resolves the primary through Sentinel.
+    if settings.redis_ha_mode == "sentinel":
+        ready, not_ready = "sentinel_primary_ready", "sentinel_primary_not_ready"
+    else:
+        ready, not_ready = "standalone_ready", "standalone_not_ready"
     client = None
     try:
         client = redis_client(settings, url=url, socket_timeout=2)
         if client.ping() is not True:
-            return DependencyStatus(name, False, "sentinel_primary_not_ready")
-        return DependencyStatus(name, True, "sentinel_primary_ready")
+            return DependencyStatus(name, False, not_ready)
+        return DependencyStatus(name, True, ready)
     except Exception:
         return DependencyStatus(name, False, "unavailable")
     finally:
@@ -52,14 +58,10 @@ def _s3_status(settings: Settings) -> DependencyStatus:
 
 def _opensearch_status(settings: Settings) -> DependencyStatus:
     try:
-        response = httpx.get(
+        response = opensearch_client.client(settings).get(
             f"{settings.opensearch_url.rstrip('/')}/_cluster/health",
-            auth=(
-                settings.opensearch_username.get_secret_value(),
-                settings.opensearch_password.get_secret_value(),
-            ),
+            auth=opensearch_client.service_auth(settings),
             timeout=2,
-            verify=settings.opensearch_httpx_verify,
         )
         if response.status_code >= 400:
             return DependencyStatus("opensearch", False, "cluster_health_rejected")

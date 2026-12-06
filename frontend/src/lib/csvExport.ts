@@ -11,3 +11,8 @@ export function spreadsheetText(value: string): string {
 export function csvCell(value: string): string {
   return `"${spreadsheetText(value).replaceAll('"', '""')}"`;
 }
+
+/** A BOM-prefixed CSV document: the header row as given, then one line of quoted cells per row, joined with "\n". */
+export function csvDocument(headers: readonly string[], rows: readonly (readonly string[])[]): string {
+  return `\uFEFF${headers.join(",")}\n${rows.map((row) => row.map(csvCell).join(",")).join("\n")}`;
+}

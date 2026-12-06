@@ -122,22 +122,39 @@ def extract_version_references(session, version: DocumentVersion, *, actor_user_
     return {"chunks": len(chunks), "added": added, "resolved": resolved}
 
 
-def carry_chunk_references(session, version: DocumentVersion, chunk: Chunk, original: Chunk | None) -> None:
+def carry_chunk_references_batch(session, version: DocumentVersion, pairs: list[tuple[Chunk, Chunk | None]]) -> None:
     """Content update: a chunk whose text is unchanged keeps its references, manual and removed ones
-    included; a changed chunk is read again by the rules."""
-    if session.scalar(select(ChunkReference.id).where(ChunkReference.chunk_id == chunk.id).limit(1)) is not None:
+    included; a changed chunk is read again by the rules.
+
+    CONTENT538-001: several (chunk, original) pairs with a fixed number of queries. A chunk that already has
+    reference rows is left alone; the project's name index is loaded once, and only when a chunk needs the rules."""
+    if not pairs:
         return
+    existing = set(session.scalars(select(ChunkReference.chunk_id).where(
+        ChunkReference.chunk_id.in_([chunk.id for chunk, _ in pairs])).distinct()))
+    copies = {original.id for chunk, original in pairs
+              if chunk.id not in existing and original is not None and original.content == chunk.content}
+    rows_by_original: dict[UUID, list[ChunkReference]] = {}
+    if copies:
+        for row in session.scalars(select(ChunkReference).where(ChunkReference.chunk_id.in_(copies))).all():
+            rows_by_original.setdefault(row.chunk_id, []).append(row)
     now = datetime.now(UTC)
-    if original is not None and original.content == chunk.content:
-        for row in session.scalars(select(ChunkReference).where(ChunkReference.chunk_id == original.id)).all():
-            session.add(ChunkReference(
-                id=uuid4(), project_id=version.project_id, document_id=version.document_id, document_version_id=version.id,
-                chunk_id=chunk.id, raw_text=row.raw_text, start_offset=row.start_offset, end_offset=row.end_offset,
-                normalized_name=row.normalized_name, status=row.status, target_document_id=row.target_document_id,
-                source=row.source, relation_type=row.relation_type, is_deleted=row.is_deleted, created_by=row.created_by,
-                updated_by=row.updated_by, lock_version=1, created_at=row.created_at, updated_at=now))
-        return
-    _add_rule_references(session, version, chunk, project_name_index(session, version.project_id), None, now)
+    index = None
+    for chunk, original in pairs:
+        if chunk.id in existing:
+            continue
+        if original is not None and original.content == chunk.content:
+            for row in rows_by_original.get(original.id, []):
+                session.add(ChunkReference(
+                    id=uuid4(), project_id=version.project_id, document_id=version.document_id, document_version_id=version.id,
+                    chunk_id=chunk.id, raw_text=row.raw_text, start_offset=row.start_offset, end_offset=row.end_offset,
+                    normalized_name=row.normalized_name, status=row.status, target_document_id=row.target_document_id,
+                    source=row.source, relation_type=row.relation_type, is_deleted=row.is_deleted, created_by=row.created_by,
+                    updated_by=row.updated_by, lock_version=1, created_at=row.created_at, updated_at=now))
+            continue
+        if index is None:
+            index = project_name_index(session, version.project_id)
+        _add_rule_references(session, version, chunk, index, None, now)
 
 
 def backfill_supersedes(session, version: DocumentVersion) -> int:

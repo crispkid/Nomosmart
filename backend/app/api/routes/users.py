@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import UserLocalUpdate, UserRoleSummary, UserStatusUpdate, UserSummary
 from app.core.errors import AppError
+from app.core.sql_like import contains_pattern
 from app.db.models import AuthSession, IdentityUnlockGrant, Role, RolePermission, RoleUser, User
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
@@ -70,8 +71,7 @@ def list_users(
         require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
         statement = select(User)
     if q and q.strip():
-        value = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        pattern = f"%{value}%"
+        pattern = contains_pattern(q.strip())
         statement = statement.where(or_(*(column.ilike(pattern, escape="\\") for column in (User.display_name, User.given_name, User.family_name, User.email, User.employee_id, User.department, User.auth_source, User.keycloak_user_id, cast(User.id, String)))))
     if auth_source:
         statement = statement.where(User.auth_source == auth_source)

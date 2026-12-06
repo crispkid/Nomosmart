@@ -29,7 +29,8 @@ export function captureSessionDraft(): CapturedSessionDraft | null {
       return;
     }
     if (field instanceof HTMLInputElement && field.type === "number") {
-      payload[key] = Number(field.value);
+      // CHG-538 UIFIX538-015: a blank number field stays blank (null), it is never restored as 0.
+      payload[key] = field.value.trim() === "" ? null : Number(field.value);
       return;
     }
     if (field instanceof HTMLSelectElement && field.multiple) {

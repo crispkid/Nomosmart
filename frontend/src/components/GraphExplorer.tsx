@@ -15,7 +15,7 @@ import { type GraphExplorerNode, type GraphExplorerEdge, MIN_ZOOM, MAX_ZOOM, typ
 export type { GraphExplorerNode, GraphExplorerEdge } from "./graphExplorer/graphExplorerModel";
 
 /** CHG-495 UIRD-API-005: totals of the whole published graph, before the node limit applies. */
-export type GraphExplorerTotals = { edgeCount?: number | null; nodeCount?: number | null; typeCounts?: Record<string, number>; updatedAt?: string | null };
+type GraphExplorerTotals = { edgeCount?: number | null; nodeCount?: number | null; typeCounts?: Record<string, number>; updatedAt?: string | null };
 
 type GraphExplorerProps = {
   edges: GraphExplorerEdge[];
@@ -29,6 +29,8 @@ type GraphExplorerProps = {
   onNodeSelect?: (nodeId: string) => void;
   scopeLabel: string;
   statusLabel?: string;
+  /** CHG-538 UIFIX538-013: an error of the last action (for example a failed neighbor expansion), under the toolbar. */
+  actionError?: string;
   title: string;
   totals?: GraphExplorerTotals;
 };
@@ -36,7 +38,7 @@ type GraphExplorerProps = {
 // CHG-495 K140: level buttons jump to the zoom where that level of detail starts; wheel and +/- zoom still work.
 const zoomLevels = [{ band: "structure", key: "graphLayerStructure", zoom: 1 }, { band: "chunk", key: "graphLayerFocus", zoom: 1.5 }, { band: "detail", key: "graphLayerDetail", zoom: 2 }] as const;
 
-export function GraphExplorer({ edges, emptyMessage, filterable = false, layout = "umbrella", nodes, onNodeSelect, scopeLabel, statusLabel, title, totals, layoutScope, layoutBinding }: GraphExplorerProps) {
+export function GraphExplorer({ actionError, edges, emptyMessage, filterable = false, layout = "umbrella", nodes, onNodeSelect, scopeLabel, statusLabel, title, totals, layoutScope, layoutBinding }: GraphExplorerProps) {
   const { format, locale, t } = useI18n();
   const filterPanelId = useId();
   const [filters, setFilters] = useState<GraphFilters>(defaultGraphFilters);
@@ -286,6 +288,7 @@ export function GraphExplorer({ edges, emptyMessage, filterable = false, layout 
           </div>
         </header>
 
+        {actionError ? <div className="graph-layout-feedback"><FeedbackMessage title={actionError} tone="error" /></div> : null}
         {graphLayout.state === "pending" ? <div className="graph-layout-feedback"><FeedbackMessage title={t("graphLayoutPending")} tone="info" /></div> : graphLayout.state === "error" ? <div className="graph-layout-feedback"><FeedbackMessage title={t("graphLayoutFailed")} tone="error" actions={<button className="action-button secondary" onClick={graphLayout.retry} type="button"><RotateCcw size={14} />{t("graphLayoutRetry")}</button>} /></div> : null}
 
         <div aria-label={t("graphLegendLabel")} className="graph-explorer-legend" role="list">

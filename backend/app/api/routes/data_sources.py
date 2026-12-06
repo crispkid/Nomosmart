@@ -289,7 +289,7 @@ def list_data_source_sync_runs(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> list[DataSyncRun]:
-    _project = _get_scoped_project(session, project_id, context)
+    _get_scoped_project(session, project_id, context)
     connection = session.get(DataConnection, data_source_id)
     if connection is None or connection.project_id != project_id:
         raise AppError("data_source_not_found", "Data source was not found", status_code=404)

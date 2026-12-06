@@ -438,7 +438,7 @@ def _persist_pending_build(session, model, profile, version, chunks, texts, vect
 
 def _switch(session: Session, run: ProjectEmbeddingRebuildRun, settings: Settings) -> list[dict[str, str]]:
     """D511-01: every version moves to its new build in this one transaction, or none does."""
-    from app.domain.embeddings import resolve_embedding_retrieval_text
+    from app.domain.embeddings import embedding_vector_ref, resolve_embedding_retrieval_text
     project = session.scalar(select(Project).where(Project.id == run.project_id).with_for_update())
     built = (run.checkpoint or {}).get("built", {})
     cleanup: list[dict[str, str]] = []
@@ -461,7 +461,7 @@ def _switch(session: Session, run: ProjectEmbeddingRebuildRun, settings: Setting
         for chunk, text, row in zip(chunks, texts, rows, strict=True):
             for name, value in _new_chunk_values(chunk, text, model, profile.vector_dimension, contract).items():
                 setattr(chunk, name, value)
-            chunk.embedding_vector_ref = f"embedding://profiles/{profile.id}/versions/{version.id}/chunks/{chunk.id}#{row.vector_checksum}"
+            chunk.embedding_vector_ref = embedding_vector_ref(profile.id, version.id, chunk.id, row.vector_checksum)
         if contract is not None and (version.chunk_strategy or {}).get("embedding_input_contract"):
             version.chunk_strategy = {**(version.chunk_strategy or {}), "embedding_input_contract": contract.snapshot()}
         superseded = select(EmbeddingBuild).where(EmbeddingBuild.document_version_id == version.id, EmbeddingBuild.id != build.id,
@@ -555,9 +555,8 @@ def _delete_version_documents(settings: Settings, index: str, project_id: UUID, 
     from app.domain.extraction_pipeline import LiveOpenSearchStagingIndexAdapter
     adapter = LiveOpenSearchStagingIndexAdapter(settings, index_override=index)
     query = {"query": {"bool": {"filter": [{"term": {"project_id": str(project_id)}}, {"term": {"document_version_id": str(version_id)}}]}}}
-    adapter._request("POST", settings.opensearch_url.rstrip("/") + f"/{index}/_delete_by_query?conflicts=proceed&refresh=true",
-                     json.dumps(query).encode(), context=settings.opensearch_ssl_context, content_type="application/json",
-                     allow_missing=True, read_json=True)
+    adapter.request("POST", settings.opensearch_url.rstrip("/") + f"/{index}/_delete_by_query?conflicts=proceed&refresh=true",
+                    json.dumps(query).encode(), allow_missing=True, read_json=True)
 
 
 def _delete_staging_index(settings: Settings, index: str, project_id: UUID, version_id: UUID) -> None:

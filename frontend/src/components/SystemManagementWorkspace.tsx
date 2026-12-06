@@ -21,6 +21,7 @@ import { ReadResource } from "@/lib/readResource";
 import { useReadResource } from "@/lib/useReadResource";
 import { createOutcomeQueries } from "./system/useOutcomeQueries";
 import { useModalFocus } from "./useModalFocus";
+import { Modal } from "./Modal";
 import { SettingsNavigation } from "./system/SettingsNavigation";
 import { ApiKeyOneTimeDialog } from "./system/ApiKeyOneTimeDialog";
 import { useSystemDialogFocus } from "./system/useSystemDialogFocus";
@@ -78,14 +79,13 @@ export default function SystemManagementWorkspace({
   const activeTab: TabId = activeSection === "people" ? "users" : activeSection === "ai" ? "models" : activeSection === "general" || activeSection === "documents" || activeSection === "question_answering" || activeSection === "approvals" || activeSection === "projects" || activeSection === "projectRoles" ? "parameters" : activeSection;
   const [parameterDirty, setParameterDirty] = useState(false);
   const identityState = useIdentityState();
-  const { identityDirty, setIdentityDirty, setSyncRuns, setBreakGlassStatus } = identityState;
+  const { identityDirty, setIdentityDirty, setSyncRuns, setBreakGlassStatus, identitySyncNotice, identitySyncing } = identityState;
   const [settingsLeave, setSettingsLeave] = useState<(() => void) | null>(null);
   const leaveFocus = useRef<HTMLElement | null>(null);
   const [navOpen, setNavOpen] = useState(false);
   const [narrow, setNarrow] = useState(false);
   const [settingsSearch, setSettingsSearch] = useState("");
   const navigationRef = useModalFocus(narrow && navOpen && !settingsLeave, () => setNavOpen(false));
-  const leaveDialogRef = useModalFocus(Boolean(settingsLeave), () => setSettingsLeave(null));
   useEffect(() => {
     const query = window.matchMedia("(max-width: 768px)");
     const update = () => setNarrow(query.matches); update();
@@ -179,7 +179,7 @@ export default function SystemManagementWorkspace({
   const systemReadVersions = useRef<Record<string, number>>({});
   // The factory only creates handlers; ref-reading dependencies run in events, not during render.
   // eslint-disable-next-line react-hooks/refs
-  const promptActions = createPromptActions(promptState, { apiFetch, canEditModels, errorMessage, format, liveModels, localize, promptBlocked, promptGuard, promptOperation, reloadSystemSection, setReadState, systemReadScope, systemReadVersions, t });
+  const promptActions = createPromptActions(promptState, { apiFetch, canEditModels, errorMessage, format, liveModels, locale, localize, promptBlocked, promptGuard, promptOperation, reloadSystemSection, setReadState, systemReadScope, systemReadVersions, t });
   const { requestPromptLeave, renderPromptFeedback, handlePromptDialogKey, renderPromptEditor } = promptActions;
   const systemReadStates = useRef<Record<string, SystemReadState>>({});
   const mappingRows = useRef<Awaited<ReturnType<typeof listExternalGroupMappings>>>([]);
@@ -545,7 +545,7 @@ export default function SystemManagementWorkspace({
 
   // Views receive event handlers that read refs only when the user acts, never during render.
   // eslint-disable-next-line react-hooks/refs
-  const { renderApiKeyPanel, renderApiKeyCreateForm, renderApiKeyManageForm } = createApiKeyView(apiKeyState, apiKeyActions, { activeProjects, canCreateSystemManagement: canArea("ApiKeys", "create"), canDeleteSystemManagement: canArea("ApiKeys", "delete"), canEditSystemManagement: canArea("ApiKeys", "edit"), clientNextCursor, closeModal, discardModal, format, modal, modalBlocked, projectNameById, renderListPager, renderProjectSearch, renderSectionReadNotice, sectionReady, setModal, submitting, t });
+  const { renderApiKeyPanel, renderApiKeyCreateForm, renderApiKeyManageForm } = createApiKeyView(apiKeyState, apiKeyActions, { activeProjects, locale, canCreateSystemManagement: canArea("ApiKeys", "create"), canDeleteSystemManagement: canArea("ApiKeys", "delete"), canEditSystemManagement: canArea("ApiKeys", "edit"), clientNextCursor, closeModal, discardModal, format, modal, modalBlocked, projectNameById, renderListPager, renderProjectSearch, renderSectionReadNotice, sectionReady, setModal, submitting, t });
   // Views receive event handlers that read refs only when the user acts, never during render.
   // eslint-disable-next-line react-hooks/refs
   const { renderModelPanel, renderModelForm, renderModelDeleteForm } = createModelView(modelState, modelActions, { activeEmbeddingModels, apiFetch, canCreateModels, canDeleteModels, canEditModels, closeModal, discardModal, format, locale, localize, localizedOperationStatus, localizedStatus, modal, modalBlocked, modelTableFirst, modelTableLast, modelTableTotalPages, quickBlocked, refreshModelTable, runQuickMutation, sectionReady, setModal, submitting, t });
@@ -555,14 +555,14 @@ export default function SystemManagementWorkspace({
   const { renderRolePanel, renderPermissionPanel, renderRoleForm, renderRoleUsersForm, renderRoleMappingForm, renderRoleDeleteForm } = createRoleView(roleState, roleActions, { activeRoleUserCandidates, availableMappingGroups, breakGlassRoleUserIds, canCreateRoles, canEditPermissions, canEditRoles, closeModal, discardModal, draftRoleUserIds, externalRoleUserIds, filteredLocalRoles, filteredRoleUserCandidates, format, ldapGroups, liveUsers, locale, modal, modalBlocked, originalManualRoleUserIds, pendingAddUsers, pendingRemoveUsers, renderListPager, renderSectionReadNotice, requestSettingsLeave, sectionReady, selectedRoleReadOnly, setModal, submitting, t, userRowName });
   // Views receive event handlers that read refs only when the user acts, never during render.
   // eslint-disable-next-line react-hooks/refs
-  const { renderUserPanel, renderUserForm } = createUserView(userState, userActions, { canEditUsers, closeModal, discardModal, filteredUsers, format, locale, localizedStatus, modal, modalBlocked, renderListPager, runIdentitySync, sectionReads, sectionReady, setModal, submitting, t, userRowName });
+  const { renderUserPanel, renderUserForm } = createUserView(userState, userActions, { canEditUsers, canSyncIdentity: canArea("Identity", "edit"), closeModal, discardModal, filteredUsers, format, locale, localizedStatus, modal, modalBlocked, renderListPager, identitySyncNotice, identitySyncing, runIdentitySync, sectionReads, sectionReady, setModal, submitting, t, userRowName });
   const { renderIdentityPanel } = createIdentityView(identityState, identityActions, { canEditSystemManagement: canArea("Identity", "edit"), format, locale, renderSectionReadNotice, systemReadScope, t });
   return (
     <section className="system-workspace">
       {systemLoading ? <div className="fixture-banner"><Settings2 size={17} /><div><strong>{t("loadingData")}</strong><span>{t("systemLoadingBackend")}</span></div></div> : null}
       {quickError ? <FeedbackMessage tone={quickOperation.phase === "unknown" || quickOperation.phase === "read_failed" ? "warning" : "error"} actions={quickOperation.phase === "unknown" || quickOperation.phase === "read_failed" ? <button type="button" className="action-button secondary" disabled={quickOperation.checking} onClick={() => void queryQuickOutcome()}>{t("feedbackQueryOutcome")}</button> : undefined}><strong>{quickOperation.checking ? t("feedbackCheckingOutcome") : quickOperation.phase === "read_failed" ? t("feedbackAcceptedReadFailed") : quickOperation.phase === "unknown" ? t("feedbackResultUnknown") : errorMessage(quickError)}</strong>{quickQueryFailed ? <p>{t("feedbackOutcomeQueryFailed")}</p> : null}{quickOperation.phase === "unknown" && quickOperation.checked ? <p>{t("feedbackSystemOutcomeChecked")}</p> : null}</FeedbackMessage> : null}
       {systemError ? <FeedbackMessage tone="error"><strong>{errorMessage(systemError)}</strong><button className="text-link" onClick={loadSystem} type="button">{t("retry")}</button></FeedbackMessage> : null}
-      {settingsLeave ? <div className="system-modal-backdrop"><section ref={leaveDialogRef} role="alertdialog" aria-modal="true" aria-labelledby="settings-leave-title" className="system-reauth-modal"><h2 id="settings-leave-title">{t("contentEditUnsaved")}</h2><FeedbackConfirm title={t("settingsLeaveHelp")} cancelLabel={t("continueEditing")} confirmLabel={t("discardAndClose")} onCancel={() => { setSettingsLeave(null); leaveFocus.current?.focus(); }} onConfirm={() => { const action = settingsLeave; setSettingsLeave(null); if (!permissionSaved) setPermissions(previous => { const next = { ...previous }; delete next[selectedRole]; return next; }); action(); }} /></section></div> : null}
+      {settingsLeave ? <Modal backdropClassName="system-modal-backdrop" role="alertdialog" aria-labelledby="settings-leave-title" className="system-reauth-modal" onEscape={() => setSettingsLeave(null)}><h2 id="settings-leave-title">{t("contentEditUnsaved")}</h2><FeedbackConfirm title={t("settingsLeaveHelp")} cancelLabel={t("continueEditing")} confirmLabel={t("discardAndClose")} onCancel={() => { setSettingsLeave(null); leaveFocus.current?.focus(); }} onConfirm={() => { const action = settingsLeave; setSettingsLeave(null); if (!permissionSaved) setPermissions(previous => { const next = { ...previous }; delete next[selectedRole]; return next; }); action(); }} /></Modal> : null}
       <button className="action-button secondary settings-menu-trigger" aria-expanded={navOpen} aria-controls="settings-navigation" onClick={() => setNavOpen(true)} type="button"><Settings2 size={18} />{t("settingsCategories")}</button>
       <div className="system-settings-layout">
         <SettingsNavigation activeSection={activeSection} visibleSections={visibleSections} leaveOpen={Boolean(settingsLeave)} narrow={narrow} navOpen={navOpen} navigateSettings={navigateSettings} navigationRef={navigationRef} setNavOpen={setNavOpen} setSettingsSearch={setSettingsSearch} settingsSearch={settingsSearch} t={t} />

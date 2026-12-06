@@ -63,3 +63,16 @@ export function buildFriendlyCron(frequency: "minutes" | "hourly" | "daily" | "w
   if (frequency === "hourly") return `${minute} */${Math.min(interval, 23)} * * *`;
   return frequency === "weekly" ? `${minute} ${hour} * * ${weekday}` : `${minute} ${hour} * * *`;
 }
+
+/**
+ * CHG-538 UIFIX538-009: the HTTP headers typed as JSON. Blank means no headers; anything other than a JSON object of
+ * text values is invalid (null) and blocks the connection test and creation instead of being sent as `{}`.
+ */
+export function parseHeadersJson(text: string): Record<string, string> | null {
+  if (!text.trim()) return {};
+  let parsed: unknown;
+  try { parsed = JSON.parse(text); } catch { return null; }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const entries = Object.entries(parsed as Record<string, unknown>);
+  return entries.every(([name, value]) => name.trim() && typeof value === "string") ? Object.fromEntries(entries) as Record<string, string> : null;
+}

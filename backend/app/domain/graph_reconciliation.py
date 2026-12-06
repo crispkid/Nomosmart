@@ -94,6 +94,16 @@ class VerifiedGraphs:
 VERIFIED_GRAPHS = VerifiedGraphs()
 
 
+# GRAPHQ538-001: one branch per node label so each branch can use the label's id constraint or index
+# (NodeUniqueIndexSeek / NodeIndexSeek) instead of scanning every node. UNION drops only identical rows, so a node
+# carrying two graph labels is returned once (and still fails the single-label check below), while two distinct nodes
+# with the same id stay separate because elementId differs.
+NODES_BY_ID_QUERY = " UNION ".join(
+    f"MATCH (n:{label}) WHERE n.id IN $ids RETURN elementId(n) AS node, labels(n) AS labels, properties(n) AS props"
+    for label in sorted(LABELS)
+)
+
+
 def conflict() -> AppError:
     return AppError("graph_identity_conflict", "Graph identity or relationship ownership is inconsistent", status_code=409)
 
@@ -150,7 +160,8 @@ class Neo4jProjectionStore:
                OR (type(r) IN ['VERSION_HAS_CHUNK', 'VERSION_HAS_TAG'] AND s.id = $vid)
                OR (type(r) = 'CHUNK_HAS_TAG' AND EXISTS {
                    MATCH (:DocumentVersion {id: $vid})-[:VERSION_HAS_CHUNK]->(s) })
-            RETURN s.id AS source, t.id AS target, type(r) AS kind, properties(r) AS props
+            RETURN s.id AS source, t.id AS target, type(r) AS kind, properties(r) AS props,
+                   labels(s) AS source_labels, labels(t) AS target_labels
             """, vid=vid, did=did))
         edges: list[dict] = []
         seen_edges = set()
@@ -161,6 +172,10 @@ class Neo4jProjectionStore:
             key = (row["source"], row["kind"], row["target"])
             if None in key or key in seen_edges:
                 raise conflict()
+            # The label-scoped node read below cannot see an endpoint without exactly one graph label; such an
+            # endpoint was always a conflict, so it is checked here where its labels are known.
+            if len(set(row["source_labels"]) & LABELS) != 1 or len(set(row["target_labels"]) & LABELS) != 1:
+                raise conflict()
             seen_edges.add(key)
             edges.append({"source": key[0], "type": key[1], "target": key[2],
                           "properties": {k: props[k] for k in EDGE_PROPERTIES if k in props} if key[1] in TAG_RELATIONS else {}})
@@ -170,7 +185,7 @@ class Neo4jProjectionStore:
         seen = set()
         receipt = None
         expected = {n["id"]: n for n in projection.graph["nodes"]}
-        for row in tx.run("MATCH (n) WHERE n.id IN $ids RETURN labels(n) AS labels, properties(n) AS props", ids=identities):
+        for row in tx.run(NODES_BY_ID_QUERY, ids=identities):
             props, labels = dict(row["props"]), set(row["labels"])
             key = props.get("id")
             kinds = labels & LABELS

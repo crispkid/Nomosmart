@@ -14,9 +14,12 @@ import { PipelineElapsed } from "@/components/PipelineElapsed";
 import { cleanupIsUnconfirmed, fileObservationMode } from "@/lib/manualExtraction";
 import { formatCount } from "@/lib/numberFormat";
 import { ocrFailureTone, ocrRetryBlockReasonKey } from "@/lib/ocrPresentation";
+import type { ElapsedPipeline } from "@/lib/pipelineElapsed";
 import { pipelineStepLabel } from "@/lib/pipelineSteps";
+import { usePipelineElapsedClock } from "@/lib/usePipelineElapsedClock";
 import type { useTerminalChunkCounts } from "@/lib/useTerminalChunkCounts";
-import { extractionLabel, getReferenceSource, getSourceState, isReviewLockedVersionStatus, isWorkingVersion, normalizeVersion, pipelineStepProgress, pipelineStepStatusKind, pipelineStepStatusLabel, pipelineStepStats, publishStageAction, type DocumentItem, type PendingStatusChange } from "./importDocumentModel";
+import type { Locale } from "@/lib/i18nClient";
+import { displayDateTime, extractionLabel, FILE_UPLOAD_SOURCE, getReferenceSource, getSourceState, isReviewLockedVersionStatus, isWorkingVersion, joinDisplayList, normalizeVersion, pipelineStepProgress, pipelineStepsDeferred, pipelineStepStatusKind, pipelineStepStatusLabel, pipelineStepStats, publishStageAction, sourceTypeLabel, type DocumentItem, type PendingStatusChange } from "./importDocumentModel";
 import type { ImportPageDeps } from "./pageDeps";
 
 type DocumentPipelineCardProps = Pick<ImportPageDeps, "format" | "locale" | "t"> & {
@@ -27,7 +30,6 @@ type DocumentPipelineCardProps = Pick<ImportPageDeps, "format" | "locale" | "t">
   canStartExtraction: boolean;
   canEditLifecycle: boolean;
   terminalCounts: ReturnType<typeof useTerminalChunkCounts>;
-  elapsedNow: number;
   elapsedEnabled: boolean;
   committedStatuses: Record<string, string>;
   pendingStatusChange: PendingStatusChange | null;
@@ -36,6 +38,9 @@ type DocumentPipelineCardProps = Pick<ImportPageDeps, "format" | "locale" | "t">
   manualStartNotices: Record<string, { versionId?: string; unknown: boolean; message: string }>;
   pipelineDetailLoading: Record<string, boolean>;
   pipelineRetryNotices: Record<string, { pipelineId: string; message: string }>;
+  /** IMPORTPERF538-001: step list read on demand for a settled run ("loading" or "error" while not shown). */
+  pipelineStepsLoad: Record<string, "loading" | "error">;
+  loadPipelineSteps: (document: DocumentItem) => void;
   startManualExtraction: (documentId: string) => Promise<void>;
   retryLivePipelineStep: (document: CreatedKnowledgeDocument, stepName?: string | null) => Promise<void>;
   requestStatusChange: (document: DocumentItem, requestedStatus: string, currentStatus: string) => Promise<void>;
@@ -43,9 +48,18 @@ type DocumentPipelineCardProps = Pick<ImportPageDeps, "format" | "locale" | "t">
   onRequestRename: (document: DocumentItem) => void;
 };
 
+/**
+ * IMPORTPERF538-001 (F2): each card keeps its own elapsed clock, so only the clock of a running run
+ * re-renders every second; the page and the other cards do not.
+ */
+function CardPipelineElapsed({ pipeline, enabled, locale, scope }: { pipeline: ElapsedPipeline; enabled: boolean; locale: Locale; scope: string }) {
+  const now = usePipelineElapsedClock([pipeline], enabled, scope);
+  return <PipelineElapsed pipeline={pipeline} now={now} enabled={enabled} locale={locale} />;
+}
+
 /** One document card in the project import document list: JSX moved verbatim from the page (OPT424-038). */
 export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
-  const { document, t, format, locale, localize, projectId, projectAccess, canStartExtraction, canEditLifecycle, terminalCounts, elapsedNow, elapsedEnabled, committedStatuses, statusSubmitting, manualStartPending, manualStartNotices, pipelineDetailLoading, pipelineRetryNotices, startManualExtraction, retryLivePipelineStep, requestStatusChange, setVersionDocumentId, onRequestRename } = props;
+  const { document, t, format, locale, localize, projectId, projectAccess, canStartExtraction, canEditLifecycle, terminalCounts, elapsedEnabled, committedStatuses, statusSubmitting, manualStartPending, manualStartNotices, pipelineDetailLoading, pipelineRetryNotices, pipelineStepsLoad, loadPipelineSteps, startManualExtraction, retryLivePipelineStep, requestStatusChange, setVersionDocumentId, onRequestRename } = props;
     const sourceState = getSourceState(document);
     const pipeline = document.pipeline;
     const displayedVersion = sourceState === "syncing" && document.versions.length === 0 ? t("projectImportVersionPending") : normalizeVersion(document.version);
@@ -80,12 +94,12 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
                 <button aria-label={format("documentRenameButtonLabel", { title: document.title })} className="icon-button" onClick={() => onRequestRename(document)} title={t("documentRenameTitle")} type="button"><Pencil size={14} /></button>
               ) : null}
             </span>
-            <small>{displayedVersion} · {document.sourceType} · {t("projectImportOwner")} {document.owner} · {t("projectImportUpdated")} {document.updatedAt}</small>
+            <small>{displayedVersion} · {sourceTypeLabel(document, t, format)} · {t("projectImportOwner")} {document.owner} · {t("projectImportUpdated")} {displayDateTime(document.updatedAt, locale)}</small>
             <span className="document-version-roles">
               {activeVersion ? <em className="version-role-active"><CheckCircle2 size={12} /> {t("statusActive")}：{activeVersion}</em> : null}
               {workingVersion && workingVersion !== activeVersion ? <em className="version-role-working"><Clock3 size={12} /> {t("projectImportWorkingVersion")}：{workingVersion}</em> : null}
             </span>
-            {document.supersededBy?.length ? <span className="superseded-note"><AlertTriangle size={13} /> {format("documentSupersededBy", { titles: document.supersededBy.map(item => `〈${item.title}〉`).join("、") })}</span> : null}
+            {document.supersededBy?.length ? <span className="superseded-note"><AlertTriangle size={13} /> {format("documentSupersededBy", { titles: joinDisplayList(document.supersededBy.map(item => locale === "en" ? `“${item.title}”` : `〈${item.title}〉`), locale) })}</span> : null}
             {referenceSource ? <span className="reference-project-name"><Layers3 size={13} /> {t("projectImportReferenceSource")}：{referenceSource.projectName}</span> : null}
             {referenceSource?.pendingEventCount ? (
               <span className="reference-update-note"><AlertTriangle size={13} /> {format("projectImportReferencePendingEvents", { count: referenceSource.pendingEventCount })}</span>
@@ -134,7 +148,7 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
           <span>{t("pipelineCurrentStep")}：{localize(pipeline.currentStep)}</span>
           <FileProcessingStatus execution={pipeline.execution} queued={pipeline.status === "queued"}
             cleanupUnconfirmed={cleanupIsUnconfirmed(document)} />
-          <PipelineElapsed pipeline={pipeline} now={elapsedNow} enabled={elapsedEnabled} locale={locale} />
+          <CardPipelineElapsed pipeline={pipeline} enabled={elapsedEnabled} locale={locale} scope={projectId} />
           {!pipeline.execution ? <span>{t("pipelineEta")}：{localize(pipeline.eta)}</span> : null}
           {pipeline.waitingRole ? <span>{t("pipelineWaiting")}：{localize(pipeline.waitingRole)}</span> : null}
           {pipeline.waitingStation ? <span className="station-waiting-note">{format("stationWaitingConfirm", { station: pipeline.waitingStation })}</span> : null}
@@ -158,7 +172,7 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
           ) : pipeline.error ? (
             <FeedbackMessage tone={ocrFailureTone({ error_code: pipeline.steps?.find(step => step.status === "failed")?.errorCode })}> {localize(pipeline.error)}</FeedbackMessage>
           ) : (
-            <span className="ready-summary"><Clock3 size={15} /> {t(document.sourceType === "File upload" && !fileObservationMode(document)
+            <span className="ready-summary"><Clock3 size={15} /> {t(document.sourceType === FILE_UPLOAD_SOURCE && !fileObservationMode(document)
               ? "projectImportPipelineLastConfirmed" : "projectImportPipelineLiveUpdating")}</span>
           )}
           {pipeline.status === "failed" ? (
@@ -244,6 +258,15 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
                 </tr>;
               })}</tbody>
             </table>
+          </details>
+        ) : pipelineStepsDeferred(document) ? (
+          <details className="pipeline-step-detail" onToggle={(event) => { if (event.currentTarget.open && pipelineStepsLoad[document.id] !== "loading") loadPipelineSteps(document); }}>
+            <summary>{t("projectImportPipelineStepDetails")}</summary>
+            {pipelineStepsLoad[document.id] === "error" ? (
+              <FeedbackMessage tone="error" actions={<button className="action-button secondary" onClick={() => loadPipelineSteps(document)} type="button"><RotateCcw size={16} /> {t("retry")}</button>}>{t("projectImportPipelineStepDetailsFailed")}</FeedbackMessage>
+            ) : (
+              <p className="upload-progress-notice" role="status"><Loader2 className="spin" size={16} /> {t("projectImportPipelineStepDetailsLoading")}</p>
+            )}
           </details>
         ) : null}
         </>}

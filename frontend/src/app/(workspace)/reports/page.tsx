@@ -1,6 +1,7 @@
 "use client";
 
 import { DropdownSelect } from "@/components/DropdownSelect";
+import { saveBlobAs } from "@/lib/download";
 import { DataTable } from "@/components/DataTable";
 
 import { FeedbackMessage, FeedbackSeverityBadge } from "@/components/FeedbackMessage";
@@ -234,14 +235,7 @@ export default function ReportsPage() {
       return next;
     });
     if (!blob || generation !== queryGeneration.current) return;
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = buildReportFilename(topic, filters.dateFrom, filters.dateTo);
-    document.body.append(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+    saveBlobAs(blob, buildReportFilename(topic, filters.dateFrom, filters.dateTo));
   }
 
   if (!canViewReports) {

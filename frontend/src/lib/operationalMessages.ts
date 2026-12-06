@@ -182,7 +182,7 @@ function affectedNames(error: ApiError, format: Format): string {
     ...(details.project_name ? [details.project_name] : []),
   ].filter((name): name is string => Boolean(name));
   const unique = Array.from(new Set(names));
-  return unique.length ? format("errorAffectedNames", { names: unique.slice(0, 10).join("、") + (unique.length > 10 ? "…" : "") }) : "";
+  return unique.length ? format("errorAffectedNames", { names: unique.slice(0, 10).join(format("listSeparator", {})) + (unique.length > 10 ? "…" : "") }) : "";
 }
 
 export function operationalCodeMessage(

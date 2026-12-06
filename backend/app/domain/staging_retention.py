@@ -171,25 +171,24 @@ def _delete_staging_scope(session, settings, project, version):
     names |= discover_indices(adapter, staging_index_name(settings.opensearch_index_prefix, project.id, version.id))
     query = {"query": {"bool": {"filter": [{"term": {"project_id": str(version.project_id)}},
         {"term": {"document_id": str(version.document_id)}}, {"term": {"document_version_id": str(version.id)}}]}}}
-    options = {"context": settings.opensearch_ssl_context, "content_type": "application/json",
-               "read_json": True, "allow_missing": True}
+    options = {"read_json": True, "allow_missing": True}
     completed = []
     for index in sorted(names):
         if not re.fullmatch(re.escape(settings.opensearch_index_prefix.lower()) + r"-staging-[a-z0-9_.-]+", index):
             raise _protected()
         url = settings.opensearch_url.rstrip("/") + "/" + index
-        mapping = adapter._request("GET", url + "/_mapping", b"", **options)
+        mapping = adapter.request("GET", url + "/_mapping", **options)
         if mapping is None:
             completed.append(index)
             continue
         # Reject aliases resolving to another index, including published indices.
         if not isinstance(mapping, dict) or set(mapping) != {index}:
             raise _protected()
-        result = adapter._request("POST", url + "/_delete_by_query?conflicts=abort&refresh=true&wait_for_completion=true",
+        result = adapter.request("POST", url + "/_delete_by_query?conflicts=abort&refresh=true&wait_for_completion=true",
                                   json.dumps(query).encode(), **options)
         if result is not None and (result.get("timed_out") is not False or result.get("failures")):
             raise AppError("staging_retention_unconfirmed", "Staging cleanup is unconfirmed", status_code=503)
-        count = adapter._request("POST", url + "/_count", json.dumps(query).encode(), **options)
+        count = adapter.request("POST", url + "/_count", json.dumps(query).encode(), **options)
         if count is not None and (count.get("count") != 0 or count.get("_shards", {}).get("failed") != 0):
             raise AppError("staging_retention_unconfirmed", "Staging cleanup is unconfirmed", status_code=503)
         completed.append(index)

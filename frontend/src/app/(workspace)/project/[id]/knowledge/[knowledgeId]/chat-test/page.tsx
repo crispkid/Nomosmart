@@ -1,6 +1,7 @@
 "use client";
 
 import { resourcePageTitle } from "@/lib/browserTitle";
+import { saveBlobAs, saveCsvFile } from "@/lib/download";
 
 import { scrollChatToEnd } from "@/lib/scrollChatToEnd";
 
@@ -28,7 +29,7 @@ import { ChatModePicker } from "@/components/ChatModePicker";
 import { checkScenarios, scenarioFields } from "@/lib/validationScenarios";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
 import type { ConversationMode } from "@/lib/api";
-import { type Judgment, type AnswerEvaluation, type Translate, type ConversationEntry, validationEntries, parseCsv, downloadTextFile, retrievalErrorMessage } from "@/components/documentChat/documentChatModel";
+import { type Judgment, type AnswerEvaluation, type Translate, type ConversationEntry, validationEntries, parseCsv, retrievalErrorMessage } from "@/components/documentChat/documentChatModel";
 import { AssistantMessage } from "@/components/documentChat/AssistantMessage";
 
 export default function ChatTestPage() {
@@ -277,22 +278,18 @@ export default function ChatTestPage() {
     try {
       const blob = await downloadProjectChatConversationCsv(apiFetch, params.id, activeConversationId, { scope_mode: "document_staging", document_version_id: versionId });
       if (!scopeEpoch.current.isCurrent(scope) || !selectionEpoch.current.isCurrent(selection)) return;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `nomosmart-chat-test-${activeConversationId}.csv`;
-      anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      saveBlobAs(blob, `nomosmart-chat-test-${activeConversationId}.csv`);
     } catch (error) {
       if (!scopeEpoch.current.isCurrent(scope) || !selectionEpoch.current.isCurrent(selection) || discardRevokedScope(error)) return;
-      setActionError(operationalErrorMessage(error, t, format, "documentChatLoadFailed"));
+      // CHG-538 CHATERR538-001: a failed export says that the download failed.
+      setActionError(operationalErrorMessage(error, t, format, "documentChatDownloadFailed"));
     }
   }
 
   function downloadQuestionTemplate() {
     const template = "\uFEFFquestion,expected_answer,expected_keywords,selected_document_ids,category,priority,conversation_key,turn\n"
       + `"${t("documentChatTemplateQuestion")}","","","","","","",""\n`;
-    downloadTextFile(template, "nomosmart-chat-test-template.csv");
+    saveCsvFile(template, "nomosmart-chat-test-template.csv");
   }
 
   function openUploadModal() {
@@ -388,7 +385,7 @@ export default function ChatTestPage() {
       if (selectionEpoch.current.isCurrent(selection)) setEvaluations((current) => ({ ...current, [entry.id]: { judgment: value, suggestion } }));
     } catch (error) {
       if (scopeEpoch.current.isCurrent(scope) && discardRevokedScope(error)) return;
-      if (scopeEpoch.current.isCurrent(scope) && selectionEpoch.current.isCurrent(selection)) setActionError(operationalErrorMessage(error, t, format));
+      if (scopeEpoch.current.isCurrent(scope) && selectionEpoch.current.isCurrent(selection)) setActionError(operationalErrorMessage(error, t, format, "documentChatEvaluationFailed"));
     }
   }
 

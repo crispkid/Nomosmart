@@ -5,6 +5,7 @@ import { Check, Clock3, History, Minus, X } from "lucide-react";
 import { statusLabel } from "@/components/AppShell";
 import type { ApprovalTaskDetail } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/dateFormat";
+import { formatList } from "@/lib/listFormat";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { formatPersonName } from "@/lib/personName";
 import { reviewWorkflow, type ReviewStepState } from "@/lib/reviewPresentation";
@@ -72,7 +73,7 @@ export function ApprovalRoute({ detail, showRecords = false }: { detail: Approva
   const steps: Array<{ key: string; label: string; person: string; state: RouteState; note: string | null }> = [
     { key: "submitted", label: t("approvalRouteSubmitted"), person: people.submitter, state: "complete", note: formatShortDateTime(submittedAt, locale) },
     { key: "manager", label: t("approvalRouteManagerStage"), person: people.manager, state: managerSkipped ? "skipped" : workflow.manager, note: recordNote("manager_review") },
-    { key: "owner", label: t("approvalRouteOwnerStage"), person: people.owners.join("、"), state: workflow.owner, note: recordNote("owner_review") ?? (workflow.owner === "complete" ? null : t("approvalRouteAnyOwnerNote")) },
+    { key: "owner", label: t("approvalRouteOwnerStage"), person: formatList(people.owners, locale), state: workflow.owner, note: recordNote("owner_review") ?? (workflow.owner === "complete" ? null : t("approvalRouteAnyOwnerNote")) },
     {
       key: "publish", label: t("publish"), person: t("submitReviewAuthorizedRole"), state: workflow.publish,
       note: workflow.publish === "complete" ? t("statusPublishedActive") : workflow.publish === "current" ? t("statusPublishing") : t("approvalWorkflowPublishAfterApproval")

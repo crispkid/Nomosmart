@@ -75,13 +75,6 @@ function parseCsv(text: string) {
   return rows;
 }
 
-export function downloadCsv(content: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
-  const anchor = document.createElement("a");
-  anchor.href = url; anchor.download = filename; anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-}
-
 export function retrievalErrorMessage(error: unknown, t: Translate, format: Format) {
   const code = typeof error === "object" && error !== null && "code" in error ? String((error as { code?: unknown }).code) : "";
   if (code === "active_manifest_required") return t("projectChatActiveManifestRequired");

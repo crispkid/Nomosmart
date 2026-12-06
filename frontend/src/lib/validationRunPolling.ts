@@ -3,7 +3,7 @@ import { getProjectChatValidationRun, getProjectChatValidationRunItems, getProje
 type ApiFetch = Parameters<typeof getProjectChatValidationRun>[0];
 
 const RUNNING_STATUSES = ["queued", "running"];
-export const VALIDATION_ITEM_IDS_PER_REQUEST = 50;
+const VALIDATION_ITEM_IDS_PER_REQUEST = 50;
 export const VALIDATION_POLL_MS = 2500;
 export const VALIDATION_SCOPE_MISMATCH = "validation_scope_mismatch";
 

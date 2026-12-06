@@ -1,11 +1,13 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { ProjectChatTest } from "@/components/ProjectChatTest";
+import { LazyLoading } from "@/components/LazyLoading";
 import type { ImportPageDeps } from "./pageDeps";
 
 // OPT424-036: the graph engine loads only when the graph tab opens.
-const ProjectGraphPreview = dynamic(() => import("@/components/ProjectGraphPreview").then(module => module.ProjectGraphPreview), { ssr: false });
+const ProjectGraphPreview = dynamic(() => import("@/components/ProjectGraphPreview").then(module => module.ProjectGraphPreview), { ssr: false, loading: () => <LazyLoading /> });
+// LAZY538-001: the chat test (with its markdown renderer) loads only when the chat tab opens.
+const ProjectChatTest = dynamic(() => import("@/components/ProjectChatTest").then(module => module.ProjectChatTest), { loading: () => <LazyLoading /> });
 
 /** CHG-495 M13 (K081): the knowledge graph as a project page tab (it was a dialog before). */
 export function ProjectGraphTab({ t }: Pick<ImportPageDeps, "t">) {

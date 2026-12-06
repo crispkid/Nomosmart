@@ -7,6 +7,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.core.sql_like import contains_pattern
 from app.db.models import Project, ProjectOwner, Role, RolePermission, RoleUser, User
 from app.domain.project_access import get_scoped_project, require_project_owner
 from app.security.context import IdentityContext
@@ -18,10 +19,6 @@ class ProjectMemberCandidateSearch:
     users: list[User]
     total: int
     ineligible_match_count: int
-
-
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
 
 
 def _knowledge_project_view_exists_for_user() -> object:
@@ -82,7 +79,7 @@ def search_project_member_candidates(
     normalized_query = query.strip()
     if not normalized_query:
         raise AppError("project_member_query_required", "Project member search requires a non-blank query", status_code=422)
-    pattern = f"%{_escape_like(normalized_query)}%"
+    pattern = contains_pattern(normalized_query)
     given_family = func.concat_ws(" ", User.given_name, User.family_name)
     family_given = func.concat_ws(" ", User.family_name, User.given_name)
     given_family_compact = func.concat(func.coalesce(User.given_name, ""), func.coalesce(User.family_name, ""))

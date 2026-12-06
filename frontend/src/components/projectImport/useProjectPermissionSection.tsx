@@ -8,7 +8,8 @@ import { ProjectMemberRoleSelector } from "@/components/ProjectMemberRoleSelecto
 import { getProject, listProjectMembers, listProjectRoleTemplates, removeProjectMember, replaceProjectMember, searchProjectMemberCandidates, type ApiError, type ProjectMemberCandidate, type ProjectMemberResponse, type ProjectRoleTemplate } from "@/lib/api";
 import { templateName } from "@/components/system/ProjectRoleTemplatesPanel";
 import { formatPersonName } from "@/lib/personName";
-import { availableProjectMemberCandidates, projectMemberOwnerProtection } from "@/lib/projectPermissions";
+import { formatList } from "@/lib/listFormat";
+import { availableProjectMemberCandidates, projectMemberOwnerProtection, settleProjectMemberBatch } from "@/lib/projectPermissions";
 import { useDebouncedProjectMemberCandidateSearch } from "@/lib/useDebouncedProjectMemberCandidateSearch";
 import { projectMemberRoles, type ProjectMemberRole, projectImportErrorMessage } from "@/components/projectImport/importDocumentModel";
 import type { ImportPageDeps } from "./pageDeps";
@@ -34,6 +35,8 @@ export function useProjectPermissionState(deps: ProjectPermissionStateDeps) {
   // CHG-514 PROLE514-003: active role templates a non-Owner member can be given ("" = the built-in one of the tab).
   const [roleTemplates, setRoleTemplates] = useState<ProjectRoleTemplate[]>([]);
   const [pendingTemplateId, setPendingTemplateId] = useState("");
+  // CHG-538 UIFIX538-004: who the last batch added, and why each refused person stays pending.
+  const [permissionBatchResult, setPermissionBatchResult] = useState<{ added: ProjectMemberCandidate[]; failures: Record<string, ApiError | Error> } | null>(null);
   const permissionRoleLabel = (role: ProjectMemberRole) => t(projectMemberRoles.find((item) => item.id === role)?.labelKey ?? "projectRoleViewer");
   const membersForActiveRole = projectMembers.filter((member) => member.roles.includes(activePermissionRole));
   const searchPermissionCandidates = useCallback(
@@ -62,12 +65,12 @@ export function useProjectPermissionState(deps: ProjectPermissionStateDeps) {
             ? t("projectImportPermissionSearchMissingAccess")
             : t("projectImportPermissionSearchNoResults")
         : "";
-  return { roleTemplates, setRoleTemplates, pendingTemplateId, setPendingTemplateId, permissionPanelOpen, setPermissionPanelOpen, projectMembers, setProjectMembers, permissionQuery, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, permissionLoading, setPermissionLoading, permissionError, setPermissionError, permissionSavingUserId, setPermissionSavingUserId, permissionRemovingUserId, setPermissionRemovingUserId, permissionRoleLabel, membersForActiveRole, searchPermissionCandidates, permissionCandidateSearch, permissionUsers, filteredPermissionUsers, permissionSearchMessage };
+  return { permissionBatchResult, setPermissionBatchResult, roleTemplates, setRoleTemplates, pendingTemplateId, setPendingTemplateId, permissionPanelOpen, setPermissionPanelOpen, projectMembers, setProjectMembers, permissionQuery, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, permissionLoading, setPermissionLoading, permissionError, setPermissionError, permissionSavingUserId, setPermissionSavingUserId, permissionRemovingUserId, setPermissionRemovingUserId, permissionRoleLabel, membersForActiveRole, searchPermissionCandidates, permissionCandidateSearch, permissionUsers, filteredPermissionUsers, permissionSearchMessage };
 }
 
 /** Project member permission actions, created each render once workspace dependencies exist. */
 export function createProjectPermissionActions(state: ProjectPermissionState, deps: ProjectPermissionDeps) {
-  const { setRoleTemplates, pendingTemplateId, setPendingTemplateId, setPermissionPanelOpen, projectMembers, setProjectMembers, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, setPermissionLoading, setPermissionError, permissionSavingUserId, setPermissionSavingUserId, permissionRemovingUserId, setPermissionRemovingUserId } = state;
+  const { setPermissionBatchResult, setRoleTemplates, pendingTemplateId, setPendingTemplateId, setPermissionPanelOpen, projectMembers, setProjectMembers, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, setPermissionLoading, setPermissionError, permissionSavingUserId, setPermissionSavingUserId, permissionRemovingUserId, setPermissionRemovingUserId } = state;
 
   async function loadProjectPermissions() {
     const { apiFetch, params, setProject, setProjectAccess } = deps;
@@ -94,6 +97,7 @@ export function createProjectPermissionActions(state: ProjectPermissionState, de
     setPermissionPanelOpen(true);
     setPermissionQuery("");
     setPendingPermissionUsers([]);
+    setPermissionBatchResult(null);
     setPendingTemplateId("");
     setActivePermissionRole("owner");
     void loadProjectPermissions();
@@ -140,28 +144,44 @@ export function createProjectPermissionActions(state: ProjectPermissionState, de
     setPermissionQuery("");
   }
 
+  // CHG-538 UIFIX538-004: every pending person is tried once; a refusal does not stop the others. Added people leave
+  // the pending list and are reported; refused people stay with their reason, so a retry sends only them.
   async function commitPendingPermissionCandidates() {
     const { apiFetch, canManageProjectPermissions, params, project, setProject } = deps;
     if (!project || !canManageProjectPermissions || permissionSavingUserId || permissionRemovingUserId || !pendingPermissionUsers.length) return;
     setPermissionSavingUserId("pending-members");
     setPermissionError(null);
+    setPermissionBatchResult(null);
+    const batch = pendingPermissionUsers;
+    const outcomes = new Map<string, ApiError | Error | null>();
+    let currentProject = project;
+    let currentMembers = projectMembers;
     try {
-      let currentProject = project;
-      let currentMembers = projectMembers;
-      for (const user of pendingPermissionUsers) {
-        if (currentMembers.some((member) => member.user_id === user.id)) continue;
-        currentMembers = await replaceProjectMember(apiFetch, params.id, user.id, activePermissionRole !== "owner" && pendingTemplateId
-          ? { roles: ["editor"], role_template_id: pendingTemplateId, lock_version: currentProject.lock_version }
-          : { roles: [activePermissionRole], lock_version: currentProject.lock_version });
+      for (const user of batch) {
+        if (currentMembers.some((member) => member.user_id === user.id)) { outcomes.set(user.id, null); continue; }
+        try {
+          currentMembers = await replaceProjectMember(apiFetch, params.id, user.id, activePermissionRole !== "owner" && pendingTemplateId
+            ? { roles: ["editor"], role_template_id: pendingTemplateId, lock_version: currentProject.lock_version }
+            : { roles: [activePermissionRole], lock_version: currentProject.lock_version });
+          outcomes.set(user.id, null);
+        } catch (error) {
+          outcomes.set(user.id, error as ApiError | Error);
+        }
+        // The next request needs the project's current lock version, also after a refusal.
         currentProject = await getProject(apiFetch, params.id);
       }
-      setProjectMembers(currentMembers);
-      setProject(currentProject);
-      setPendingPermissionUsers([]);
-      setPermissionQuery("");
     } catch (error) {
       setPermissionError(error as ApiError | Error);
     } finally {
+      const { added, remaining, failures } = settleProjectMemberBatch(batch, outcomes);
+      setProjectMembers(currentMembers);
+      setProject(currentProject);
+      setPendingPermissionUsers((current) => current.filter((user) => !added.some((item) => item.id === user.id)));
+      setPermissionBatchResult({
+        added,
+        failures: Object.fromEntries([...failures].filter(([userId]) => remaining.some((user) => user.id === userId))) as Record<string, ApiError | Error>,
+      });
+      if (!remaining.length) setPermissionQuery("");
       setPermissionSavingUserId(null);
     }
   }
@@ -192,7 +212,7 @@ type ProjectPermissionActions = ReturnType<typeof createProjectPermissionActions
 
 /** Project member permission view (OPT424-038); CHG-495 M13 shows it as the project page members tab instead of a dialog. */
 export function createProjectPermissionView(state: ProjectPermissionState, actions: ProjectPermissionActions, deps: Pick<ImportPageDeps, "canManageProjectPermissions" | "currentUser" | "format" | "locale" | "project" | "t">) {
-  const { roleTemplates, pendingTemplateId, setPendingTemplateId, projectMembers, permissionQuery, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, permissionLoading, permissionError, permissionSavingUserId, permissionRemovingUserId, permissionRoleLabel, membersForActiveRole, filteredPermissionUsers, permissionSearchMessage } = state;
+  const { permissionBatchResult, roleTemplates, pendingTemplateId, setPendingTemplateId, projectMembers, permissionQuery, setPermissionQuery, pendingPermissionUsers, setPendingPermissionUsers, activePermissionRole, setActivePermissionRole, permissionLoading, permissionError, permissionSavingUserId, permissionRemovingUserId, permissionRoleLabel, membersForActiveRole, filteredPermissionUsers, permissionSearchMessage } = state;
   const { saveProjectMemberTemplate, loadProjectPermissions, saveProjectMemberRole, stagePermissionCandidate, commitPendingPermissionCandidates, removeProjectPermissionMember } = actions;
 
   function renderProjectPermissionPanel() {
@@ -231,6 +251,11 @@ export function createProjectPermissionView(state: ProjectPermissionState, actio
                       {roleTemplates.filter((template) => !template.builtin_key).map((template) => <option key={template.id} value={template.id}>{template.name}</option>)}
                     </select></label> : null}
                   <button className="action-button secondary" disabled={!canManageProjectPermissions || !pendingPermissionUsers.length || Boolean(permissionSavingUserId || permissionRemovingUserId)} onClick={() => { void commitPendingPermissionCandidates(); }} type="button"><UserPlus size={16} /> {t("projectsAddMember")}</button>
+                  {permissionBatchResult?.added.length ? <FeedbackMessage tone="success">{format("projectMembersBatchAdded", { names: formatList(permissionBatchResult.added.map((user) => formatPersonName(user, locale)), locale) })}</FeedbackMessage> : null}
+                  {pendingPermissionUsers.some((user) => permissionBatchResult?.failures[user.id]) ? <FeedbackMessage tone="error">
+                    <strong>{t("projectMembersBatchFailed")}</strong>
+                    <ul>{pendingPermissionUsers.filter((user) => permissionBatchResult?.failures[user.id]).map((user) => <li key={user.id}>{format("projectMembersBatchFailedReason", { name: formatPersonName(user, locale), reason: projectImportErrorMessage(permissionBatchResult!.failures[user.id], t, format) })}</li>)}</ul>
+                  </FeedbackMessage> : null}
                   {pendingPermissionUsers.length ? (
                     <div className="project-permission-selected-users">
                       {pendingPermissionUsers.map((user) => (

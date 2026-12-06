@@ -11,7 +11,7 @@ import { getPipelineDetail, listDataSourceSyncRuns, listProjectDocuments, listPr
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
 import type { useDocumentList } from "@/lib/useDocumentList";
-import { formatSyncDate, getReferenceSource, getSourceState, isServiceDocument, isWorkingVersion, liveDocumentFromSummary, normalizeVersion, syncRunLabel, syncRunStep, type DocumentItem, type VersionSwitchTarget } from "./importDocumentModel";
+import { displayDateTime, FILE_UPLOAD_SOURCE, formatSyncDate, getReferenceSource, getSourceState, isServiceDocument, isWorkingVersion, liveDocumentFromSummary, normalizeVersion, syncRunLabel, syncRunStep, type DocumentItem, type VersionSwitchTarget } from "./importDocumentModel";
 import type { ImportPageDeps } from "./pageDeps";
 
 type DocumentList = ReturnType<typeof useDocumentList>;
@@ -28,10 +28,12 @@ type ProjectVersionDeps = Pick<ImportPageDeps, "apiFetch" | "format" | "params" 
 };
 type ProjectVersionViewDeps = Pick<ImportPageDeps, "format" | "locale" | "t"> & {
   canEditLifecycle: boolean;
+  /** CHG-538 UIFIX538-001: the project's `can_sync_source`; false shows the sync action unavailable. */
+  canSyncSource?: boolean;
   localize: (message: string) => string;
   syncRunLoading: Record<string, boolean>;
   refreshDataSourceSyncRuns: (dataSourceId: string) => Promise<DataSyncRunResponse[]>;
-  syncNow: (document: DocumentItem) => Promise<void>;
+  syncNow: (document: DocumentItem, signal?: AbortSignal) => Promise<void>;
 };
 
 type ProjectVersionState = ReturnType<typeof useProjectVersionState>;
@@ -65,6 +67,13 @@ export function useProjectVersionState(deps: ProjectVersionStateDeps) {
   const { apiFetch, format, params, t, allDocuments, syncRunsByDataSource, setSyncRunsByDataSource, setSyncRunLoading } = deps;
   const [versionDocumentId, setVersionDocumentId] = useState<string | null>(null);
   const updateFileInputRef = useRef<HTMLInputElement>(null);
+  // CHG-538 UIFIX538-002: a sync started in the version window is followed only while that window stays open.
+  const syncPolling = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    syncPolling.current = controller;
+    return () => controller.abort();
+  }, [versionDocumentId]);
   const [versionUpdateBusy, setVersionUpdateBusy] = useState(false);
   const [versionUpdateError, setVersionUpdateError] = useState("");
   const [versionUpdateNotice, setVersionUpdateNotice] = useState("");
@@ -112,7 +121,7 @@ export function useProjectVersionState(deps: ProjectVersionStateDeps) {
     onError: (error) => setVersionUpdateError(operationalErrorMessage(error, t, format, "referenceLoadSourcesFailed")),
   });
   const referenceUpdateLoading = referenceKey !== null && referenceSourcesRead.status === "loading";
-  return { versionDocumentId, setVersionDocumentId, updateFileInputRef, versionUpdateBusy, setVersionUpdateBusy, versionUpdateError, setVersionUpdateError, versionUpdateNotice, setVersionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, setVersionSwitchBusy, versionSwitchError, setVersionSwitchError, referenceUpdateVersions, setReferenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns };
+  return { syncPolling, versionDocumentId, setVersionDocumentId, updateFileInputRef, versionUpdateBusy, setVersionUpdateBusy, versionUpdateError, setVersionUpdateError, versionUpdateNotice, setVersionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, setVersionSwitchBusy, versionSwitchError, setVersionSwitchError, referenceUpdateVersions, setReferenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns };
 }
 
 /** Document version actions, created each render once page dependencies exist. */
@@ -241,11 +250,11 @@ type ProjectVersionActions = ReturnType<typeof createProjectVersionActions>;
 
 /** Document version dialogs: JSX moved verbatim from the project import page (OPT424-038). */
 export function createProjectVersionView(state: ProjectVersionState, actions: ProjectVersionActions, deps: ProjectVersionViewDeps) {
-  const { setVersionDocumentId, updateFileInputRef, versionUpdateBusy, versionUpdateError, versionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, versionSwitchError, referenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns } = state;
+  const { syncPolling, setVersionDocumentId, updateFileInputRef, versionUpdateBusy, versionUpdateError, versionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, versionSwitchError, referenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns } = state;
   const { updateCurrentFileVersion, updateCurrentReferenceVersion, requestVersionSwitch, confirmVersionSwitch } = actions;
 
   function renderProjectVersionModals() {
-    const { canEditLifecycle, format, locale, localize, syncRunLoading, refreshDataSourceSyncRuns, syncNow, t } = deps;
+    const { canEditLifecycle, canSyncSource, format, locale, localize, syncRunLoading, refreshDataSourceSyncRuns, syncNow, t } = deps;
     return (
       <>
       {versionDocument ? (
@@ -272,7 +281,7 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
             </div>
             {versionUpdateNotice ? <div className="reference-result compact"><CheckCircle2 size={18} /><span><strong>{localize(versionUpdateNotice)}</strong></span></div> : null}
             {versionUpdateError ? <FeedbackMessage tone="error"><strong>{localize(versionUpdateError)}</strong></FeedbackMessage> : null}
-            {versionDocument.sourceType === "File upload" ? (
+            {versionDocument.sourceType === FILE_UPLOAD_SOURCE ? (
               <div className="version-update-action">
                 <div><strong>{t("projectImportUpdateDocument")}</strong><small>{t("projectImportUpdateDocumentHelp")}</small></div>
                 <input
@@ -286,7 +295,8 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
                 </button>
               </div>
             ) : null}
-            {isServiceDocument(versionDocument) ? <div className="version-sync-action"><div><FolderSync size={18} /><span><strong>{t("projectImportDataServiceSync")}</strong><small>{t("projectImportDataServiceSyncHelp")}</small></span></div><button className="action-button secondary" disabled={getSourceState(versionDocument) === "syncing"} onClick={() => syncNow(versionDocument)} type="button"><FolderSync size={16} /> {getSourceState(versionDocument) === "syncing" ? t("projectImportSyncingEllipsis") : t("syncNow")}</button></div> : null}
+            {isServiceDocument(versionDocument) ? <div className="version-sync-action"><div><FolderSync size={18} /><span><strong>{t("projectImportDataServiceSync")}</strong><small>{canSyncSource === false ? t("projectImportMissingSyncPermission") : t("projectImportDataServiceSyncHelp")}</small></span></div><button className="action-button secondary" disabled={canSyncSource === false || getSourceState(versionDocument) === "syncing"} onClick={() => { void syncNow(versionDocument, syncPolling.current?.signal); }} title={canSyncSource === false ? t("projectImportMissingSyncPermission") : undefined} type="button"><FolderSync size={16} /> {getSourceState(versionDocument) === "syncing" ? t("projectImportSyncingEllipsis") : t("syncNow")}</button></div> : null}
+            {isServiceDocument(versionDocument) && getSourceState(versionDocument) === "sync_failed" && versionDocument.pipeline.error ? <FeedbackMessage tone="error"><strong>{localize(versionDocument.pipeline.error)}</strong></FeedbackMessage> : null}
             {"serviceSource" in versionDocument && versionDocument.serviceSource ? <div className="service-refresh-detail"><span>{t("projectImportServiceSource")}：{versionDocument.serviceSource.serviceType}</span><span>{t("projectImportServiceLocation")}：{versionDocument.serviceSource.location}</span><span>{t("projectImportServiceSchedule")}：{versionDocument.serviceSource.scheduleMode === "cron" ? `${versionDocument.serviceSource.cronExpression} · ${versionDocument.serviceSource.timezone}` : t("projectImportOneTime")}</span></div> : null}
             {versionDataSourceId ? (
               <>
@@ -347,7 +357,7 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
                   <article className="version-row" key={version.id}>
                     <div>
                       <strong>{version.label}</strong>
-                      <small>{version.createdAt} · {version.author}</small>
+                      <small>{displayDateTime(version.createdAt, locale)} · {version.author}</small>
                     </div>
                     <StatusBadge status={version.status} />
                     <button

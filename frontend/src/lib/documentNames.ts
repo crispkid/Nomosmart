@@ -7,7 +7,7 @@ type Format = (key: TranslationKey, params: Record<string, string | number>) => 
 export const MAX_DOCUMENT_TITLE_LENGTH = 200;
 
 /** CHG-442 REN442-004 details of `document_title_duplicate` (project name and owners are always present). */
-export type DuplicateTitleDetails = {
+type DuplicateTitleDetails = {
   project_name: string | null;
   project_owners: string[];
   can_reference: boolean;
@@ -38,7 +38,7 @@ export function duplicateTitleDetails(details: unknown): DuplicateTitleDetails |
 
 /** One sentence naming the project and its owners, then what to do (reference it, or contact the owner). */
 export function duplicateTitleMessage(details: DuplicateTitleDetails, t: Translate, format: Format): string {
-  const owners = details.project_owners.length ? details.project_owners.join("、") : t("documentTitleDuplicateNoOwner");
+  const owners = details.project_owners.length ? details.project_owners.join(t("listSeparator")) : t("documentTitleDuplicateNoOwner");
   const where = format("documentTitleDuplicateWhere", { project: details.project_name ?? t("documentTitleDuplicateUnknownProject"), owners });
   return `${where} ${t(details.can_reference ? "documentTitleDuplicateUseReference" : "documentTitleDuplicateContactOwner")}`;
 }

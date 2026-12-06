@@ -4,7 +4,6 @@ import hashlib
 import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
-from pathlib import PurePath
 from typing import Any, Literal
 from uuid import UUID
 
@@ -29,7 +28,6 @@ from app.api.schemas import (
     ApprovalFilterOption,
     ApprovalFilterOptionPage,
     DocumentSummary,
-    DocumentVersionSummary,
     KnowledgeTagResponse,
     OriginalFileViewerMetadata,
     PublishResult,
@@ -41,7 +39,10 @@ from app.domain.approval_access import allowed_decisions, approval_request_read_
 from app.domain.document_layout import project_document_layout as _document_layout
 from app.domain import approval_insights as _insights
 from app.core.errors import AppError
+from app.api.document_responses import original_file_metadata, version_summary as _version_summary
+from app.core.sql_like import contains_pattern
 from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
+from app.core.keyset import time_id_page
 from app.db.models import ActiveVersionManifest, ApprovalEvidenceManifest, ApprovalRequest, ApprovalTask, ChatRecord, Chunk, Document, DocumentVersion, IdempotencyKey, Project, ProjectOwner, ReviewRecord, User
 from app.db.session import get_db
 from app.domain.tag_details import chunk_tag_details_map as _chunk_tag_details_map, document_tag_details as _document_tag_details
@@ -70,10 +71,6 @@ def _validated_filters(request: Request, *, q: str | None = None, stage: str | N
         if invalid:
             raise AppError("approval_filter_invalid", "Approval date range is invalid", status_code=422)
     return q.strip() or None if q is not None else None
-
-
-def _name_pattern(value: str) -> str:
-    return "%" + value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
 
 
 def _completed_query(session: Session, context: IdentityContext, *, rejected: bool = False):
@@ -133,7 +130,7 @@ def approval_filter_options(
     normalized_label = func.lower(label)
     statement = select(entity.id, label.label("label"), normalized_label.label("sort_label")).where(entity.id.in_(scope.with_only_columns(key)))
     if q:
-        statement = statement.where(label.ilike(_name_pattern(q), escape="\\"))
+        statement = statement.where(label.ilike(contains_pattern(q), escape="\\"))
     filter_hash = cursor_filter_hash({"actor": context.user_id, "kind": kind, "tab": tab, "project_id": project_id, "q": q})
     if cursor:
         payload = decode_cursor(request.app.state.settings, namespace="approval-filter-options", value=cursor)
@@ -889,7 +886,7 @@ def _task_page(
         raise AppError("approval_filter_conflict", "Submitter filters conflict", status_code=422)
     submitter_id = submitter_id if submitter_id is not None else editor_id
     if q:
-        statement = statement.where(Document.title.ilike(_name_pattern(q), escape="\\"))
+        statement = statement.where(Document.title.ilike(contains_pattern(q), escape="\\"))
     if project_id is not None:
         require_project_scope(project_id, set(context.visible_project_ids))
         statement = statement.where(ApprovalTask.project_id == project_id)
@@ -927,41 +924,19 @@ def _task_page(
         }
     )
     oldest_first = sort == "due"  # due = submitted_at + a fixed window, so earliest due is oldest submitted
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace=namespace, value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current approval filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["submitted_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        if oldest_first:
-            statement = statement.where(
-                or_(
-                    ApprovalTask.submitted_at > cursor_time,
-                    and_(ApprovalTask.submitted_at == cursor_time, ApprovalTask.id > cursor_id),
-                )
-            )
-        else:
-            statement = statement.where(
-                or_(
-                    ApprovalTask.submitted_at < cursor_time,
-                    and_(ApprovalTask.submitted_at == cursor_time, ApprovalTask.id < cursor_id),
-                )
-            )
-    ordering = (ApprovalTask.submitted_at.asc(), ApprovalTask.id.asc()) if oldest_first else (ApprovalTask.submitted_at.desc(), ApprovalTask.id.desc())
-    rows = list(session.scalars(statement.order_by(*ordering).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace=namespace,
-            payload={"filter": filter_hash, "submitted_at": last.submitted_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace=namespace,
+        cursor=cursor,
+        limit=limit,
+        time_column=ApprovalTask.submitted_at,
+        id_column=ApprovalTask.id,
+        filter_hash=filter_hash,
+        mismatch_message="Cursor does not match the current approval filters",
+        descending=not oldest_first,
+    )
     lookup = _related_lookup(session, rows)
     items = [_approval_task_response(session, row, lookup) for row in rows]
     if with_due:
@@ -989,7 +964,7 @@ def _request_page(
 ) -> ApprovalRequestPage:
     q = _validated_filters(request, q=q, stage=stage, date_from=date_from, date_to=date_to)
     if q:
-        statement = statement.where(Document.title.ilike(_name_pattern(q), escape="\\"))
+        statement = statement.where(Document.title.ilike(contains_pattern(q), escape="\\"))
     if stage:
         current_task = select(ApprovalTask.id).where(ApprovalTask.id == ApprovalRequest.current_task_id, ApprovalTask.status == "pending", ApprovalTask.review_stage == stage).exists()
         statement = statement.where(current_task)
@@ -1022,32 +997,18 @@ def _request_page(
             "date_to": date_to,
         }
     )
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace="approval-my-submissions", value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current approval filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["submitted_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                ApprovalRequest.submitted_at < cursor_time,
-                and_(ApprovalRequest.submitted_at == cursor_time, ApprovalRequest.id < cursor_id),
-            )
-        )
-    rows = list(session.scalars(statement.order_by(ApprovalRequest.submitted_at.desc(), ApprovalRequest.id.desc()).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="approval-my-submissions",
-            payload={"filter": filter_hash, "submitted_at": last.submitted_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="approval-my-submissions",
+        cursor=cursor,
+        limit=limit,
+        time_column=ApprovalRequest.submitted_at,
+        id_column=ApprovalRequest.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current approval filters',
+    )
     lookup = _related_lookup(session, rows)
     return ApprovalRequestPage(items=[_approval_request_response(session, row, lookup) for row in rows], next_cursor=next_cursor, has_more=has_more)
 
@@ -1242,42 +1203,7 @@ def _source_text(version: DocumentVersion, chunks: list[ApprovalChunkEvidence]) 
 
 
 def _original_file_metadata(project_id: UUID, document_id: UUID, version: DocumentVersion, document_title: str) -> OriginalFileViewerMetadata:
-    extension = (version.canonical_extension or "").lower()
-    base = f"/projects/{project_id}/documents/{document_id}/versions/{version.id}"
-    original_url = f"{base}/original-file" if version.storage_bucket and version.storage_key else None
-    viewer_type = "download_only" if original_url else "unsupported"
-    preview_status = "unavailable"
-    preview_error_code = None
-    markdown_source_mode = "pipeline_markdown"
-
-    if extension == ".pdf":
-        preview_error_code = "direct_pdf_viewer_disabled"
-    elif extension in {".doc", ".docx"}:
-        preview_error_code = "direct_office_viewer_disabled"
-    elif extension in {".txt", ".csv", ".json"}:
-        preview_error_code = None if original_url else "original_file_missing"
-    elif extension in {".md", ".markdown"}:
-        viewer_type = "markdown"
-        preview_status = "available" if original_url else "unavailable"
-        preview_error_code = None if original_url else "original_file_missing"
-        markdown_source_mode = "rendered_original_raw_markdown"
-    else:
-        preview_error_code = "preview_unsupported"
-
-    return OriginalFileViewerMetadata(
-        original_file_name=version.original_file_name,
-        download_file_name=f"{document_title}{extension or PurePath(version.original_file_name or '').suffix.lower()}",
-        extension=extension or None,
-        mime_type=version.mime_type,
-        file_size=version.file_size,
-        viewer_type=viewer_type,
-        preview_status=preview_status,
-        preview_error_code=preview_error_code,
-        original_url=original_url,
-        preview_url=None,
-        download_url=original_url,
-        markdown_source_mode=markdown_source_mode,
-    )
+    return original_file_metadata(project_id, document_id, version, document_title, mime_type=version.mime_type)
 
 
 def _chunk_evidence(chunk: Chunk, tag_details: list[KnowledgeTagResponse]) -> ApprovalChunkEvidence:
@@ -1298,23 +1224,6 @@ def _chunk_evidence(chunk: Chunk, tag_details: list[KnowledgeTagResponse]) -> Ap
         change_type=chunk.change_type,
         tags=[tag.tag_text for tag in tag_details],
         tag_details=tag_details,
-    )
-
-
-def _version_summary(version: DocumentVersion) -> DocumentVersionSummary:
-    return DocumentVersionSummary(
-        id=version.id,
-        version_label=version.version_label,
-        status=version.status,
-        original_file_name=version.original_file_name,
-        canonical_extension=version.canonical_extension,
-        mime_type=version.mime_type,
-        file_size=version.file_size,
-        ocr_model_id=version.ocr_model_id,
-        ocr_config_version=version.ocr_config_version,
-        lock_version=version.lock_version,
-        created_at=version.created_at,
-        updated_at=version.updated_at,
     )
 
 

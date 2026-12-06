@@ -76,7 +76,7 @@ export function containsSecretConfigKey(value: unknown): boolean {
 
 // CHG-529 RLRETRY529-002: model types with their own retry settings, and each field's allowed range.
 export const RETRY_MODEL_TYPES: ReadonlySet<string> = new Set(["Tagging", "OCR", "Embedding"]);
-export const RETRY_FIELDS: ReadonlyArray<readonly ["retry_max_attempts" | "retry_max_wait_seconds", number, number, TranslationKey]> = [
+const RETRY_FIELDS: ReadonlyArray<readonly ["retry_max_attempts" | "retry_max_wait_seconds", number, number, TranslationKey]> = [
   ["retry_max_attempts", 0, 10, "systemModelRetryAttemptsRange"],
   ["retry_max_wait_seconds", 1, 120, "systemModelRetryWaitRange"],
 ];

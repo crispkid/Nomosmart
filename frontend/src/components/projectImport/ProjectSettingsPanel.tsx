@@ -1,5 +1,6 @@
 "use client";
 
+import { formatList } from "@/lib/listFormat";
 import { useState } from "react";
 import { CheckCircle2, LoaderCircle, Save } from "lucide-react";
 import { FeedbackField, FeedbackMessage } from "@/components/FeedbackMessage";
@@ -88,7 +89,7 @@ export function ProjectSettingsPanel({ apiFetch, format, locale, project, onSave
       <section className="panel project-settings-section">
         <div className="panel-header"><h2>{t("projectSettingsOverviewTitle")}</h2></div>
         <dl className="project-settings-list">
-          <div><dt>{t("projectDetailSettingsOwners")}</dt><dd>{owners.length ? owners.join("、") : "—"}</dd></div>
+          <div><dt>{t("projectDetailSettingsOwners")}</dt><dd>{owners.length ? formatList(owners, locale) : "—"}</dd></div>
           <div><dt>{t("projectSettingsReviewPath")}</dt><dd>{t("projectSettingsReviewPathValue")}</dd></div>
           <div><dt>{t("projectsModelCompleteness")}</dt><dd>{t(project.model_configuration_state === "ready" ? "projectsBasicReady" : "projectsBasicIncomplete")} · {t(`projectsPdfModel_${project.pdf_model_state}`)}<small>{t("projectDetailSettingsModelsHelp")}</small></dd></div>
           <div><dt>{t("projectSettingsCounts")}</dt><dd>{format("projectSettingsCountsValue", { documents: formatCount(project.document_count, locale), published: formatCount(project.published_document_count ?? 0, locale), chunks: formatCount(project.chunk_count ?? 0, locale) })}</dd></div>

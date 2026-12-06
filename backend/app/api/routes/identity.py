@@ -1,13 +1,13 @@
-from datetime import datetime
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from app.api.schemas import ExternalGroupResponse, ExternalGroupRoleMappingResponse, IdentitySyncRunPage, IdentitySyncRunResponse
-from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
+from app.core.cursor import cursor_filter_hash
+from app.core.keyset import time_id_page
 from app.core.errors import AppError
 from app.db.models import ExternalGroup, ExternalGroupRoleMapping, ExternalGroupUser, IdentitySyncRun
 from app.db.session import get_db
@@ -85,32 +85,18 @@ def list_identity_sync_runs(
     statement = select(IdentitySyncRun).options(selectinload(IdentitySyncRun.provider_results))
     if status:
         statement = statement.where(IdentitySyncRun.status == status)
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace="identity-sync-runs", value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current identity sync filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["queued_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                IdentitySyncRun.queued_at < cursor_time,
-                (IdentitySyncRun.queued_at == cursor_time) & (IdentitySyncRun.id < cursor_id),
-            )
-        )
-    rows = list(session.scalars(statement.order_by(IdentitySyncRun.queued_at.desc(), IdentitySyncRun.id.desc()).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="identity-sync-runs",
-            payload={"filter": filter_hash, "queued_at": last.queued_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="identity-sync-runs",
+        cursor=cursor,
+        limit=limit,
+        time_column=IdentitySyncRun.queued_at,
+        id_column=IdentitySyncRun.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current identity sync filters',
+    )
     return IdentitySyncRunPage(items=rows, next_cursor=next_cursor, has_more=has_more)
 
 

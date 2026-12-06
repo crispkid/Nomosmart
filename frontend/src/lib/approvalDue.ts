@@ -1,5 +1,5 @@
 /** CHG-497 DUE497-001: how a pending task's due time reads to the user (local calendar day). */
-export type DueState = "overdue" | "today" | "later";
+type DueState = "overdue" | "today" | "later";
 
 export function approvalDueState(dueAt: string | null | undefined, now: Date = new Date()): DueState | null {
   if (!dueAt) return null;

@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import { getIdentitySyncRun, queueIdentitySync, type ApiError, type ApiFetch, type BreakGlassStatusResponse, type IdentitySyncRunResponse } from "@/lib/api";
+import { formatDateTime } from "@/lib/dateFormat";
 import type { TranslationKey } from "@/lib/i18nClient";
 import ProtocolIdentityPanel from "../ProtocolIdentityPanel";
 import { StateBadge } from "./SystemUi";
@@ -48,6 +49,8 @@ function identitySyncErrorKey(errorCode: string | null): TranslationKey {
   return "identitySyncFailed";
 }
 
+type IdentitySyncNotice = { tone: "info" | "success" | "warning" | "error"; text: string };
+
 type IdentityState = ReturnType<typeof useIdentityState>;
 
 /** Directory sync and emergency access state (split from SystemManagementWorkspace, OPT424-038). */
@@ -56,13 +59,14 @@ export function useIdentityState() {
   const [syncRuns, setSyncRuns] = useState<IdentitySyncRunResponse[]>([]);
   const [identitySyncing, setIdentitySyncing] = useState(false);
   const [breakGlassStatus, setBreakGlassStatus] = useState<BreakGlassStatusResponse | null>(null);
-  const [identityMessage, setIdentityMessage] = useState("");
-  return { identityDirty, setIdentityDirty, syncRuns, setSyncRuns, identitySyncing, setIdentitySyncing, breakGlassStatus, setBreakGlassStatus, identityMessage, setIdentityMessage };
+  // CHG-538 UIFIX538-003 (S7): the outcome of "sync now" on the people page, shown there.
+  const [identitySyncNotice, setIdentitySyncNotice] = useState<IdentitySyncNotice | null>(null);
+  return { identityDirty, setIdentityDirty, syncRuns, setSyncRuns, identitySyncing, setIdentitySyncing, breakGlassStatus, setBreakGlassStatus, identitySyncNotice, setIdentitySyncNotice };
 }
 
 /** Directory sync and emergency access actions, created each render once workspace dependencies exist. */
 export function createIdentityActions(state: IdentityState, deps: IdentityDeps) {
-  const { syncRuns, setSyncRuns, identitySyncing, setIdentitySyncing, setIdentityMessage } = state;
+  const { syncRuns, setSyncRuns, identitySyncing, setIdentitySyncing, setIdentitySyncNotice } = state;
   const { sectionReady, t } = deps;
 
   const localizedBreakGlassStatus = (status?: BreakGlassStatusResponse["status"]) => {
@@ -84,7 +88,7 @@ export function createIdentityActions(state: IdentityState, deps: IdentityDeps) 
     const { apiFetch, errorMessage, t } = deps;
     if (identitySyncing || syncRuns.some((run) => run.status === "queued" || run.status === "running")) return;
     setIdentitySyncing(true);
-    setIdentityMessage(t("identitySyncInProgress"));
+    setIdentitySyncNotice({ tone: "info", text: t("identitySyncInProgress") });
     try {
       let run = await queueIdentitySync(apiFetch);
       const queued = run;
@@ -96,20 +100,20 @@ export function createIdentityActions(state: IdentityState, deps: IdentityDeps) 
         setSyncRuns((current) => [latest, ...current.filter((item) => item.id !== latest.id)]);
       }
       if (run.status === "succeeded") {
-        setIdentityMessage(t("identitySyncSucceeded"));
+        setIdentitySyncNotice({ tone: "success", text: t("identitySyncSucceeded") });
         try {
           await refreshIdentityData();
         } catch {
-          setIdentityMessage(t("identitySyncSucceededRefreshFailed"));
+          setIdentitySyncNotice({ tone: "warning", text: t("identitySyncSucceededRefreshFailed") });
         }
       } else {
-        setIdentityMessage(t(identitySyncErrorKey(run.error_code)));
+        setIdentitySyncNotice({ tone: "error", text: t(identitySyncErrorKey(run.error_code)) });
       }
     } catch (caught) {
       const error = caught as ApiError | Error;
-      if ("code" in error && error.code === "identity_sync_worker_unavailable") setIdentityMessage(t("identitySyncWorkerUnavailable"));
-      else if ("code" in error && error.code === "identity_sync_already_running") setIdentityMessage(t("identitySyncAlreadyRunning"));
-      else setIdentityMessage(errorMessage(error));
+      if ("code" in error && error.code === "identity_sync_worker_unavailable") setIdentitySyncNotice({ tone: "error", text: t("identitySyncWorkerUnavailable") });
+      else if ("code" in error && error.code === "identity_sync_already_running") setIdentitySyncNotice({ tone: "warning", text: t("identitySyncAlreadyRunning") });
+      else setIdentitySyncNotice({ tone: "error", text: errorMessage(error) });
     } finally {
       setIdentitySyncing(false);
     }
@@ -144,7 +148,7 @@ export function createIdentityView(state: IdentityState, actions: IdentityAction
           <div><dt>{t("identityRunbookEvidence")}</dt><dd>{evidenceStateText(breakGlassStatus?.runbook_evidence, t)}</dd></div>
           <div><dt>{t("identityAlertingEvidence")}</dt><dd>{evidenceStateText(breakGlassStatus?.alerting_evidence, t)}</dd></div>
         </dl>
-        {breakGlassStatus?.checked_at ? <p>{format("identityBreakGlassCheckedAt", { time: new Date(breakGlassStatus.checked_at).toLocaleString(locale) })}</p> : null}
+        {breakGlassStatus?.checked_at ? <p>{format("identityBreakGlassCheckedAt", { time: formatDateTime(breakGlassStatus.checked_at, locale) })}</p> : null}
       </section>
     </>
     );

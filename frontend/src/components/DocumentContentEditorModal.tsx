@@ -5,7 +5,7 @@ import { DropdownSelect } from "@/components/DropdownSelect";
 import { FeedbackConfirm } from "./FeedbackConfirm";
 import { useFeedback } from "./FeedbackProvider";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Extension } from "@tiptap/core";
 import { EditorContent, useEditor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
@@ -15,6 +15,7 @@ import { Bold, Columns2, Download, Italic, List, ListOrdered, Loader2, Save, Tab
 import { useAuth } from "./AuthProvider";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { getKnowledgeArtifactBlob, type ApiError } from "@/lib/api";
+import { saveBlobAs } from "@/lib/download";
 import { cancelFailedContent, getContentEditor, saveContent, type ContentEditorSource, type ContentUpdateResult } from "@/lib/documentContentApi";
 import { preserveSource, sourceDocument, utf16Offset, type SourceDocument } from "@/lib/contentEditorSource";
 import { useI18n } from "@/lib/i18nClient";
@@ -203,7 +204,8 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
       setError(t(acceptedResult.current ? "feedbackAcceptedReadFailed" : "feedbackOutcomeQueryFailed"));
     } finally { if (guard.current(token)) setBusy(false); }
   }
-  const size = new TextEncoder().encode(draft).length;
+  // CHG-538 FEREQ538-001 (O12): the UTF-8 size is counted only when the text changes, not on every render.
+  const size = useMemo(() => new TextEncoder().encode(draft).length, [draft]);
   return <div className="modal-backdrop content-edit-backdrop" onKeyDown={event => {
     if (event.key === "Escape") { event.stopPropagation(); requestClose(); }
     if (event.key === "Tab") {
@@ -242,10 +244,9 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
         {compare ? <aside className="content-edit-original"><h3>{t("contentEditOriginalReadonly")}</h3>
           {original?.text !== undefined ? <SafeMarkdown source={original.text} /> : original?.url ? <iframe src={original.url} title={t("contentEditOriginalReadonly")} /> : <p>{t("contentEditOriginalDownloadHelp")}</p>}
           {source?.original_file?.download_url ? <button type="button" className="action-button secondary" onClick={() => {
-            getKnowledgeArtifactBlob(apiFetch, source.original_file!.download_url!).then(blob => {
-              const url = URL.createObjectURL(blob), anchor = document.createElement("a"); anchor.href = url;
-              anchor.download = source.original_file?.download_file_name || source.original_file?.original_file_name || source.document_title; anchor.click(); URL.revokeObjectURL(url);
-            }).catch(() => setError(t("knowledgeDetailDownloadFailed")));
+            // CHG-538 UIFIX538-016: the object URL is released after the download has started.
+            getKnowledgeArtifactBlob(apiFetch, source.original_file!.download_url!).then(blob => saveBlobAs(blob,
+              source.original_file?.download_file_name || source.original_file?.original_file_name || source.document_title)).catch(() => setError(t("knowledgeDetailDownloadFailed")));
           }}><Download size={16} />{t("knowledgeDetailDownloadOriginal")}</button> : null}
         </aside> : null}
       </div>
