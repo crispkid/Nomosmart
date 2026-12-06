@@ -171,7 +171,6 @@ backend:
     S3_REGION: us-east-1
     S3_BUCKET: nomosmart
     S3_OBJECT_PREFIX: ""
-    S3_USE_SSL: "false"
     S3_VERIFY_TLS: "true"
     OPENSEARCH_USERNAME: nomosmart
     OPENSEARCH_VERIFY_TLS: "true"

@@ -143,6 +143,29 @@ class StagingEvidenceError(AppError):
         self.reason = reason
 
 
+# CHG-520 IDX520-001: a large document is written in several `_bulk` requests, each well under OpenSearch's
+# default 100 MB request limit; a `_bulk` waits for the refresh, so it gets a longer timeout than other requests.
+BULK_MAX_BYTES = 8 * 1024 * 1024
+BULK_TIMEOUT_SECONDS = 60
+
+
+def bulk_batches(entries: list[tuple[str, str]], document_ids: list[str], *, max_bytes: int = BULK_MAX_BYTES):
+    """Yield (NDJSON body, document ids) per `_bulk` request; an entry larger than max_bytes is sent on its own."""
+    batch: list[bytes] = []
+    ids: list[str] = []
+    size = 0
+    for (action, source), document_id in zip(entries, document_ids, strict=True):
+        entry = f"{action}\n{source}\n".encode("utf-8")
+        if batch and size + len(entry) > max_bytes:
+            yield b"".join(batch), ids
+            batch, ids, size = [], [], 0
+        batch.append(entry)
+        ids.append(document_id)
+        size += len(entry)
+    if batch:
+        yield b"".join(batch), ids
+
+
 def validate_staging_bulk_result(payload: object, *, index: str, document_ids: list[str]) -> None:
     """A bulk HTTP 200 can contain partial failures. Accept only exact receipts."""
     validate_bulk_result(payload, index=index, document_ids=document_ids,
@@ -220,23 +243,20 @@ class LiveOpenSearchStagingIndexAdapter:
         base = self.settings.opensearch_url.rstrip("/")
         context = self.settings.opensearch_ssl_context
         self._ensure_index(base, index, profile, context)
-        lines: list[str] = []
+        entries: list[tuple[str, str]] = []
+        document_ids: list[str] = []
         for chunk, vector in zip(chunks, vectors, strict=True):
             doc_id = f"{version.id}:{chunk.id}"
-            lines.append(json.dumps({"index": {"_index": index, "_id": doc_id}}, ensure_ascii=False))
-            lines.append(
-                json.dumps(
-                    _staging_chunk_document(project, document, version, chunk, vector, profile),
-                    ensure_ascii=False,
-                )
-            )
-        body = ("\n".join(lines) + "\n").encode("utf-8")
-        payload = self._request("POST", f"{base}/_bulk?refresh=wait_for", body, context=context,
-                                content_type="application/x-ndjson", read_json=True)
-        validate_staging_bulk_result(payload, index=index, document_ids=[f"{version.id}:{chunk.id}" for chunk in chunks])
+            document_ids.append(doc_id)
+            entries.append((json.dumps({"index": {"_index": index, "_id": doc_id}}, ensure_ascii=False),
+                            json.dumps(_staging_chunk_document(project, document, version, chunk, vector, profile), ensure_ascii=False)))
+        for body, batch_ids in bulk_batches(entries, document_ids):
+            payload = self._request("POST", f"{base}/_bulk?refresh=wait_for", body, context=context,
+                                    content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
+            validate_staging_bulk_result(payload, index=index, document_ids=batch_ids)
 
     def _request(self, method: str, url: str, body: bytes, *, context: ssl.SSLContext | None, content_type: str,
-                 allow_missing: bool = False, read_json: bool = False) -> object:
+                 allow_missing: bool = False, read_json: bool = False, timeout: float = 5) -> object:
         request = urllib.request.Request(url, data=body, method=method, headers={"content-type": content_type})
         username = self.settings.opensearch_username.get_secret_value()
         password = self.settings.opensearch_password.get_secret_value()
@@ -244,7 +264,7 @@ class LiveOpenSearchStagingIndexAdapter:
             token = b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
             request.add_header("authorization", f"Basic {token}")
         try:
-            with urllib.request.urlopen(request, timeout=5, context=context) as response:  # noqa: S310 - Development endpoint is operator configured
+            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:  # noqa: S310 - Development endpoint is operator configured
                 if response.status >= 400:
                     raise AppError("opensearch_staging_write_failed", "OpenSearch staging write failed", status_code=502)
                 if read_json:

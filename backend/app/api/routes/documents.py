@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime
+from typing import Any
 from pathlib import PurePath
 from time import perf_counter
 from urllib.parse import quote
@@ -24,14 +25,14 @@ from app.domain.document_names import ensure_title_available, validate_title
 from app.domain.tag_store import get_or_create_project_tag
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_capabilities
-from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, DocumentVersionSummary, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
+from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, DocumentVersionSummary, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, KnowledgeTagResponse, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
 from app.core.config import get_settings
 from app.core.cursor import decode_cursor, encode_cursor
 from app.core.errors import AppError
 from app.domain.queued_extraction import cancel_queued_extractions, hidden_cancelled_run
 from app.db.models import AIModel, ActiveVersionManifest, ApprovalRequest, ChatRecord, Chunk, ChunkTag, DataConnection, Document, DocumentReference, DocumentReferenceEvent, DocumentVersion, DocumentVersionTag, PipelineRun, PipelineRunStep, Project, Tag, ValidationRun
 from app.db.session import get_db, get_session_factory
-from app.domain.tag_details import chunk_tag_details as _chunk_tag_details, document_tag_details as _document_tag_details
+from app.domain.tag_details import chunk_tag_details_map as _chunk_tag_details_map, document_tag_details as _document_tag_details
 from app.domain.ai_provider import generate_knowledge_tags
 from app.domain.chat_citations import compact_citation_view, hydrate_citation_groups
 from app.domain.chunk_artifacts import chunk_artifact_state, lock_chunk_write_scope, queue_chunk_artifact_reconciliation
@@ -366,10 +367,53 @@ def list_project_documents_page(
 def _document_summaries(session: Session, project, context: IdentityContext, rows) -> list[DocumentSummary]:
     capabilities = project_capabilities(session, project, user_id=context.user_id, visible_project_ids=set(context.visible_project_ids))
     document_ids = [document.id for document, _version, _pipeline in rows]
-    metadata = document_summary_metadata(session, project.id, document_ids)
     prefetched = _prefetch_document_list(session, project.id, document_ids)
+    # CHG-524 QBATCH524-002: the summary metadata reuses the versions and documents already read for the list.
+    metadata = document_summary_metadata(session, project.id, document_ids,
+                                         versions=[version for versions in prefetched.versions.values() for version in versions],
+                                         documents=[document for document, _version, _pipeline in rows])
     visible = set(context.visible_project_ids)
     return [_project_document(session, document, version, pipeline, visible_project_ids=visible, capabilities=capabilities, summary_metadata=metadata, prefetched=prefetched) for document, version, pipeline in rows]
+
+
+class _ReferenceSources:
+    """Source rows behind the referenced and copied documents of a list, one query per table (CHG-524 QBATCH524-002)."""
+
+    def __init__(self, session: Session, references: dict[UUID, DocumentReference], versions: dict[UUID, list[DocumentVersion]]):
+        self.session = session
+        copied = [version for items in versions.values() for version in items
+                  if version.source_document_id is not None and version.source_version_id is not None and version.source_document_id != version.document_id]
+        self.rows: dict[type, dict[UUID, Any]] = {}
+        document_ids = {reference.source_document_id for reference in references.values()} | {version.source_document_id for version in copied}
+        self._load(Document, document_ids)
+        self._load(Project, {reference.source_project_id for reference in references.values()}
+                   | {document.project_id for document in self.rows[Document].values()})
+        self._load(DocumentVersion, {reference.source_version_id for reference in references.values()} | {version.source_version_id for version in copied})
+        self.latest_active: dict[UUID, DocumentVersion] = {version.document_id: version for version in session.scalars(
+            select(DocumentVersion)
+            .where(DocumentVersion.document_id.in_(document_ids), DocumentVersion.status == "active")
+            .distinct(DocumentVersion.document_id)
+            .order_by(DocumentVersion.document_id, desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision), desc(DocumentVersion.created_at))
+        )} if document_ids else {}
+        reference_ids = [reference.id for reference in references.values()]
+        self.pending_events: dict[UUID, int] = dict(session.execute(
+            select(DocumentReferenceEvent.reference_id, func.count())
+            .where(DocumentReferenceEvent.reference_id.in_(reference_ids), DocumentReferenceEvent.resolved_at.is_(None))
+            .group_by(DocumentReferenceEvent.reference_id)
+        ).all()) if reference_ids else {}
+        self.latest_event_at: dict[UUID, datetime] = dict(session.execute(
+            select(DocumentReferenceEvent.reference_id, DocumentReferenceEvent.created_at)
+            .where(DocumentReferenceEvent.reference_id.in_(reference_ids))
+            .distinct(DocumentReferenceEvent.reference_id)
+            .order_by(DocumentReferenceEvent.reference_id, desc(DocumentReferenceEvent.created_at))
+        ).all()) if reference_ids else {}
+
+    def _load(self, model, ids: set[UUID]) -> None:
+        self.rows[model] = {row.id: row for row in self.session.scalars(select(model).where(model.id.in_(ids)))} if ids else {}
+
+    def get(self, model, key: UUID):
+        loaded = self.rows[model]
+        return loaded[key] if key in loaded else self.session.get(model, key)
 
 
 @dataclass(frozen=True)
@@ -378,6 +422,7 @@ class _DocumentListPrefetch:
     connections: list[DataConnection]
     references: dict[UUID, DocumentReference]
     superseded: dict[UUID, list[tuple[UUID, str]]] | None = None
+    sources: _ReferenceSources | None = None
 
 
 def _prefetch_document_list(session: Session, project_id: UUID, document_ids: list[UUID]) -> _DocumentListPrefetch:
@@ -400,7 +445,8 @@ def _prefetch_document_list(session: Session, project_id: UUID, document_ids: li
     connections = list(session.scalars(select(DataConnection).where(DataConnection.project_id == project_id)))
     from app.domain.chunk_references import superseded_by_map
     return _DocumentListPrefetch(versions=versions, connections=connections, references=references,
-                                 superseded=superseded_by_map(session, document_ids))
+                                 superseded=superseded_by_map(session, document_ids),
+                                 sources=_ReferenceSources(session, references, versions))
 
 
 @router.post("/duplicate-check", response_model=DocumentDuplicateCheckResponse)
@@ -1767,7 +1813,8 @@ def _knowledge_detail_response(session: Session, project: Project, document: Doc
     chunks = _active_chunks(session, project.id, document.id, version.id)
     pipeline_detail = _pipeline_detail(pipeline) if pipeline else None
     markdown_artifact = resolve_markdown_artifact(session, version)
-    chunk_evidence = [_chunk_evidence(session, chunk, markdown_artifact.text) for chunk in chunks]
+    tags = _chunk_tag_details_map(session, [chunk.id for chunk in chunks])
+    chunk_evidence = [_chunk_evidence(chunk, tags[chunk.id], markdown_artifact.text) for chunk in chunks]
     source_text = _source_text(version, chunk_evidence)
     markdown_available_count = sum(1 for chunk in chunk_evidence if chunk.markdown_content)
     missing_markdown_count = len(chunk_evidence) - markdown_available_count
@@ -2165,8 +2212,7 @@ def _tag_metadata(result) -> dict:
     }
 
 
-def _chunk_evidence(session: Session, chunk: Chunk, markdown_text: str | None = None) -> ApprovalChunkEvidence:
-    tag_details = _chunk_tag_details(session, chunk.id)
+def _chunk_evidence(chunk: Chunk, tag_details: list[KnowledgeTagResponse], markdown_text: str | None = None) -> ApprovalChunkEvidence:
     return ApprovalChunkEvidence(
         id=chunk.id,
         chunk_index=chunk.chunk_index,
@@ -2238,7 +2284,7 @@ def _project_document(
         latest_pipeline=_pipeline_summary(pipeline) if pipeline else None,
         service_source=_service_source_summary(session, document, prefetched.connections if prefetched is not None else None),
         reference_source=_reference_source_summary(session, document, version, visible_project_ids,
-            prefetched.references if prefetched is not None else None),
+            prefetched.references if prefetched is not None else None, prefetched.sources if prefetched is not None else None),
         capabilities=effective_capabilities,
         superseded_by=[{"document_id": source_id, "title": title} for source_id, title in (
             prefetched.superseded.get(document.id, []) if prefetched is not None and prefetched.superseded is not None
@@ -2274,7 +2320,7 @@ def _service_source_summary(session: Session, document: Document, connections: l
 
 
 def _reference_source_summary(session: Session, document: Document, version: DocumentVersion | None, visible_project_ids: set[UUID] | None,
-    references: dict[UUID, DocumentReference] | None = None) -> DocumentReferenceSourceSummary | None:
+    references: dict[UUID, DocumentReference] | None = None, sources: _ReferenceSources | None = None) -> DocumentReferenceSourceSummary | None:
     reference = references.get(document.id) if references is not None else session.scalar(
         select(DocumentReference)
         .where(DocumentReference.target_document_id == document.id, DocumentReference.status != "detached")
@@ -2286,16 +2332,17 @@ def _reference_source_summary(session: Session, document: Document, version: Doc
         or version.source_document_id == document.id
     ):
         return None
-    copied_source_document = session.get(Document, version.source_document_id) if reference is None and version and version.source_document_id else None
+    get = sources.get if sources is not None else session.get
+    copied_source_document = get(Document, version.source_document_id) if reference is None and version and version.source_document_id else None
     source_project_id = reference.source_project_id if reference else copied_source_document.project_id if copied_source_document else None
     source_document_id = reference.source_document_id if reference else version.source_document_id  # type: ignore[union-attr]
     source_version_id = reference.source_version_id if reference else version.source_version_id  # type: ignore[union-attr]
     if source_project_id is None or source_document_id is None or source_version_id is None:
         return None
-    source_project = session.get(Project, source_project_id)
-    source_document = session.get(Document, source_document_id)
-    source_version = session.get(DocumentVersion, source_version_id)
-    latest_active = session.scalar(
+    source_project = get(Project, source_project_id)
+    source_document = get(Document, source_document_id)
+    source_version = get(DocumentVersion, source_version_id)
+    latest_active = sources.latest_active.get(source_document_id) if sources is not None else session.scalar(
         select(DocumentVersion)
         .where(DocumentVersion.document_id == source_document_id, DocumentVersion.status == "active")
         .order_by(desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision), desc(DocumentVersion.created_at))
@@ -2304,9 +2351,13 @@ def _reference_source_summary(session: Session, document: Document, version: Doc
     pending_count = 0
     detected_at = None
     if reference is not None:
-        pending_count = session.scalar(select(func.count()).select_from(DocumentReferenceEvent).where(DocumentReferenceEvent.reference_id == reference.id, DocumentReferenceEvent.resolved_at.is_(None))) or 0
-        latest_event = session.scalar(select(DocumentReferenceEvent).where(DocumentReferenceEvent.reference_id == reference.id).order_by(desc(DocumentReferenceEvent.created_at)).limit(1))
-        detected_at = latest_event.created_at if latest_event else reference.last_synced_at or reference.updated_at
+        if sources is not None:
+            pending_count = sources.pending_events.get(reference.id, 0)
+            latest_event_at = sources.latest_event_at.get(reference.id)
+        else:
+            pending_count = session.scalar(select(func.count()).select_from(DocumentReferenceEvent).where(DocumentReferenceEvent.reference_id == reference.id, DocumentReferenceEvent.resolved_at.is_(None))) or 0
+            latest_event_at = session.scalar(select(DocumentReferenceEvent.created_at).where(DocumentReferenceEvent.reference_id == reference.id).order_by(desc(DocumentReferenceEvent.created_at)).limit(1))
+        detected_at = latest_event_at or reference.last_synced_at or reference.updated_at
     has_access = source_project_id in visible_project_ids if visible_project_ids is not None else source_document is not None
     return DocumentReferenceSourceSummary(
         reference_id=reference.id if reference else None,

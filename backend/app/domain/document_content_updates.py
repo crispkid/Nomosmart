@@ -8,7 +8,7 @@ from sqlalchemy import desc, func, select, or_
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db.models import (ApprovalRequest, Chunk, ChunkTag, Document, DocumentContentState,
     DocumentContentUpdate, DocumentVersion, DocumentVersionTag, OutboxEvent, PipelineRun,
     PipelineRunStep, Project, Role, RolePermission, RoleUser, User)
@@ -774,7 +774,7 @@ def execute_content_update(session: Session, update_id: UUID, settings: Settings
                     _provider_start(session,job,"embedding",model,text_digest("\n".join(chunk.retrieval_text or "" for chunk in chunks)))
                 else:
                     _checkpoint(session,job,provider_inflight=None)
-                batch = embed_content_chunks(session,project=project,version=shadow,chunks=chunks,reusable=reuse,settings=settings)
+                batch = embed_content_chunks(session,project=project,version=shadow,chunks=chunks,reusable=reuse,settings=settings,durable_usage=True)
                 _fence(session,job.id,token,settings)
                 _checkpoint(session,job,provider_inflight=None,embedding_profile_id=str(batch.profile.id),embedding_model_id=str(batch.model.id))
             _complete_step(session,job,"embedding",{"embedding_build_id":str(batch.build.id),"usage":batch.usage})
@@ -877,9 +877,10 @@ def execute_content_update(session: Session, update_id: UUID, settings: Settings
         current = session.scalar(select(DocumentContentUpdate).where(DocumentContentUpdate.id == update_id).with_for_update().execution_options(populate_existing=True))
         if current is not None and current.claim_token == token and current.status == "running":
             unknown = bool((current.checkpoint or {}).get("provider_inflight"))
-            if unknown:
+            # CHG-520 USE520-001: the provider's own usage events are already committed; no second, unconfirmed one.
+            if unknown and not (isinstance(exc, AppError) and exc.details.get("usage_recorded")):
                 _record_unconfirmed_usage(session,current)
-            current.status,current.error_code = ("blocked","content_update_provider_result_unknown") if unknown else ("failed",getattr(exc,"code","content_update_failed"))
+            current.status,current.error_code = ("blocked","content_update_provider_result_unknown") if unknown else ("failed",error_code(exc,"content_update_failed"))
             if isinstance(exc, AppError) and exc.details.get("chunking_issue"):
                 current.checkpoint = {**(current.checkpoint or {}), "chunking_issue": exc.details["chunking_issue"]}
             current.claim_token,current.lease_expires_at = None,None

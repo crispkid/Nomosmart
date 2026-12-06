@@ -55,20 +55,32 @@ def list_project_reference_sources(project_id: UUID, context: IdentityContext = 
     target_project = _get_scoped_project(session, project_id, context)
     visible_project_ids = set(context.visible_project_ids)
     projects = list(session.scalars(select(Project).where(Project.id.in_(visible_project_ids), Project.id != target_project.id, Project.status == "active").order_by(Project.name)))
+    # CHG-524 QBATCH524-004: documents, versions, owners and existing references in one query each.
+    documents_by_project: dict[UUID, list[Document]] = {}
+    if projects:
+        for document in session.scalars(select(Document).where(Document.project_id.in_([project.id for project in projects]), Document.is_deleted.is_(False)).order_by(Document.title)):
+            documents_by_project.setdefault(document.project_id, []).append(document)
+    versions_by_document = _eligible_source_versions_by_document(session, [document.id for documents in documents_by_project.values() for document in documents])
+    listed = [document for documents in documents_by_project.values() for document in documents if versions_by_document.get(document.id)]
+    owners = _rows_by_id(session, User, {document.created_by for document in listed if document.created_by})
+    duplicates = {(reference.source_project_id, reference.source_document_id): reference for reference in session.scalars(
+        select(DocumentReference).where(DocumentReference.target_project_id == target_project.id,
+                                        DocumentReference.source_document_id.in_([document.id for document in listed])))} if listed else {}
+    target_documents = _rows_by_id(session, Document, {reference.target_document_id for reference in duplicates.values()})
+    duplicate_versions = _rows_by_id(session, DocumentVersion, {reference.source_version_id for reference in duplicates.values()})
     responses: list[ReferenceSourceProjectResponse] = []
     for project in projects:
-        documents = list(session.scalars(select(Document).where(Document.project_id == project.id, Document.is_deleted.is_(False)).order_by(Document.title)))
         document_responses: list[ReferenceSourceDocumentResponse] = []
-        for document in documents:
-            versions = _eligible_source_versions(session, document.id)
+        for document in documents_by_project.get(project.id, []):
+            versions = versions_by_document.get(document.id)
             if not versions:
                 continue
-            owner = session.get(User, document.created_by) if document.created_by else None
-            duplicate = _duplicate_reference(session, target_project.id, project.id, document.id)
+            owner = owners.get(document.created_by) if document.created_by else None
+            duplicate = duplicates.get((project.id, document.id))
             duplicate_response = None
             if duplicate is not None:
-                target_document = session.get(Document, duplicate.target_document_id)
-                source_version = session.get(DocumentVersion, duplicate.source_version_id)
+                target_document = target_documents.get(duplicate.target_document_id)
+                source_version = duplicate_versions.get(duplicate.source_version_id)
                 duplicate_response = ReferenceExistingTargetResponse(
                     target_document_id=duplicate.target_document_id,
                     target_title=target_document.title if target_document else duplicate.source_document_name_snapshot,
@@ -499,14 +511,20 @@ def _source_triplet(session: Session, source_document_id: UUID, source_version_i
     return source_document, source_project, source_version
 
 
-def _eligible_source_versions(session: Session, document_id: UUID) -> list[DocumentVersion]:
-    return list(
-        session.scalars(
+def _eligible_source_versions_by_document(session: Session, document_ids: list[UUID]) -> dict[UUID, list[DocumentVersion]]:
+    versions: dict[UUID, list[DocumentVersion]] = {}
+    if document_ids:
+        for version in session.scalars(
             select(DocumentVersion)
-            .where(DocumentVersion.document_id == document_id, DocumentVersion.status.in_(("active", "inactive")))
-            .order_by(desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision), desc(DocumentVersion.created_at))
-        )
-    )
+            .where(DocumentVersion.document_id.in_(document_ids), DocumentVersion.status.in_(("active", "inactive")))
+            .order_by(DocumentVersion.document_id, desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision), desc(DocumentVersion.created_at))
+        ):
+            versions.setdefault(version.document_id, []).append(version)
+    return versions
+
+
+def _rows_by_id(session: Session, model, ids: set[UUID]) -> dict[UUID, object]:
+    return {row.id: row for row in session.scalars(select(model).where(model.id.in_(ids)))} if ids else {}
 
 
 def _latest_source_version(session: Session, document_id: UUID) -> DocumentVersion | None:

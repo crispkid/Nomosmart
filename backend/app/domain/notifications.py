@@ -9,11 +9,13 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.db.models import Notification, NotificationEvent, OutboxEvent, Project, User
+from app.db.models import ApprovalTask, Notification, NotificationEvent, OutboxEvent, Project, User
 from app.services.audit import add_audit
 
 
 NOTIFICATION_TOPIC = "notification.event.requested"
+# CHG-520 NOTIF520-001: review requests that wait for one approval task; they end when that task does.
+REVIEW_PENDING_TYPES = frozenset({"review.manager.pending", "review.owner.pending"})
 
 
 def notification_resolution_policy(notification: Notification) -> tuple[bool, str | None]:
@@ -147,8 +149,11 @@ def execute_notification_event(session: Session, event_id: UUID) -> None:
         )
         if existing is not None:
             continue
+        closed_reason = _closed_review_reason(session, event.event_type, payload, recipient_id)
         session.add(
             Notification(
+                resolved_at=now if closed_reason else None,
+                resolved_reason=closed_reason,
                 source_event_id=event.id,
                 recipient_user_id=recipient_id,
                 project_id=event.project_id,
@@ -185,6 +190,45 @@ def execute_notification_event(session: Session, event_id: UUID) -> None:
             replay.status = "completed"
             replay.completed_at = now
             session.commit()
+
+
+def _closed_review_reason(session: Session, event_type: str, payload: dict, recipient_id: UUID) -> str | None:
+    """CHG-520 NOTIF520-001: a review request delivered after its task was decided or reassigned starts resolved."""
+    if event_type not in REVIEW_PENDING_TYPES:
+        return None
+    action = payload.get("action_payload") if isinstance(payload.get("action_payload"), dict) else {}
+    try:
+        task_id = UUID(str(action.get("approval_task_id")))
+    except (TypeError, ValueError):
+        return None
+    task = session.get(ApprovalTask, task_id)
+    if task is None:
+        return "review_task_missing"
+    if task.status != "pending":
+        return f"review_task_{task.status}"
+    if event_type == "review.manager.pending" and task.assignee_user_id != recipient_id:
+        return "review_task_reassigned"
+    return None
+
+
+def resolve_review_task_notifications(session: Session, *, document_version_id: UUID, approval_task_id: UUID, reason: str,
+                                      recipient_user_ids: list[UUID] | None = None) -> int:
+    """CHG-520 NOTIF520-001 (NOTIF-003): end the open review requests of one approval task for every recipient
+    (or only the given ones, e.g. the reviewer a task was reassigned away from)."""
+    statement = select(Notification).where(
+        Notification.business_key == f"review:{document_version_id}",
+        Notification.notification_type.in_(REVIEW_PENDING_TYPES),
+        Notification.action_payload["approval_task_id"].astext == str(approval_task_id),
+        Notification.resolved_at.is_(None),
+    )
+    if recipient_user_ids is not None:
+        statement = statement.where(Notification.recipient_user_id.in_(recipient_user_ids))
+    now = datetime.now(UTC)
+    rows = list(session.scalars(statement))
+    for row in rows:
+        row.resolved_at = now
+        row.resolved_reason = reason
+    return len(rows)
 
 
 def resolve_business_notifications(session: Session, *, business_key: str, reason: str) -> int:

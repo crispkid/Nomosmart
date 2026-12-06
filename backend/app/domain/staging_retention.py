@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from sqlalchemy import select, or_, update
 
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db.models import (ApprovalRequest, ActiveVersionManifest, Document, DocumentContentUpdate, DocumentVersion,
                            OutboxEvent, PipelineRun, Project, StagingRetentionJob)
 from app.domain.system_parameter_store import read_values
@@ -148,7 +148,7 @@ def execute_retention(session, settings, job_id):
         session.rollback()
         job = session.scalar(select(StagingRetentionJob).where(StagingRetentionJob.id == job_id).with_for_update())
         if job and job.lease_token == token:
-            job.status = "blocked" if getattr(exc, "code", "") == "staging_retention_protected" else "failed"
+            job.status = "blocked" if error_code(exc, "") == "staging_retention_protected" else "failed"
             job.error_code = "staging_retention_protected" if job.status == "blocked" else "staging_retention_unconfirmed"
             job.lease_expires_at = datetime.now(UTC) + timedelta(seconds=settings.staging_retention_retry_seconds)
             add_audit(session, actor_user_id=None, action="staging.retention.failed", resource_type="document_version",
