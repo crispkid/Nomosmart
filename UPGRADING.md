@@ -45,6 +45,7 @@ a newer format. Recover with retained snapshots and compatible versions.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.1 | 074 | `211231438` | none |
 | 0.6.0 | 074 | `211231438` | V071–V074 |
 | 0.5.2 | 070 | `135363118` | none |
 | 0.5.1 | 070 | `135363118` | none |
@@ -64,9 +65,13 @@ and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
 
-### Upgrading to the next version (unreleased)
+### Upgrading to 0.6.1 (from 0.6.0)
 
-- No database migration; the migration target stays 074.
+- No database migration; the migration target stays 074 (checksum `211231438`).
+- **New optional settings.** `NOMOSMART_TAGGING_MAX_CONCURRENCY` (default 1) and
+  `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS` / `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS` (default 0 / 30) keep
+  the 0.6.0 behavior until you change them. See `deploy/README.md` before raising them: more calls at once must
+  stay within the model provider's rate limit, and a resend after a 503 or 529 may be billed again.
 - **Settings without effect.** `APP_HOST`, `APP_PORT`, `S3_PATH_STYLE_ACCESS`, `OIDC_DISCOVERY_URL`,
   `OIDC_CLIENT_ID`, `OIDC_FRONTEND_CLIENT_ID`, `AUTH_MODE`, `AUTH_DISPLAY_NAME`,
   `AUTH_ACTIVITY_INTERVAL_SECONDS`, `BREAK_GLASS_USERNAME`, `BREAK_GLASS_SYSTEM_ADMIN_GROUP`,

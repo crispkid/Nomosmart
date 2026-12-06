@@ -12,6 +12,11 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.6.1]
+
+Database migration target: **074** (no new migrations). Read the 0.6.1 notes in [UPGRADING.md](UPGRADING.md)
+for the settings that were removed and the new optional settings.
+
 ### Added
 
 - Settings `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS` (0–10, default 0) and `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS`
@@ -60,6 +65,8 @@ image digests and known limitations.
 - HTTP data sources and their connection tests treat the shared address range `100.64.0.0/10` (also written
   as an IPv4-mapped IPv6 address) like other private addresses: it is refused unless the range is listed in
   `HTTP_SOURCE_ALLOWED_CIDRS` or the host in `HTTP_SOURCE_ALLOWED_HOSTS`.
+- Rotating the application key also handles redacted Public API records. After a rotation, feedback can no
+  longer be sent for responses older than the content retention period.
 
 ### Removed
 

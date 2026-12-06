@@ -36,6 +36,7 @@
 
 | 版本 | 移轉目標 | Checksum（Flyway） | 新增的移轉 |
 | --- | --- | --- | --- |
+| 0.6.1 | 074 | `211231438` | 無 |
 | 0.6.0 | 074 | `211231438` | V071–V074 |
 | 0.5.2 | 070 | `135363118` | 無 |
 | 0.5.1 | 070 | `135363118` | 無 |
@@ -54,9 +55,12 @@
 
 ## 各版注意事項
 
-### 升級到下一版（未發佈）
+### 升級到 0.6.1（從 0.6.0）
 
-- 沒有資料庫移轉；移轉目標維持 074。
+- 沒有資料庫移轉；移轉目標維持 074（checksum `211231438`）。
+- **新的選用設定。** `NOMOSMART_TAGGING_MAX_CONCURRENCY`（預設 1）與
+  `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS`／`NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS`（預設 0／30）在調整前維持 0.6.0 的行為。
+  調高前請先看 `deploy/README.md`：同時呼叫數要在模型供應商的速率限制內，503 或 529 後重送可能再次計費。
 - **沒有作用的設定。** `APP_HOST`、`APP_PORT`、`S3_PATH_STYLE_ACCESS`、`OIDC_DISCOVERY_URL`、`OIDC_CLIENT_ID`、
   `OIDC_FRONTEND_CLIENT_ID`、`AUTH_MODE`、`AUTH_DISPLAY_NAME`、`AUTH_ACTIVITY_INTERVAL_SECONDS`、
   `BREAK_GLASS_USERNAME`、`BREAK_GLASS_SYSTEM_ADMIN_GROUP`、`IDENTITY_SYNC_ENABLED`、`IDENTITY_SYNC_SCHEDULE`、

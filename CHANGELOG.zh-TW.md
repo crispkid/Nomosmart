@@ -11,6 +11,10 @@
 
 ## [未發佈]
 
+## [0.6.1]
+
+資料庫移轉目標：**074**（沒有新的移轉）。已移除的設定與新的選用設定請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.1 說明。
+
 ### 新增
 
 - 設定 `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS`（0–10，預設 0）與 `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS`（1–120，預設 30）：
@@ -41,6 +45,7 @@
 - 「系統管理 → 身分」的緊急帳號狀態，只有在 `BREAK_GLASS_ALERTING_EVIDENCE` 填了告警路徑時才把告警證據顯示為已設定；
   空值或仍是 `CHANGE_ME` 範例值時，顯示需要處理。
 - HTTP 資料來源與其連線測試把共用位址範圍 `100.64.0.0/10`（含 IPv4 對應的 IPv6 寫法）視同其他私有位址：除非該範圍列在 `HTTP_SOURCE_ALLOWED_CIDRS`，或主機列在 `HTTP_SOURCE_ALLOWED_HOSTS`，否則拒絕連線。
+- 應用程式金鑰輪替可處理已遮蔽的對外 API 紀錄；輪替後，超過內容保留期的回應不能再送回饋。
 
 ### 移除
 
