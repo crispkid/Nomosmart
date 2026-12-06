@@ -8,18 +8,24 @@ const loaders: Record<Locale, () => Promise<{ default: TranslationDictionary }>>
   en: () => import("@/i18n/locales/en.json"),
 };
 
-const pending = new Map<Locale, Promise<void>>();
-const resolved: Promise<void> = Promise.resolve();
+// React's `use()` reads `status` on a promise it has seen: a fulfilled one returns at once instead of
+// suspending, so a component may call `use(loadDictionary(locale))` on every render.
+type TrackedPromise = Promise<void> & { status?: "pending" | "fulfilled" | "rejected"; value?: void; reason?: unknown };
+
+const pending = new Map<Locale, TrackedPromise>();
+const resolved: TrackedPromise = Object.assign(Promise.resolve(), { status: "fulfilled" as const, value: undefined });
 
 /** Loads and registers one locale dictionary; repeated calls share the same request. */
 export function loadDictionary(locale: Locale): Promise<void> {
   if (hasDictionary(locale)) return resolved;
   let request = pending.get(locale);
   if (!request) {
-    request = loaders[locale]().then((module) => { registerDictionary(locale, module.default); });
+    const tracked: TrackedPromise = loaders[locale]().then((module) => { registerDictionary(locale, module.default); });
+    tracked.status = "pending";
     // A failed chunk request (offline, redeploy) may be retried by the next caller.
-    request.catch(() => { pending.delete(locale); });
-    pending.set(locale, request);
+    tracked.then(() => { tracked.status = "fulfilled"; tracked.value = undefined; }, (reason) => { tracked.status = "rejected"; tracked.reason = reason; pending.delete(locale); });
+    pending.set(locale, tracked);
+    request = tracked;
   }
   return request;
 }
