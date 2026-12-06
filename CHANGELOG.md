@@ -36,6 +36,9 @@ image digests and known limitations.
 - The knowledge graph pages and the publication status use a single database connection per request. Graph
   synchronization writes nodes and relationships in batches and reuses the shared Neo4j connection pool, so
   large documents publish faster. The graph and its checks are unchanged.
+- The knowledge graph pages remember a document version whose graph was checked in the last 60 seconds and
+  skip checking it again. A change to the document's content or tags is checked at once; a change made only in
+  the graph store is reported within 60 seconds.
 - Document lists, knowledge and review details, review lists, the review summary, the reference source list and
   report rankings and exports read related data in a fixed number of database queries instead of one or more per
   row, so they stay fast as projects grow. Their content and order are unchanged.
