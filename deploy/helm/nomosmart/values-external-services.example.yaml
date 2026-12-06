@@ -71,6 +71,5 @@ backend:
     # existing runtime Secret. TLS CA paths are mounted by the chart.
     REDIS_HA_MODE: standalone
     REDIS_TLS_CA_CERT_PATH: /etc/nomosmart/tls/redis-ca.crt
-    S3_USE_SSL: "true"
     S3_VERIFY_TLS: "true"
     OPENSEARCH_VERIFY_TLS: "true"

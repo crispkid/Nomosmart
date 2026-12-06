@@ -151,7 +151,7 @@ def get_break_glass_status(
     enabled = bool(configured and row.active_until and row.active_until > now)
     mapped = bool(row and session.scalar(select(RoleUser.user_id).join(Role, Role.id == RoleUser.role_id).where(RoleUser.user_id == row.user_id, Role.name == "system-admin", RoleUser.source == "break_glass")))
     status = "attention_required" if enabled else "configured_disabled" if configured else "not_configured"
-    return BreakGlassStatusResponse(username=settings.auth_emergency_username, status=status, detail_code="temporary_emergency_window" if enabled else "deployment_activation_required", configured=configured, enabled=enabled, local_account=True, system_admin_mapped=mapped, credential_update_required=False, required_actions=[], credential_source="deployment_secret", runbook_evidence="configured" if settings.break_glass_runbook_uri else "missing", alerting_evidence="configured", lifecycle_control="deployment_only", checked_at=now)
+    return BreakGlassStatusResponse(username=settings.auth_emergency_username, status=status, detail_code="temporary_emergency_window" if enabled else "deployment_activation_required", configured=configured, enabled=enabled, local_account=True, system_admin_mapped=mapped, credential_update_required=False, required_actions=[], credential_source="deployment_secret", runbook_evidence="configured" if settings.break_glass_runbook_uri else "missing", alerting_evidence="configured" if settings.break_glass_alerting_configured else "missing", lifecycle_control="deployment_only", checked_at=now)
 
 
 @router.put("/parameters", response_model=SystemParametersPayload)

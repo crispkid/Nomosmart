@@ -26,11 +26,6 @@ def due_at(submitted_at: datetime) -> datetime:
     return submitted_at + timedelta(hours=PENDING_OVERDUE_HOURS)
 
 
-def overdue_count(tasks, now: datetime | None = None) -> int:
-    limit = (now or datetime.now(UTC)) - timedelta(hours=PENDING_OVERDUE_HOURS)
-    return sum(1 for task in tasks if task.submitted_at is not None and task.submitted_at <= limit)
-
-
 def my_recent_decisions(session: Session, user_id: UUID, now: datetime | None = None) -> tuple[int, float | None]:
     """Tasks the user decided in the last 7 days and their average wait (submitted -> decided)."""
     since = (now or datetime.now(UTC)) - DECISION_WINDOW
