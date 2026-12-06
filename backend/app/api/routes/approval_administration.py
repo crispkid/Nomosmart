@@ -16,6 +16,7 @@ from app.core.errors import AppError
 from app.db.models import ApprovalRequest, ApprovalTask, Document, DocumentVersion, Project, ProjectMember, ProjectOwner, User
 from app.db.session import get_db
 from app.domain.approval_access import eligible_manager_reviewer, owner_stage_unattended, reviewer_unavailable, unavailable_reviewer_ids
+from app.domain.notifications import resolve_review_task_notifications
 from app.domain.review_publish import MANAGER_REVIEW, OWNER_REVIEW, _notify, reject_task
 from app.security.context import IdentityContext, get_identity_context
 from app.security.permissions import APPROVAL_ADMINISTRATION, APPROVAL_MODULE, PermissionAction, require_permission
@@ -160,6 +161,9 @@ def reassign_task(
     previous = task.assignee_user_id
     task.assignee_user_id = target
     task.lock_version += 1
+    if previous is not None:  # CHG-520 NOTIF520-001: the former reviewer's request ends here
+        resolve_review_task_notifications(session, document_version_id=task.document_version_id, approval_task_id=task.id,
+                                          reason="review_task_reassigned", recipient_user_ids=[previous])
     version = session.get(DocumentVersion, task.document_version_id)
     label = version.version_label if version else ""
     payload_ids = {"approval_task_id": str(task.id), "document_version_id": str(task.document_version_id)}

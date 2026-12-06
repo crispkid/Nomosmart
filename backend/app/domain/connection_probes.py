@@ -14,7 +14,7 @@ from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel, DataConnection
 from app.domain.connection_evidence import ai_model_connection_fingerprint, data_connection_fingerprint
-from app.integrations.provider_http import verify_tls_setting
+from app.integrations.provider_http import timeout_setting, verify_tls_setting
 from app.integrations.remote_sources import HTTPRemoteSourceClient
 from app.integrations.s3_storage import S3ClientConfig, S3ObjectStorage
 from app.security.secrets import resolve_runtime_secret
@@ -99,7 +99,7 @@ def _probe_ocr_token_count(model: AIModel, api_key: str | None) -> dict | None:
         raise AppError("model_credential_required", "Model provider credential is required", status_code=422)
     capabilities = require_native_capabilities(model)
     config = model.config or {}
-    timeout = max(1, min(int(config.get("timeout_seconds") or config.get("timeout") or 30), 120))
+    timeout = timeout_setting(config.get("timeout_seconds") or config.get("timeout"), default=30, maximum=120)
     started = time.monotonic()
     window = OCRRequestWindow(started, started + timeout, "connection_test")
     body = {"model": capabilities.model_name, "input": PROBE_EMBEDDING_TEXT, "truncation": "disabled"}
@@ -150,7 +150,7 @@ def probe_stored_data_connection(settings: Settings, connection: DataConnection)
     identity = connection.source_identity or {}
     file_name = str(identity.get("file_name") or connection.name)
     remote_path = str(identity.get("remote_path") or "")
-    timeout = int(metadata.get("timeout_seconds") or 30)
+    timeout = timeout_setting(metadata.get("timeout_seconds"), default=30)
     if connection.service_type == "S3":
         storage = _s3_connection_storage(settings, connection)
         storage.object_status(bucket=str(metadata.get("bucket") or ""), key=_object_key(remote_path, file_name))
@@ -185,7 +185,7 @@ def _probe_http_model(model: AIModel, api_key: str | None, settings: Settings) -
     config = model.config or {}
     provider = model.provider.strip().lower()
     model_name = str(config.get("model_name") or model.name).strip()
-    timeout = max(1, min(int(config.get("timeout_seconds") or config.get("timeout") or 30), 120))
+    timeout = timeout_setting(config.get("timeout_seconds") or config.get("timeout"), default=30, maximum=120)
     verify_tls = verify_tls_setting(config)
     if provider == "gemini":
         if not api_key:

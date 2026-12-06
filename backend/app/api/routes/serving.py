@@ -1101,11 +1101,14 @@ def cancel_project_chat_validation_run(
 def retry_failed_project_chat_validation_items(project_id: UUID, run_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ValidationRunResponse:
     project = _get_scoped_project(session, project_id, context)
     require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
-    run = session.get(ValidationRun, run_id)
+    # CHG-520 VAL520-004: the row lock makes concurrent retries take turns; the second sees the queued run.
+    run = session.scalar(select(ValidationRun).where(ValidationRun.id == run_id).with_for_update())
     if run is None or run.project_id != project.id:
         raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
     if run.created_by != context.user_id:
         raise AppError("validation_run_forbidden", "Validation run belongs to another user", status_code=403)
+    if run.status in {"queued", "running"}:
+        raise AppError("validation_retry_not_available", "Validation run is still running", status_code=409)
     current_items = list(session.scalars(select(ValidationRunItem).where(ValidationRunItem.run_id == run.id, ValidationRunItem.is_current.is_(True)).order_by(ValidationRunItem.input_ordinal, ValidationRunItem.id)))
     failed_items = [item for item in current_items if item.status in ("failed", "error", "blocked")]
     if not failed_items:

@@ -262,10 +262,10 @@ def queue_data_source_sync(
         raise AppError("data_source_not_found", "Data source was not found", status_code=404)
     linked_document_id = connection.source_identity.get("document_id") if isinstance(connection.source_identity, dict) else None
     document = session.get(Document, UUID(str(linked_document_id))) if linked_document_id else None
-    if document is not None and document.project_id != project_id:
+    if document is not None and (document.project_id != project_id or document.is_deleted):  # CHG-520 SYNC520-002
         document = None
     if document is None:
-        document = session.scalar(select(Document).where(Document.project_id == project_id, Document.source_type == f"{connection.service_type.lower()}_service").order_by(Document.created_at.desc()).limit(1))
+        document = session.scalar(select(Document).where(Document.project_id == project_id, Document.source_type == f"{connection.service_type.lower()}_service", Document.is_deleted.is_(False)).order_by(Document.created_at.desc()).limit(1))
     if document is None:
         raise AppError("data_source_document_not_found", "Data source document was not found", status_code=404)
     if has_active_sync_run(session, connection.id):

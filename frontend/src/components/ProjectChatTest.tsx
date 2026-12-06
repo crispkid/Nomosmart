@@ -20,7 +20,7 @@ import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate } from "@/lib/validationRunPolling";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
 
-import { conversationFromHistory, downloadCsv, isUuid, newConversationId, parseValidationQuestionsCsv, retrievalErrorMessage, sameScopeIds, validationItemMessage, type ChatDocument, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
+import { conversationFromHistory, downloadCsv, isUuid, keepsValidationRunOnUpload, newConversationId, parseValidationQuestionsCsv, retrievalErrorMessage, sameScopeIds, validationItemMessage, validationItemsByInput, type ChatDocument, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
 import { ProjectChatBatchUploadDialog } from "./projectChat/ProjectChatBatchUploadDialog";
 import { ProjectChatDocumentScope } from "./projectChat/ProjectChatDocumentScope";
 import { ProjectChatEntryPair } from "./projectChat/ProjectChatEntryPair";
@@ -265,13 +265,16 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     onStart: () => { validationScope.current = scopeEpoch.current.capture(); },
     onData: (run) => {
       if (!scopeEpoch.current.isCurrent(validationScope.current)) return;
+      // CHG-520 VAL520-008: a poll that changed nothing returns the last read itself; nothing is rendered again.
+      if (run === lastValidationRun.current) return;
       setActiveValidationRun(run);
       setBatchCompletedCount(run.completed_count + run.failed_count);
+      const itemsByInput = validationItemsByInput(run.items);
       setConversations((current) => current.map((conversation) => conversation.id === validationConversationId ? {
         ...conversation,
         entries: conversation.entries.map((entry) => {
           if (!entry.validationItemId) return entry;
-          const item = run.items.find((candidate) => candidate.id === entry.validationItemId);
+          const item = itemsByInput.get(entry.validationItemId);
           if (!item) return entry;
           return {
             ...entry,
@@ -289,6 +292,8 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     },
     onError: (error) => {
       if (!scopeEpoch.current.isCurrent(validationScope.current) || discardRevokedScope(error)) return;
+      // CHG-520 VAL520-008: the next read is a full read, so the entries marked below are always redrawn.
+      lastValidationRun.current = null;
       setConversations((current) => current.map((conversation) => conversation.id === validationConversationId ? { ...conversation, entries: conversation.entries.map((entry) => entry.validationItemId ? { ...entry, loading: false, error: retrievalErrorMessage(error, t, format) } : entry), updatedAt: Date.now() } : conversation));
     },
   });
@@ -437,8 +442,11 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     setUploadQuestions([]);
     setUploadError("");
     setUploadDragging(false);
-    setBatchCompletedCount(null);
-    setActiveValidationRun(null);
+    // CHG-520 VAL520-003: a queued or running run stays active, so cancelling the dialog does not stop its polling.
+    if (!keepsValidationRunOnUpload(activeValidationRun?.status)) {
+      setBatchCompletedCount(null);
+      setActiveValidationRun(null);
+    }
     setUploadOpen(true);
   }
 
@@ -483,7 +491,8 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   }
 
   async function confirmBatchUpload() {
-    if (!uploadQuestions.length || uploadError || queryBusy || !canContinue) return;
+    // CHG-520 VAL520-006: an invalid K / P stops the upload instead of silently using the project defaults.
+    if (!uploadQuestions.length || uploadError || queryBusy || !canContinue || retrievalValues.invalid) return;
     const scope = scopeEpoch.current.capture();
     const selection = selectionEpoch.current.capture();
     const started = Date.now();
@@ -495,7 +504,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         if (!scopeEpoch.current.isCurrent(scope)) return;
         setActiveValidationRun(run);
         setValidationConversationId(localConversationId);
-        const validationEntries: Entry[] = run.items.map((item, index) => ({ id: started + index, validationItemId: item.id, question: item.conversation_key ? `${format("validationScenarioTurnLabel", { key: item.conversation_key, turn: item.turn ?? 0 })}｜${item.question}` : item.question, context: recordTurnContext(item), answer: validationItemMessage(item.status, item.answer, t), citations: item.citations, loading: ["pending", "running"].includes(item.status), error: item.status === "error" ? operationalCodeMessage(item.error_code, t, format, "projectChatRetrievalFailed") : undefined, status: item.answer ? "answered" as const : undefined }));
+        const validationEntries: Entry[] = run.items.map((item, index) => ({ id: started + index, validationItemId: item.input_item_id, question: item.conversation_key ? `${format("validationScenarioTurnLabel", { key: item.conversation_key, turn: item.turn ?? 0 })}｜${item.question}` : item.question, context: recordTurnContext(item), answer: validationItemMessage(item.status, item.answer, t), citations: item.citations, loading: ["pending", "running"].includes(item.status), error: item.status === "error" ? operationalCodeMessage(item.error_code, t, format, "projectChatRetrievalFailed") : undefined, status: item.answer ? "answered" as const : undefined }));
         setConversations((current) => {
           if (current.some((conversation) => conversation.id === localConversationId)) {
             return current.map((conversation) => conversation.id === localConversationId ? { ...conversation, entries: [...conversation.entries, ...validationEntries], updatedAt: started } : conversation);
@@ -525,7 +534,11 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
       if (!scopeEpoch.current.isCurrent(scope)) return;
       setActiveValidationRun(run);
       setBatchCompletedCount(run.completed_count + run.failed_count);
-      setConversations((current) => current.map((conversation) => conversation.id === validationConversationId ? { ...conversation, entries: conversation.entries.map((entry) => entry.validationItemId && run.items.some((item) => item.id === entry.validationItemId && ["pending", "running"].includes(item.status)) ? { ...entry, answer: t("projectChatRetryQueued"), loading: true, error: undefined } : entry) } : conversation));
+      const itemsByInput = validationItemsByInput(run.items);  // CHG-520 VAL520-001: retried items have new ids
+      setConversations((current) => current.map((conversation) => conversation.id === validationConversationId ? { ...conversation, entries: conversation.entries.map((entry) => {
+        const item = entry.validationItemId ? itemsByInput.get(entry.validationItemId) : undefined;
+        return item && ["pending", "running"].includes(item.status) ? { ...entry, answer: t("projectChatRetryQueued"), loading: true, error: undefined } : entry;
+      }) } : conversation));
     } catch (error) {
       if (scopeEpoch.current.isCurrent(scope) && discardRevokedScope(error)) return;
       if (scopeEpoch.current.isCurrent(scope)) setUploadError(retrievalErrorMessage(error, t, format));
@@ -608,7 +621,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         <form aria-busy={queryBusy} className="chat-composer" onSubmit={submit}><label htmlFor="project-chat-question">{t("askQuestion")}</label><div><textarea disabled={!canContinue || queryBusy} id="project-chat-question" onChange={(event) => setQuestion(event.target.value)} onKeyDown={submitOnEnter} placeholder={t("projectChatQuestionPlaceholder")} rows={2} value={question} /><button aria-label={queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")} className="action-button" disabled={!canContinue || !question.trim() || !scopeIds.length || scopeDirty || queryBusy || retrievalValues.invalid} type="submit"><Send size={16} /> {queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")}</button></div>{scopeDirty ? <FeedbackMessage tone="warning">{t("projectChatScopeChangedWarning")}</FeedbackMessage> : null}</form>
       </div>
     </section>
-    {uploadOpen ? <ProjectChatBatchUploadDialog activeValidationRun={activeValidationRun} batchCompletedCount={batchCompletedCount} canRetryFailedValidation={canRetryFailedValidation} confirmBatchUpload={confirmBatchUpload} downloadQuestionTemplate={downloadQuestionTemplate} dropUploadFile={dropUploadFile} retryFailedValidationItems={retryFailedValidationItems} scopeIds={scopeIds} selectUploadFile={selectUploadFile} setUploadDragging={setUploadDragging} setUploadOpen={setUploadOpen} uploadDragging={uploadDragging} uploadError={uploadError} uploadFileName={uploadFileName} uploadQuestions={uploadQuestions} validationFinished={validationFinished} /> : null}
+    {uploadOpen ? <ProjectChatBatchUploadDialog activeValidationRun={activeValidationRun} batchCompletedCount={batchCompletedCount} canRetryFailedValidation={canRetryFailedValidation} confirmBatchUpload={confirmBatchUpload} downloadQuestionTemplate={downloadQuestionTemplate} dropUploadFile={dropUploadFile} retrievalInvalid={retrievalValues.invalid} retryFailedValidationItems={retryFailedValidationItems} scopeIds={scopeIds} selectUploadFile={selectUploadFile} setUploadDragging={setUploadDragging} setUploadOpen={setUploadOpen} uploadDragging={uploadDragging} uploadError={uploadError} uploadFileName={uploadFileName} uploadQuestions={uploadQuestions} validationFinished={validationFinished} /> : null}
     {revisionEntryId !== null ? <Modal onEscape={() => setRevisionEntryId(null)} aria-labelledby="project-chat-revision-title" className="modal-panel chat-small-modal"><div className="modal-header"><div><p className="eyebrow">{t("answerNeedsRevision")}</p><h2 id="project-chat-revision-title">{t("revisionSuggestion")}</h2></div><button aria-label={t("close")} className="icon-button" onClick={() => setRevisionEntryId(null)} type="button"><X size={18} /></button></div><form className="revision-suggestion-form" onSubmit={(event) => { event.preventDefault(); if (!revisionText.trim() || !access.canEvaluate) return; const target = entries.find((entry) => entry.id === revisionEntryId); if (target) void persistFeedback(target, "revision"); }}><textarea aria-label={t("revisionSuggestion")} onChange={(event) => setRevisionText(event.target.value)} placeholder={t("revisionPlaceholder")} required value={revisionText} /><div className="modal-actions"><button className="action-button secondary" onClick={() => setRevisionEntryId(null)} type="button">{t("cancel")}</button><button className="action-button" disabled={!revisionText.trim()} type="submit">{t("saveSuggestion")}</button></div></form></Modal> : null}
     {deleteTargetId ? <Modal onEscape={() => { if (!deleteBusy) setDeleteTargetId(null); }} aria-labelledby="project-chat-delete-title" className="modal-panel chat-small-modal"><div className="modal-header"><div><p className="eyebrow">{t("projectChatDeleteConversationEyebrow")}</p><h2 id="project-chat-delete-title">{t("projectChatDeleteConversationTitle")}</h2></div><button aria-label={t("close")} className="icon-button" disabled={deleteBusy} onClick={() => setDeleteTargetId(null)} type="button"><X size={18} /></button></div><div className="delete-confirmation-body"><Trash2 size={22} /><p>{t("projectChatDeleteConversationHelp")}</p>{deleteError ? <FeedbackField>{localize(deleteError)}</FeedbackField> : null}</div><div className="modal-actions"><button className="action-button secondary" disabled={deleteBusy} onClick={() => setDeleteTargetId(null)} type="button">{t("cancel")}</button><button className="action-button danger" disabled={deleteBusy} onClick={() => { void confirmDeleteConversation(); }} type="button"><Trash2 size={16} /> {deleteBusy ? t("projectChatDeletingConversation") : t("projectChatConfirmDeleteConversation")}</button></div></Modal> : null}
     </>

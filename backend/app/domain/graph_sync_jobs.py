@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db.models import Chunk, Document, DocumentVersion, GraphSyncJob, OutboxEvent, Project, ProjectOwner
 from app.domain.notifications import emit_notification_event, resolve_business_notifications
 from app.services.audit import add_audit
@@ -146,7 +146,7 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
             session.rollback()
             return
         failed.status = "failed"
-        failed.error_code = getattr(exc, "code", "graph_sync_failed")
+        failed.error_code = error_code(exc, "graph_sync_failed")
         failed.error_message = _SAFE_FAILURE_MESSAGE
         failed.completed_at = datetime.now(UTC)
         failed.claim_token = None

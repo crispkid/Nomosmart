@@ -14,7 +14,7 @@ import urllib.request
 
 from app.api.schemas import ProjectChatCitation
 from app.core.config import get_settings
-from app.core.errors import AppError
+from app.core.errors import AppError, error_code
 from app.db.models import AIModel, ActiveVersionManifest, Chunk, ChunkReference, Document, DocumentVersion, EmbeddingProfile, Project
 from app.domain.ai_provider import generate_rag_answer
 from app.domain.chat_citations import chunk_display_markdown
@@ -376,7 +376,7 @@ def _search_sub_questions(session: Session, project_id: UUID, profile_versions: 
                 taken.add(chunk.id)
             tuning.record_step(f"subquestion_{number}", candidates=len(pool), selected=len(chosen))
         except Exception as exc:  # noqa: BLE001 - SUBQ450-003: one sub-question never fails the answer
-            logger.warning("subquestion_search_failed", extra={"project_id": str(project_id), "error_code": getattr(exc, "code", type(exc).__name__)})
+            logger.warning("subquestion_search_failed", extra={"project_id": str(project_id), "error_code": error_code(exc, type(exc).__name__)})
     return added
 
 
