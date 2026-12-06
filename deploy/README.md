@@ -129,6 +129,7 @@ behavior unchanged from earlier versions. Set them in `deploy/docker/nomosmart.e
 | `NOMOSMART_CELERY_LONG_TASK_SOFT_TIME_LIMIT_SECONDS` | 0 (no limit) | Set only after measuring the longest OCR, directory sync, validation and graph sync runs |
 | `NOMOSMART_CELERY_VISIBILITY_TIMEOUT_SECONDS` | 3600 | Larger than the longest late-acknowledged task, or Redis redelivers it |
 | `FRONTEND_MEM_LIMIT` / `BACKEND_MEM_LIMIT` / `WORKER_MEM_LIMIT` / `BEAT_MEM_LIMIT` (Compose) | 1g / 2g / 4g / 512m | Raise the worker limit for large OCR documents |
+| `NOMOSMART_TAGGING_MAX_CONCURRENCY` | 1 | Tagging Model calls one document's auto-tag step sends at once (1–16). Calls at once across the deployment are worker replicas × `CELERY_WORKER_CONCURRENCY` (Helm `worker.concurrency`, default 2) × this value; for example 1 replica, 2 documents and 4 give up to 8. Raise it only within the Tagging Model provider's rate limit; a single-GPU local model may not get faster |
 
 Compose application services drop all Linux capabilities and set
 `no-new-privileges`; the backend-image services keep only CHOWN, FOWNER, SETUID,

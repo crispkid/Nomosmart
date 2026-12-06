@@ -14,6 +14,8 @@ image digests and known limitations.
 
 ### Added
 
+- Setting `NOMOSMART_TAGGING_MAX_CONCURRENCY` (1–16, default 1): the processing auto-tag step can send several
+  Tagging Model calls at once. With the default it asks one at a time as before; tag results are the same either way.
 - API: `GET /projects/{project_id}/chat/validation-runs/{run_id}?view=progress` returns the run's state
   and each question's id and status without the answers, and
   `GET /projects/{project_id}/chat/validation-runs/{run_id}/items?item_ids=…` returns up to 50 chosen
