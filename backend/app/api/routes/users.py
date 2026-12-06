@@ -68,9 +68,11 @@ def list_users(
                 .distinct()
         )
     else:
-        # CHG-535 AUTHFIX535-004 (Q2 A): administrators who bind identities or add project members pick people too.
-        if not any(has_system_permission(context.grants, area, action) for area, action in (
-                (SYSTEM_IDENTITY, PermissionAction.EDIT), (SYSTEM_PROJECT_SETTINGS, PermissionAction.EDIT))):
+        # Administrators who bind identities or add project members pick people too (CHG-535 Q2 A). The area must be
+        # viewable as well as editable, because view gates entry and reads (CHG-539 PEOPLESEARCH539-001).
+        if not any(has_system_permission(context.grants, area, PermissionAction.VIEW)
+                   and has_system_permission(context.grants, area, PermissionAction.EDIT)
+                   for area in (SYSTEM_IDENTITY, SYSTEM_PROJECT_SETTINGS)):
             require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
         statement = select(User)
     if q and q.strip():
