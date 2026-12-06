@@ -13,7 +13,8 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings, get_settings
-from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_client, verify_tls_setting
+from app.integrations.provider_http import (ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_client, provider_retry,
+                                            retry_policy_for, verify_tls_setting)
 from app.core.errors import AppError
 from app.domain.model_credentials import MODEL_CREDENTIAL_ERRORS, resolve_model_credential
 from app.db.models import AIModel, Chunk, DocumentVersion, EmbeddingBuild, EmbeddingBuildVector, EmbeddingProfile, Project
@@ -120,7 +121,7 @@ def _embed_reconciliation_chunks(session, project, version, model, chunks, texts
                     status="failed" if failed else "success", chunk_count=request.size,
                     vector_count=None if failed else request.size, error_code=code if failed else None,
                     attempted=attempted if failed else True, token_usage=request.usage or (None if failed else {}),
-                    latency_ms=request.latency_ms)
+                    latency_ms=request.latency_ms, attempt_number=request.attempts)
         except AppError as usage_error:
             phase, code = "usage_unconfirmed", usage_error.code
         session.rollback()
@@ -132,7 +133,7 @@ def _embed_reconciliation_chunks(session, project, version, model, chunks, texts
         for index, request in enumerate(requests):
             record_reconciliation_embedding_usage(**usage_scope, event_id=embedding_request_event_id(event_id, index),
                 status="success", chunk_count=request.size, vector_count=request.size, token_usage=request.usage,
-                latency_ms=request.latency_ms)
+                latency_ms=request.latency_ms, attempt_number=request.attempts)
     except AppError as exc:
         session.rollback()
         if finish_embedding_attempt(session, version_id, attempt, "usage_unconfirmed", error_code=exc.code):
@@ -582,6 +583,7 @@ class EmbeddingRequest:
     usage: dict[str, Any] = field(default_factory=dict)
     latency_ms: int = 0
     error_code: str | None = None
+    attempts: int = 1  # CHG-529 RLRETRY529-005: requests sent, retries included
 
     @property
     def size(self) -> int:
@@ -613,14 +615,17 @@ def request_embeddings(model: AIModel, settings: Settings, texts: list[str], *, 
     error is raised, so the caller records one usage event per request (EMB517-002). Returns the
     vectors and the usage of all requests."""
     vectors: list[list[float]] = []
+    policy = retry_policy_for(model, settings, "embedding_build")  # CHG-529 RLRETRY529-004: builds retry, queries do not
     for index, (start, end) in enumerate(slices if slices is not None else embedding_request_slices(texts, counter)):
         request = EmbeddingRequest(start, end)
         requests.append(request)
         started = perf_counter()
         response: Any = None
+        sent = None
         try:
-            response = _post_openai_embeddings(model, settings, texts[start:end],
-                                               before_dispatch=before_dispatch if index == 0 else None)
+            with provider_retry(policy) as sent:
+                response = _post_openai_embeddings(model, settings, texts[start:end],
+                                                   before_dispatch=before_dispatch if index == 0 else None)
             values = _openai_embedding_vectors(response)
             if len(values) != end - start:
                 raise AppError("embedding_result_count_mismatch", "Embedding vector count does not match inputs", status_code=502)
@@ -631,6 +636,7 @@ def request_embeddings(model: AIModel, settings: Settings, texts: list[str], *, 
             raise
         finally:
             request.latency_ms = max(0, int((perf_counter() - started) * 1000))
+            request.attempts = max(1, sent.attempts if sent else 1)
             if isinstance(response, dict) and isinstance(response.get("usage"), dict):
                 request.usage = dict(response["usage"])
         vectors.extend(values)
@@ -665,7 +671,7 @@ def record_build_requests(session: Session, model: AIModel, requests: list[Embed
         record_model_usage(session, model=model, usage_purpose=usage_purpose, source_channel=source_channel,
                            status="failed" if failed else "success", error_code=request.error_code,
                            token_usage=None if failed else {**(base_usage or {}), **request.usage},
-                           latency_ms=request.latency_ms, project_id=project_id, document_id=document_id,
+                           latency_ms=request.latency_ms, attempt_number=request.attempts, project_id=project_id, document_id=document_id,
                            document_version_id=version_id, chunk_count=request.size,
                            vector_count=None if failed else request.size, metadata={**(metadata or {}), **details} or None)
 

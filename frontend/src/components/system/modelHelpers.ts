@@ -74,6 +74,25 @@ export function containsSecretConfigKey(value: unknown): boolean {
   });
 }
 
+// CHG-529 RLRETRY529-002: model types with their own retry settings, and each field's allowed range.
+export const RETRY_MODEL_TYPES: ReadonlySet<string> = new Set(["Tagging", "OCR", "Embedding"]);
+export const RETRY_FIELDS: ReadonlyArray<readonly ["retry_max_attempts" | "retry_max_wait_seconds", number, number, TranslationKey]> = [
+  ["retry_max_attempts", 0, 10, "systemModelRetryAttemptsRange"],
+  ["retry_max_wait_seconds", 1, 120, "systemModelRetryWaitRange"],
+];
+
+/** CHG-529 RLRETRY529-002: this model's own retry settings from the form; blank uses the system setting. */
+export function applyRetryFields(config: Record<string, unknown>, formData: FormData, modelType: string): void {
+  for (const [key, low, high, message] of RETRY_FIELDS) {
+    delete config[key];
+    const value = RETRY_MODEL_TYPES.has(modelType) ? String(formData.get(key) ?? "").trim() : "";
+    if (!value) continue;
+    const number = Number(value);
+    if (!Number.isInteger(number) || number < low || number > high) throw new UiValidationError(message);
+    config[key] = number;
+  }
+}
+
 export function modelConfigValue(model: ModelRow | undefined, key: string, fallback = "") {
   const value = model?.raw?.config?.[key];
   return typeof value === "string" || typeof value === "number" || typeof value === "boolean" ? String(value) : fallback;

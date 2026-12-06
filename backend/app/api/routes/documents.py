@@ -25,6 +25,7 @@ from app.domain.tag_store import get_or_create_project_tag
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_capabilities
 from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, DocumentVersionSummary, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
+from app.core.config import get_settings
 from app.core.cursor import decode_cursor, encode_cursor
 from app.core.errors import AppError
 from app.domain.queued_extraction import cancel_queued_extractions, hidden_cancelled_run
@@ -58,6 +59,7 @@ from app.domain.reference_events import create_source_reference_events
 from app.domain.review_publish import resolve_review_route, submit_review
 from app.domain.submission_evidence import build_submission_evidence
 from app.domain.system_prompts import resolve_system_prompt
+from app.integrations.provider_http import provider_retry, retry_policy_for
 from app.integrations.s3_storage import S3ObjectStorage
 from app.security.context import IdentityContext, get_identity_context
 from app.security.project_roles import has_project_operation, require_project_operation
@@ -2107,13 +2109,17 @@ def _llm_tags(
              "document_id": document_id, "document_version_id": version_id, "actor_user_id": actor_user_id, "correlation_id": correlation_id,
              "metadata": {"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"}}
     started = perf_counter()
-    try:
-        result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, system_prompt=prompt, allow_empty=allow_empty)
-    except AppError as exc:
-        record_model_usage(session, **usage, status="failed", error_code=exc.code, latency_ms=max(0, int((perf_counter() - started) * 1000)))
-        session.commit()
-        raise
-    return result, {**usage, "status": "success", "token_usage": result.token_usage, "latency_ms": max(0, int((perf_counter() - started) * 1000))}
+    # CHG-529 RLRETRY529-004 / D529-06: the auto-tag buttons retry with the same settings as background tagging.
+    with provider_retry(retry_policy_for(model, get_settings(), usage_purpose)) as sent:
+        try:
+            result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, system_prompt=prompt, allow_empty=allow_empty)
+        except AppError as exc:
+            record_model_usage(session, **usage, status="failed", error_code=exc.code, attempt_number=max(1, sent.attempts),
+                               latency_ms=max(0, int((perf_counter() - started) * 1000)))
+            session.commit()
+            raise
+    return result, {**usage, "status": "success", "token_usage": result.token_usage, "attempt_number": max(1, sent.attempts),
+                    "latency_ms": max(0, int((perf_counter() - started) * 1000))}
 
 
 def _locked_after_model_call(session: Session, usage: dict, check):

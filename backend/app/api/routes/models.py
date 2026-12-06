@@ -16,6 +16,7 @@ from app.db.session import get_db
 from app.domain.connection_evidence import ai_model_connection_fingerprint, invalidate_model_connection_evidence
 from app.domain.connection_probes import probe_ai_model
 from app.domain.model_usage import record_model_usage, validate_pricing_config
+from app.integrations.provider_http import validate_retry_config
 from app.domain.reranking import RERANK_PROTOCOLS, RERANK_PROVIDERS
 from app.security.context import IdentityContext, get_identity_context
 from app.security.permissions import (
@@ -383,6 +384,9 @@ def _normalized_config(
 ) -> dict[str, object]:
     normalized = dict(config or {})
     _reject_secret_like_config(normalized)
+    if (field := validate_retry_config(model_type, normalized)) is not None:  # CHG-529 RLRETRY529-002
+        raise AppError("model_config_invalid", "Retry settings must be whole numbers in range, and only Tagging, OCR and Embedding models have them",
+                       status_code=422, details={"field": field})
     for candidate in (endpoint, normalized.get("base_url"), normalized.get("endpoint")):
         if candidate:
             _validate_model_endpoint(str(candidate))

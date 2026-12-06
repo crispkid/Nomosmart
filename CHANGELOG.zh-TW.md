@@ -13,6 +13,9 @@
 
 ### 新增
 
+- 設定 `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS`（0–10，預設 0）與 `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS`（1–120，預設 30）：
+  貼標、向量建置與 OCR 在供應商回 429、503 或 529 時可以等待後重送（OCR 只在 429 時）。貼標、OCR 與向量模型可以各自設定，
+  模型的設定優先。對話不變。預設值不會重試。
 - 設定 `NOMOSMART_TAGGING_MAX_CONCURRENCY`（1–16，預設 1）：處理流程的自動貼標步驟可以同時送出多個貼標模型請求。
   預設值照舊一次問一個；不論設定多少，標籤結果都相同。
 - API：`GET /projects/{project_id}/chat/validation-runs/{run_id}?view=progress` 回傳執行狀態與每題的 id、狀態

@@ -137,6 +137,10 @@ class Settings(MigrationProbeSettings):
     model_usage_write_timeout_seconds: int = Field(default=10, ge=1, le=60, validation_alias="NOMOSMART_MODEL_USAGE_WRITE_TIMEOUT_SECONDS")
     # CHG-528 TAGPAR528-001: simultaneous Tagging model calls of one pipeline auto-tag step; 1 asks one at a time.
     tagging_max_concurrency: int = Field(default=1, ge=1, le=16, validation_alias="NOMOSMART_TAGGING_MAX_CONCURRENCY")
+    # CHG-529 RLRETRY529-001: retries after 429/503/529 for Tagging, Embedding build and OCR calls; 0 = never retry.
+    # A model's config `retry_max_attempts` / `retry_max_wait_seconds` takes precedence (RLRETRY529-002).
+    provider_retry_max_attempts: int = Field(default=0, ge=0, le=10, validation_alias="NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS")
+    provider_retry_max_wait_seconds: int = Field(default=30, ge=1, le=120, validation_alias="NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS")
     db_pool_size: int = Field(default=10, ge=1, le=200, validation_alias="NOMOSMART_DB_POOL_SIZE")
     db_max_overflow: int = Field(default=20, ge=0, le=400, validation_alias="NOMOSMART_DB_MAX_OVERFLOW")
     db_pool_timeout_seconds: int = Field(default=30, ge=1, le=600, validation_alias="NOMOSMART_DB_POOL_TIMEOUT_SECONDS")
