@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.api.blocking import run_blocking
 from app.api.routes.serving import (
     _active_retrieval_manifest_query,
     _generate_citation_bound_answer,
@@ -610,7 +611,13 @@ def _create_public_log(
     return log
 
 
-async def _persist_stream_success(
+async def _persist_stream_success(*args, **kwargs) -> None:
+    # CHG-527 ASYNCDB527-001: the database work runs in the thread pool, not on the event loop; it finishes even if
+    # the waiting request is cancelled (D527-02).
+    await run_blocking(_write_stream_success, *args, **kwargs)
+
+
+def _write_stream_success(
     log_id: UUID,
     operation_id: UUID,
     client_id: UUID,
@@ -657,7 +664,11 @@ async def _persist_stream_success(
         session.commit()
 
 
-async def _persist_stream_terminal(
+async def _persist_stream_terminal(*args, **kwargs) -> None:
+    await run_blocking(_write_stream_terminal, *args, **kwargs)  # CHG-527 ASYNCDB527-001
+
+
+def _write_stream_terminal(
     log_id: UUID,
     operation_id: UUID,
     client_id: UUID,

@@ -295,6 +295,15 @@ def record_model_usage(
     return event
 
 
+
+def record_model_usage_events(session: Session, events: list[dict[str, Any]]) -> list[AIModelUsageEvent]:
+    """CHG-527 TAGBATCH527-001: record_model_usage for several calls with one flush (the inserts are batched)."""
+    built = [_build_model_usage_event(**event) for event in events]
+    session.add_all(built)
+    session.flush()
+    return built
+
+
 def _build_model_usage_event(
     *,
     model: AIModel,

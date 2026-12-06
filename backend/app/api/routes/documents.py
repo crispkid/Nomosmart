@@ -1556,9 +1556,14 @@ def auto_tag_chunk(project_id: UUID, document_id: UUID, version_id: UUID, chunk_
     project = _get_scoped_project(session, project_id, context)
     _require_tag_edit_permission(session, project.id, context)
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
-    _ensure_tag_mutable(session, project, version, "knowledge.chunk_tag.auto")
+    _ensure_tag_mutable(session, project, version, "knowledge.chunk_tag.auto", lock=False)
     chunk = _get_active_chunk(session, project.id, document.id, version.id, chunk_id)
-    result = _llm_tags(session, project, chunk.content, payload.max_tags, allow_empty=True, usage_purpose="chunk_auto_tag", actor_user_id=context.user_id, document_id=document.id, version_id=version.id, chunk_id=chunk.id, correlation_id=getattr(request.state, "request_id", None))
+    # CHG-527 TAGLOCK527-001: no transaction or row lock while the Tagging model answers; lock and check again after.
+    result, usage = _llm_tags(session, project, chunk.content, payload.max_tags, allow_empty=True, usage_purpose="chunk_auto_tag", actor_user_id=context.user_id, document_id=document.id, version_id=version.id, chunk_id=chunk.id, correlation_id=getattr(request.state, "request_id", None))
+    chunk = _locked_after_model_call(session, usage, lambda: (
+        _ensure_tag_mutable(session, project, version, "knowledge.chunk_tag.auto"),
+        _get_active_chunk(session, project.id, document.id, version.id, chunk.id))[1])  # an edit replaces the chunk: 404
+    record_model_usage(session, **usage)
     _delete_rule_chunk_tags(session, chunk.id)
     for tag_text in _result_tags(result):
         _attach_chunk_tag(session, project.id, chunk.id, tag_text, "llm", context.user_id, _tag_metadata(result))
@@ -1594,10 +1599,19 @@ def auto_tag_document(project_id: UUID, document_id: UUID, version_id: UUID, pay
     project = _get_scoped_project(session, project_id, context)
     _require_tag_edit_permission(session, project.id, context)
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
-    _ensure_tag_mutable(session, project, version, "knowledge.document_tag.auto")
-    chunks = _active_chunks(session, project.id, document.id, version.id)
-    text = "\n\n".join(chunk.content for chunk in chunks)[:12000]
-    result = _llm_tags(session, project, text, payload.max_tags, usage_purpose="document_auto_tag", actor_user_id=context.user_id, document_id=document.id, version_id=version.id, correlation_id=getattr(request.state, "request_id", None))
+    _ensure_tag_mutable(session, project, version, "knowledge.document_tag.auto", lock=False)
+    text = _document_tag_text(session, project.id, document.id, version.id)
+    ask = lambda source, end_transaction: _llm_tags(session, project, source, payload.max_tags, usage_purpose="document_auto_tag", actor_user_id=context.user_id, document_id=document.id, version_id=version.id, correlation_id=getattr(request.state, "request_id", None), end_transaction=end_transaction)  # noqa: E731
+    # CHG-527 TAGLOCK527-001: no transaction or row lock while the Tagging model answers; lock and check again after.
+    result, usage = ask(text, True)
+    current = _locked_after_model_call(session, usage, lambda: (
+        _ensure_tag_mutable(session, project, version, "knowledge.document_tag.auto"),
+        _document_tag_text(session, project.id, document.id, version.id))[1])
+    if current != text:
+        # D527-03: the text changed while the model answered; ask again as before, holding the lock.
+        record_model_usage(session, **usage)
+        result, usage = ask(current, False)
+    record_model_usage(session, **usage)
     _delete_rule_document_tags(session, version.id)
     for tag_text in _result_tags(result):
         _attach_document_tag(session, project.id, version.id, tag_text, "llm", context.user_id, _tag_metadata(result))
@@ -2032,15 +2046,17 @@ def _normalize_tag_text(tag_text: str) -> str:
     return normalized[:80]
 
 
-def _ensure_tag_mutable(session: Session, project: Project, version: DocumentVersion, action: str) -> None:
+def _ensure_tag_mutable(session: Session, project: Project, version: DocumentVersion, action: str, *, lock: bool = True) -> None:
     # Same lock order as formal graph synchronization; close publish/tag races.
-    current = session.scalar(select(Project).where(Project.id == project.id).with_for_update().execution_options(populate_existing=True))
+    # CHG-527: lock=False makes the same checks without locking, before a Tagging model call.
+    locked = (lambda query: query.with_for_update()) if lock else (lambda query: query)
+    current = session.scalar(locked(select(Project).where(Project.id == project.id)).execution_options(populate_existing=True))
     if current is None or current.status != "active":
         raise AppError("project_archived", "Archived projects cannot edit tags", status_code=409)
-    document = session.scalar(select(Document).where(Document.id == version.document_id).with_for_update().execution_options(populate_existing=True))
+    document = session.scalar(locked(select(Document).where(Document.id == version.document_id)).execution_options(populate_existing=True))
     if document is None or document.project_id != project.id or document.is_deleted:
         raise AppError("document_not_found", "Document was not found", status_code=404)
-    session.refresh(version, with_for_update=True)
+    session.refresh(version, with_for_update=lock or None)
     _ensure_not_review_locked(version, action)
     if version.published_at is not None or version.status in {"active", "inactive"}:
         raise AppError("published_tag_revision_required", "Published tags require a new reviewed version", status_code=409)
@@ -2125,47 +2141,48 @@ def _llm_tags(
     version_id: UUID,
     chunk_id: UUID | None = None,
     correlation_id: str | None = None,
-):
+    end_transaction: bool = True,
+) -> tuple[object, dict]:
+    """Ask the Tagging model. Returns the result and the success usage record for the caller to add once it holds its locks
+    (CHG-527 D527-04: adding it earlier would take row locks in another order than graph synchronization)."""
     from app.domain.extraction_pipeline import resolve_tagging_model
     model = resolve_tagging_model(session, project)  # CHG-510 TAGM510-003
     prompt = resolve_system_prompt(session, model=model, model_type="Tagging", project_id=project.id)
+    if end_transaction:
+        session.commit()  # CHG-527 TAGLOCK527-001: only reads so far; hold nothing while the model answers
+    usage = {"model": model, "usage_purpose": usage_purpose, "source_channel": "knowledge_detail", "project_id": project.id,
+             "document_id": document_id, "document_version_id": version_id, "actor_user_id": actor_user_id, "correlation_id": correlation_id,
+             "metadata": {"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"}}
     started = perf_counter()
     try:
         result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, system_prompt=prompt, allow_empty=allow_empty)
     except AppError as exc:
-        record_model_usage(
-            session,
-            model=model,
-            usage_purpose=usage_purpose,
-            source_channel="knowledge_detail",
-            status="failed",
-            error_code=exc.code,
-            latency_ms=max(0, int((perf_counter() - started) * 1000)),
-            project_id=project.id,
-            document_id=document_id,
-            document_version_id=version_id,
-            actor_user_id=actor_user_id,
-            correlation_id=correlation_id,
-            metadata={"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"},
-        )
+        record_model_usage(session, **usage, status="failed", error_code=exc.code, latency_ms=max(0, int((perf_counter() - started) * 1000)))
         session.commit()
         raise
-    record_model_usage(
-        session,
-        model=model,
-        usage_purpose=usage_purpose,
-        source_channel="knowledge_detail",
-        status="success",
-        token_usage=result.token_usage,
-        latency_ms=max(0, int((perf_counter() - started) * 1000)),
-        project_id=project.id,
-        document_id=document_id,
-        document_version_id=version_id,
-        actor_user_id=actor_user_id,
-        correlation_id=correlation_id,
-        metadata={"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"},
+    return result, {**usage, "status": "success", "token_usage": result.token_usage, "latency_ms": max(0, int((perf_counter() - started) * 1000))}
+
+
+def _locked_after_model_call(session: Session, usage: dict, check):
+    """CHG-527 TAGLOCK527-001: lock and check again once the model answered; a refused request still records the call."""
+    try:
+        return check()
+    except AppError:
+        session.rollback()
+        record_model_usage(session, **usage)
+        session.commit()
+        raise
+
+
+def _document_tag_text(session: Session, project_id: UUID, document_id: UUID, version_id: UUID) -> str:
+    """The text sent for document auto tagging, read fresh from the database (CHG-527 D527-03 compares it)."""
+    chunks = session.scalars(
+        select(Chunk)
+        .where(Chunk.project_id == project_id, Chunk.document_id == document_id, Chunk.document_version_id == version_id, Chunk.status == "active")
+        .order_by(Chunk.chunk_index, Chunk.created_at)
+        .execution_options(populate_existing=True)
     )
-    return result
+    return "\n\n".join(chunk.content for chunk in chunks)[:12000]
 
 
 def _result_tags(result) -> list[str]:

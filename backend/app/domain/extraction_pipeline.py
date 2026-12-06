@@ -17,7 +17,7 @@ from uuid import UUID, uuid4, uuid5
 
 from sqlalchemy import delete, desc, select
 from sqlalchemy.orm import Session
-from app.domain.tag_store import get_or_create_project_tag
+from app.domain.tag_store import get_or_create_project_tag, get_or_create_project_tags
 
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
@@ -37,7 +37,7 @@ from app.domain.embeddings import (
     openai_embeddings_url as _openai_embeddings_url,
     resolve_index_retrieval_text,
 )
-from app.domain.model_usage import record_model_usage
+from app.domain.model_usage import record_model_usage, record_model_usage_events
 from app.domain.markdown_structure import MarkdownStructureParser, mark_repeated_boilerplate, repeated_page_boilerplate
 from app.domain.uploads import require_extractable_source, is_http_data_strategy
 from app.domain.ocr_native import NativePDFOCRAdapter
@@ -1501,72 +1501,77 @@ def _apply_llm_tags(
     if not document_source:
         raise AppError("tagging_text_required", "Text is required for auto tagging", status_code=422)
 
-    version.llm_model_id = model.id
-    _delete_rule_tag_links(session, version, chunks)
     actor_user_id = pipeline.triggered_by
     from app.domain.station_reuse import tag_input_digest, tag_receipt_matches
     document_receipt = {"model_id": str(model.id), "config_version": model.config_version, "prompt_sha256": prompt.content_hash,
                         "input_sha256": tag_input_digest(document_source)}
     kept_document_tags = [tag.name for tag in session.scalars(select(Tag).join(DocumentVersionTag, DocumentVersionTag.tag_id == Tag.id).where(
         DocumentVersionTag.document_version_id == version.id, DocumentVersionTag.source == "llm"))]
-    if (version.chunk_strategy or {}).get("document_tag_receipt") == document_receipt and kept_document_tags:
-        # CHG-442 STAGE442-009/010: the document text is unchanged; keep its tags without a model call.
-        document_tags = kept_document_tags
-    else:
-        document_result = _generate_pipeline_tags(
-            session=session,
-            settings=settings,
-            model=model,
-            prompt=prompt,
-            text=document_source,
-            max_tags=8,
-            allow_empty=False,
-            usage_purpose="document_auto_tag",
-            project=project,
-            version=version,
-            pipeline=pipeline,
-        )
-        document_tags = _result_tags(document_result)
-        document_metadata = _tag_metadata(document_result, model=model, pipeline=pipeline, scope="document")
-        session.execute(delete(DocumentVersionTag).where(DocumentVersionTag.document_version_id == version.id, DocumentVersionTag.source == "llm"))
-        for tag_text in document_tags:
-            _attach_document_tag(session, project.id, version.id, tag_text, source="llm", actor_user_id=actor_user_id, metadata=document_metadata)
-        version.chunk_strategy = {**(version.chunk_strategy or {}), "document_tag_receipt": document_receipt}
+    step_id = session.scalar(select(PipelineRunStep.id).where(PipelineRunStep.run_id == pipeline.id, PipelineRunStep.step_name == "auto_tag"))
+    usage: list[dict[str, object]] = []
 
+    def ask(text: str, *, max_tags: int, allow_empty: bool, usage_purpose: str, chunk_id: UUID | None = None) -> AIProviderResult:
+        return _ask_pipeline_tagging_model(settings=settings, model=model, prompt=prompt, text=text, max_tags=max_tags, allow_empty=allow_empty,
+                                            usage_purpose=usage_purpose, project=project, version=version, pipeline=pipeline, step_id=step_id,
+                                            usage=usage, chunk_id=chunk_id)
+
+    # CHG-527 TAGLOCK527-002: every Tagging model call comes first and writes nothing, so no row lock is held while a model
+    # answers; everything is then written at once (TAGBATCH527-001). A failed call still writes what finished (D527-05).
+    document: dict[str, object] | None = None
+    called_chunks: list[tuple[Chunk, dict[str, object], list[str]]] = []
     chunk_results: list[dict[str, object]] = []
-    chunk_tag_count = 0
     reused_tag_chunks = 0
-    for chunk in chunks:
-        chunk_text = (chunk.retrieval_text or chunk.markdown_content or chunk.content or "").strip()
-        if tag_receipt_matches(chunk, model=model, prompt=prompt, text=chunk_text):
-            # Unchanged chunk (same input, model and prompt): its tags, manual ones included, stay as they are.
-            reused_tag_chunks += 1
-            chunk_results.append({"chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "reused": True})
-            continue
-        chunk_result = _generate_pipeline_tags(
-            session=session,
-            settings=settings,
-            model=model,
-            prompt=prompt,
-            text=chunk_text,
-            max_tags=5,
-            allow_empty=True,
-            usage_purpose="chunk_auto_tag",
-            project=project,
-            version=version,
-            pipeline=pipeline,
-            chunk_id=chunk.id,
-        )
-        chunk_tags = _result_tags(chunk_result, allow_empty=True)
-        chunk_metadata = _tag_metadata(chunk_result, model=model, pipeline=pipeline, scope="chunk", chunk_id=chunk.id)
-        chunk_metadata["tag_input_sha256"] = hashlib.sha256(chunk_text.encode()).hexdigest()
-        chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"tag_receipt":{
-            "model_id":str(model.id),"config_version":model.config_version,"prompt_sha256":prompt.content_hash,
-            "input_sha256":chunk_metadata["tag_input_sha256"]}}
-        for tag_text in chunk_tags:
-            _attach_chunk_tag(session, project.id, chunk.id, tag_text, source="llm", actor_user_id=actor_user_id, metadata=chunk_metadata)
-        chunk_tag_count += len(chunk_tags)
-        chunk_results.append({"chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "tags": chunk_tags})
+    failure: AppError | None = None
+    try:
+        if (version.chunk_strategy or {}).get("document_tag_receipt") == document_receipt and kept_document_tags:
+            # CHG-442 STAGE442-009/010: the document text is unchanged; keep its tags without a model call.
+            document_tags = kept_document_tags
+        else:
+            document_result = ask(document_source, max_tags=8, allow_empty=False, usage_purpose="document_auto_tag")
+            document_tags = _result_tags(document_result)
+            document = {"tags": document_tags, "metadata": _tag_metadata(document_result, model=model, pipeline=pipeline, scope="document")}
+        for chunk in chunks:
+            chunk_text = (chunk.retrieval_text or chunk.markdown_content or chunk.content or "").strip()
+            if tag_receipt_matches(chunk, model=model, prompt=prompt, text=chunk_text):
+                # Unchanged chunk (same input, model and prompt): its tags, manual ones included, stay as they are.
+                reused_tag_chunks += 1
+                chunk_results.append({"chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "reused": True})
+                continue
+            chunk_result = ask(chunk_text, max_tags=5, allow_empty=True, usage_purpose="chunk_auto_tag", chunk_id=chunk.id)
+            chunk_tags = _result_tags(chunk_result, allow_empty=True)
+            chunk_metadata = _tag_metadata(chunk_result, model=model, pipeline=pipeline, scope="chunk", chunk_id=chunk.id)
+            chunk_metadata["tag_input_sha256"] = hashlib.sha256(chunk_text.encode()).hexdigest()
+            called_chunks.append((chunk, chunk_metadata, chunk_tags))
+            chunk_results.append({"chunk_id": str(chunk.id), "chunk_index": chunk.chunk_index, "tags": chunk_tags})
+    except AppError as exc:
+        failure = exc
+
+    version.llm_model_id = model.id
+    _delete_rule_tag_links(session, version, chunks)
+    if usage:
+        record_model_usage_events(session, usage)
+    tags = get_or_create_project_tags(session, project.id, [_normalize_tag_text(name) for name in
+                                      [*(document["tags"] if document else []), *(name for _c, _m, names in called_chunks for name in names)]])
+    if document is not None:
+        session.execute(delete(DocumentVersionTag).where(DocumentVersionTag.document_version_id == version.id, DocumentVersionTag.source == "llm"))
+        links = {link.tag_id: link for link in session.scalars(select(DocumentVersionTag).where(DocumentVersionTag.document_version_id == version.id))}
+        for tag_text in document["tags"]:
+            tag_id = tags[_normalize_tag_text(tag_text)].id
+            _link_llm_tag(session, links, tag_id, lambda tag_id=tag_id: DocumentVersionTag(document_version_id=version.id, tag_id=tag_id),
+                          metadata=document["metadata"], actor_user_id=actor_user_id)
+        version.chunk_strategy = {**(version.chunk_strategy or {}), "document_tag_receipt": document_receipt}
+    if called_chunks:
+        links = {(link.chunk_id, link.tag_id): link for link in session.scalars(select(ChunkTag).where(ChunkTag.chunk_id.in_([c.id for c, _m, _n in called_chunks])))}
+        for chunk, chunk_metadata, chunk_tags in called_chunks:
+            chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"tag_receipt":{
+                "model_id":str(model.id),"config_version":model.config_version,"prompt_sha256":prompt.content_hash,
+                "input_sha256":chunk_metadata["tag_input_sha256"]}}
+            for tag_text in chunk_tags:
+                tag_id = tags[_normalize_tag_text(tag_text)].id
+                _link_llm_tag(session, links, (chunk.id, tag_id), lambda chunk_id=chunk.id, tag_id=tag_id: ChunkTag(chunk_id=chunk_id, tag_id=tag_id),
+                              metadata=chunk_metadata, actor_user_id=actor_user_id)
+    if failure is not None:
+        raise failure
 
     return {
         "adapter_source": "live-chat-llm-tagger",
@@ -1575,9 +1580,54 @@ def _apply_llm_tags(
         "document_tags": document_tags,
         "chunk_tags": chunk_results,
         "document_tag_count": len(document_tags),
-        "chunk_tag_count": chunk_tag_count,
+        "chunk_tag_count": sum(len(names) for _c, _m, names in called_chunks),
         "reused_tag_chunks": reused_tag_chunks,
     }
+
+
+def _link_llm_tag(session: Session, links: dict, key, make, *, metadata: dict[str, object], actor_user_id: UUID | None) -> None:
+    """Same rule as _attach_chunk_tag/_attach_document_tag for an `llm` tag, against links read in one query."""
+    link = links.get(key)
+    if link is None:
+        link = make()
+        link.source, link.confidence_score, link.metadata_, link.created_by, link.created_at = "llm", None, metadata, actor_user_id, datetime.now(UTC)
+        session.add(link)
+        links[key] = link
+        return
+    if link.source == "manual":
+        return
+    link.source, link.confidence_score, link.metadata_, link.created_by = "llm", None, metadata, actor_user_id
+
+
+def _ask_pipeline_tagging_model(
+    *,
+    settings: Settings,
+    model: AIModel,
+    prompt,
+    text: str,
+    max_tags: int,
+    allow_empty: bool,
+    usage_purpose: str,
+    project: Project,
+    version: DocumentVersion,
+    pipeline: PipelineRun,
+    step_id: UUID | None,
+    usage: list[dict[str, object]],
+    chunk_id: UUID | None = None,
+) -> AIProviderResult:
+    """One Tagging model call. Its usage record is appended to `usage` for the caller to write later (CHG-527)."""
+    record = {"model": model, "usage_purpose": usage_purpose, "source_channel": "pipeline", "project_id": project.id,
+              "document_id": version.document_id, "document_version_id": version.id, "pipeline_run_id": pipeline.id,
+              "pipeline_step_id": step_id, "actor_user_id": pipeline.triggered_by,
+              "metadata": {"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"}}
+    started = perf_counter()
+    try:
+        result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, settings=settings, system_prompt=prompt, allow_empty=allow_empty)
+    except AppError as exc:
+        usage.append({**record, "status": "failed", "error_code": exc.code, "latency_ms": max(0, int((perf_counter() - started) * 1000))})
+        raise
+    usage.append({**record, "status": "success", "token_usage": result.token_usage, "latency_ms": max(0, int((perf_counter() - started) * 1000))})
+    return result
 
 
 def _generate_pipeline_tags(
