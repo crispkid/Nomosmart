@@ -12,6 +12,140 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.6.2]
+
+Database migration target: **075** (new migration V075). Read the 0.6.2 notes in [UPGRADING.md](UPGRADING.md)
+for the migration, the removed settings and Helm values, and the deployment changes.
+
+### Added
+
+- API: `GET /api/v1/ready/serving` checks the same services as `GET /api/v1/ready` except the Worker heartbeat and
+  answers 200 or 503 in the same format. The Helm Backend readiness probe uses it, so the API keeps serving while a
+  Worker is stuck. `GET /api/v1/ready` is unchanged.
+- Answer citations in the chat test, submissions, approvals, conversation history and validation items carry
+  `document_title`, the document's current name, and the citation preview shows it instead of the document ID.
+  Citations of the external `/v1/responses` and the public question API are unchanged.
+- API: `GET /api/v1/users` (system scope) accepts `directory_source_id` to search the people of one directory source,
+  and `GET /api/v1/approvals/my-submissions` accepts `latest_only` to return only each document's latest submission.
+- Approval and publishing notifications name the document and version, for example "Employee handbook" v1.2 is
+  waiting for manager approval. Their `action_payload` adds `document_title` and `version_label`; existing keys are
+  unchanged, and older notifications read "A document version …".
+- Helm values `neo4j.heap.initialSize` / `neo4j.heap.maxSize` (default 512m) and `postgresql.operator.podLabels`.
+
+### Changed
+
+- NomoSmart pages can no longer be shown inside another site's frame (`frame-ancestors 'none'`,
+  `X-Frame-Options: DENY`), and browsers use the content type each response declares (`nosniff`).
+- Sign-in limits (normal and emergency sign-in) count attempts per account name, up to
+  `AUTH_LOGIN_ATTEMPTS_PER_MINUTE`, and no longer per source address or for the whole site. When one account name
+  reaches the limit, other account names sign in as usual.
+- People search in System Management is open to members with People view, or with both view and edit of the
+  Identity or Project settings area. Only People view shows roles. A failed search in project settings now says
+  the search failed instead of showing that nobody was found.
+- Users whose account has no access are taken to `/access-denied`, which shows only "You do not have access" and
+  "Contact your system administrator." It no longer shows the account name or any buttons; after access is
+  granted, reloading the page opens the home page.
+- The validation run list (`GET /projects/{project_id}/chat/validation-runs`) returns each run's state and
+  `scenario_summary` with an empty `items`; questions are read from `/items`. Reading another member's validation
+  run through the project routes answers 404 `validation_run_not_found` unless the caller is the project Owner.
+- Every failed emergency sign-in is recorded in the audit log as `auth.emergency.failed`.
+- Streaming answers, connection tests and PDF recognition use the deployment's proxy settings (`HTTP_PROXY`,
+  `HTTPS_PROXY`, `NO_PROXY`), like non-streamed model calls.
+- Server-side frontend requests always reach the Backend through `BACKEND_INTERNAL_API_BASE_URL` (default
+  `http://127.0.0.1:8000/api/v1`). Compose and Helm already set it.
+- Responses kept for `Idempotency-Key` replays are stored encrypted with the application key. A replay returns the
+  same status and body as before; records written before the upgrade replay until they expire (24 hours by default).
+- Migration V075 adds lookup indexes for chunks, embedding vectors, approval tasks, review records, data sync runs,
+  model usage and tags, and removes a duplicate embedding vector index. Query results are unchanged.
+- Deployment initialization (`bootstrap ensure`) creates unique constraints on the `id` of knowledge graph nodes and
+  indexes on `project_id` and `document_version_id`. A node type that already has duplicate ids gets a plain index,
+  and its `graph_schema` output lists up to 20 of them; no node is changed. A failure in this step does not stop the
+  deployment.
+- The emergency account is named `nomosmart-emergency` in Compose, the application default and the installation
+  package. The installation handoff no longer prints a temporary emergency password.
+- Images: the Backend image carries precompiled Python bytecode, so processes start without compiling. System
+  packages come from a fixed-date Ubuntu snapshot (Backend) and the updated Node Alpine base image (Frontend).
+- The Worker probe in Compose and Helm reads a heartbeat file the Worker updates about every 2 seconds
+  (`python3 -m app.worker_heartbeat --max-age 60`) instead of starting a Celery client. The Compose Backend health
+  check calls `/api/v1/ready` with Python.
+- Readiness checks reuse their PostgreSQL and Neo4j connections, and each external check stops after 2 seconds,
+  within the Helm probe timeout. With standalone Redis the readiness detail reads `standalone_ready` or
+  `standalone_not_ready`.
+- Helm: bundled PostgreSQL connections verify the server certificate (`sslmode=verify-full`) also without the
+  operator. Deployments with HPA leave `replicas` to the autoscaler; `persistence.enabled=false` gives OpenSearch
+  and Neo4j an `emptyDir`; the main ServiceAccount no longer mounts a token automatically; every init container has
+  resources; the Frontend Pod waits for the Backend with the Frontend image.
+- Helm: installing directly with Helm names the deployment record `<release>-<appVersion>`, so a configuration-only
+  `helm upgrade` keeps it. Redis HA replicas use the current Secret password after every restart. The backup bucket
+  Job uses the backup endpoint, CA and bucket with external RustFS or S3. The CloudNativePG NetworkPolicy uses
+  `postgresql.operator.namespace` and `postgresql.operator.podLabels`. `helm install` and `helm upgrade` show the
+  installation notes.
+- Document content updates, archive previews, chunk deletion, "Mark all read", the API key list, knowledge graph
+  checks, LDAP/AD snapshots and permission checks read data in fewer queries. OpenSearch and S3 connections are
+  reused, and archive cleanup deletes S3 objects in batches of up to 1,000. Results are unchanged.
+- The home page reads returned submissions in one request. The import page updates only running flows, the chat
+  test and graph views load when opened, background browser tabs stop polling until they are shown again, and pages
+  load only the current language.
+- Interface: buttons, links and inputs are at least 44 px high on screens up to 768 px; text is at least 12 px;
+  icons, corner radii, panels and destructive buttons follow one style. English text uses sentence case and the
+  singular for one item, with English punctuation. Chinese text uses one set of terms for approvals, project owners
+  and the chat test.
+- Approval lists, approval details and the home page name the document, project, version and submitter instead of
+  ID prefixes, and show "Document name not available" or "Name not available" when a value is missing.
+- The submit page shows separately that it is loading, that loading failed, why the version cannot be submitted
+  yet, or that it can be submitted. Statuses, processing steps, document sources and report alert types show their
+  names instead of API codes.
+
+### Removed
+
+- Settings `AUTH_INGRESS_ATTEMPTS_PER_MINUTE`, `OIDC_JWKS_URL` and `OIDC_AUDIENCE`, which only the removed former
+  JWT check and site-wide sign-in limit read. Existing files that still set them keep working.
+- Helm values that no template read: `*.persistence.retain`, `postgresql.external.port`,
+  `frontend.env.NEXT_PUBLIC_APP_ORIGIN` and `frontend.env.FRONTEND_APP_ORIGIN` (both come from
+  `global.publicOrigin`), `postgresql.operator.deploymentName`, `postgresql.cluster.minSyncReplicas` and
+  `maxSyncReplicas`, `bootstrap.breakGlassPasswordKey`, `opensearch.cluster.shardReplicas`, `auth.serviceUsername`
+  and `auth.servicePasswordSecretKey` of OpenSearch and Neo4j, and `ingress.adminAnnotations`. Values files that
+  still set them keep working.
+- `curl` and `libpq5` from the Backend image, and the `openssl` command from the Frontend image.
+
+### Fixed
+
+- After saving a role, member, mapping, model, prompt, API key or identity settings in System Management, the page
+  no longer reports that it could not refresh when a newer read of the same area replaced the refresh.
+- Opening a project page without access shows only the permission message, without project tabs, statistics,
+  "Start chat" or document errors.
+- Reports: every manual Query reloads the approval statistics, also with unchanged filters; the header shows
+  loading only while a query runs and says when the report cannot be shown. The model usage filter lists every model
+  type, ratio trends show percentages, dates and times follow the interface language and time zone, and on screens
+  up to 640 px tables scroll to every column.
+- Approval details (`GET /approvals/{id}`) fill the project name, document title, version and submitter name and
+  email, like the approval list.
+- LDAP/AD group sync skips group members outside the sync scope, such as computers, contacts or filtered groups,
+  instead of stopping with `directory_nested_group_missing`.
+- `POST /api/v1/system/project-settings/batch` saves the other projects when one project fails with a database
+  error; that project is reported as `project_settings_write_failed`.
+- Revoking an API key that is already revoked returns its current state and keeps the first revocation's time,
+  person and reason.
+- Assigning a member to a project role template while the template is being deleted waits for the deletion, so no
+  member points to a deleted template.
+- "Sync now" is shown only to members who may sync; data service sync progress continues until the sync ends and
+  shows read errors; identity sync on the Users page shows its result.
+- Adding several members at once keeps only the members that failed, with their reasons, and a retry no longer
+  sends members already added.
+- The one-time API key window closes only with its close button and reports when copying fails. The archive
+  confirmation shows only the selected project's figures.
+- Approval detail CSV exports include the suggested changes, a localized citation header and dates with times.
+- Saving tags that fails keeps the input. Invalid data service headers JSON is refused before sending, and clearing
+  "Verify TLS certificate" for S3 sends false.
+- After creating a project, "Add project" keeps the default OCR model. The prompt "Saved" message stays until the
+  next edit. A failed graph node expansion shows an error. The reference panel shows loading after a version switch.
+- Restoring a session draft keeps empty number fields empty. Original file downloads work in Safari.
+- Download CSV and rating in the document chat test show an error when they fail.
+- A new model's API key field explains that it is optional and that a secret reference can be used instead.
+- On screens up to 640 px, dialog footer buttons wrap and show their full text. The version update file picker is
+  reached through its visible "Choose update file" button.
+- The API guide now says that the fixed reply when no sources are found follows the language of the question.
+
 ## [0.6.1]
 
 Database migration target: **074** (no new migrations). Read the 0.6.1 notes in [UPGRADING.md](UPGRADING.md)

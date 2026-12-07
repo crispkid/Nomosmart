@@ -36,6 +36,7 @@
 
 | 版本 | 移轉目標 | Checksum（Flyway） | 新增的移轉 |
 | --- | --- | --- | --- |
+| 0.6.2 | 075 | `-676671939` | V075 |
 | 0.6.1 | 074 | `211231438` | 無 |
 | 0.6.0 | 074 | `211231438` | V071–V074 |
 | 0.5.2 | 070 | `135363118` | 無 |
@@ -57,9 +58,41 @@
 
 ### 升級到 0.6.2（從 0.6.1）
 
+- 執行一個移轉 V075：新增查詢索引並移除一個重複的索引。`MIGRATION_REQUIRED_VERSION` 設為 `075`、
+  `MIGRATION_REQUIRED_CHECKSUM` 設為 `-676671939`（安裝包內的 Compose 範本與 Helm values 已帶入）。V075 以
+  `CREATE INDEX CONCURRENTLY` 建立每個索引：執行期間照常可以寫入，大型資料庫的移轉時間會比較久。中途中斷時，重新執行會換掉沒有完成的索引。
+- **自行執行 Flyway 的部署**必須加上 `-postgresql.transactional.lock=false`，否則移轉會一直等待。Compose 的 migration 服務與
+  Helm 的 migration Job 已經帶入。
+- **版本回復。** V075 執行後，要回到 0.6.1 必須還原升級前的資料庫副本，並搭配 0.6.1 的映像與設定。請在升級前先備好這份副本。
 - **緊急帳號名稱。** Compose、應用程式預設與安裝包統一使用緊急帳號名稱 `nomosmart-emergency`（Compose 先前為
   `emergency-admin`）。原本依賴舊預設、想沿用舊名稱的 Compose 部署，請在 `deploy/docker/nomosmart.env` 設定
   `AUTH_EMERGENCY_USERNAME=emergency-admin`。安裝交接訊息不再顯示緊急帳號的臨時密碼；緊急帳號仍只能透過部署 CLI 啟用。
+- **沒有作用的設定。** `AUTH_INGRESS_ATTEMPTS_PER_MINUTE`、`OIDC_JWKS_URL`、`OIDC_AUDIENCE` 已不再讀取，可以從
+  `nomosmart.env` 與 Helm values 覆寫檔刪除；留著也沒有影響。登入次數限制改依帳號名稱計算，上限為 `AUTH_LOGIN_ATTEMPTS_PER_MINUTE`。
+- **沒有作用的 Helm values。** `*.persistence.retain`、`postgresql.external.port`、`frontend.env.NEXT_PUBLIC_APP_ORIGIN`、
+  `frontend.env.FRONTEND_APP_ORIGIN`、`postgresql.operator.deploymentName`、`postgresql.cluster.minSyncReplicas`、
+  `postgresql.cluster.maxSyncReplicas`、`bootstrap.breakGlassPasswordKey`、`opensearch.cluster.shardReplicas`、OpenSearch 與 Neo4j 的
+  `auth.serviceUsername` 與 `auth.servicePasswordSecretKey`，以及 `ingress.adminAnnotations` 已從 chart 移除。仍設定這些值的
+  values 檔照常可用，可以刪除。前端網址一律由 `global.publicOrigin` 決定。
+- **不能被其他網站嵌入。** NomoSmart 頁面不能再被其他網站以 frame（`iframe`）嵌入，請改用連結開啟 NomoSmart。
+- **Helm 內建 PostgreSQL。** 不使用 CloudNativePG operator 時，應用程式與 migration Job 現在會驗證資料庫伺服器憑證
+  （`sslmode=verify-full`）。自備於 `postgresql.tls.secretName` 的憑證必須包含 Service 主機名稱 `<fullname>-postgresql`，升級前請先確認。
+- **映像。** 後端映像不再包含 `curl`，前端映像不再包含 `openssl` 指令。在容器內呼叫它們的自訂探針或腳本需要修改，例如在後端容器改用 `python3`。
+- **探針。** Helm 後端的就緒探針改用 `GET /api/v1/ready/serving`，不含 Worker 心跳，Worker 卡住時 API 照常服務。
+  `GET /api/v1/ready` 不變，仍包含 Worker。Compose 與 Helm 的 Worker 探針改讀心跳檔（`python3 -m app.worker_heartbeat --max-age 60`）；
+  Helm 的 Worker 為此在 `/tmp` 掛載 `emptyDir`。
+- **Helm。** 開啟 HPA 時，後端與前端 Deployment 不再設定 `replicas`。`persistence.enabled=false` 時，OpenSearch 與 Neo4j 使用
+  `emptyDir`、不建立 PVC。直接以 Helm 安裝時，部署紀錄名稱由 `<release>-<revision>` 改為 `<release>-<appVersion>`；透過安裝工具的部署不變。
+  `neo4j.heap.initialSize` 與 `neo4j.heap.maxSize` 預設 512m，請維持在 Neo4j 的記憶體上限之內。
+- **知識圖譜約束。** `bootstrap ensure` 會為知識圖譜節點建立唯一約束與索引。某類節點已有重複 id 時，改建一般索引，並在 stderr 的
+  `graph_schema` 輸出列出最多 20 個重複 id。處理完這些節點後，下一次 `bootstrap ensure` 會建立唯一約束。這一步失敗不會擋住部署。
+- **人員搜尋。** 「系統管理」的人員搜尋需要「人員」檢視權限，或同時有「身分」或「專案設定」區塊的檢視與編輯權限。有「人員」檢視權限的角色照舊可以搜尋；
+  有「身分」或「專案設定」檢視與編輯權限的角色，現在也能在綁定身分或新增專案成員時搜尋。
+- **API。** 新增 `GET /api/v1/ready/serving`。驗證執行列表每筆的 `items` 為空，題目改由 `/items` 讀取。透過專案路由讀取別人的驗證執行，
+  除非呼叫者是專案負責人，否則回 404（原本為 403）。內部引用新增 `document_title`，通知新增 `document_title` 與 `version_label`；
+  `GET /api/v1/users` 與 `GET /api/v1/approvals/my-submissions` 新增選填參數 `directory_source_id` 與 `latest_only`。對外 API 回應不變。
+- 升級前寫入的 `Idempotency-Key` 重播紀錄會照常重播，直到到期（預設 24 小時）。既有資料、登入工作階段與 API 金鑰都可繼續使用。
+- 以 `--purpose signed-release` 驗證安裝包，把映像標籤改為 0.6.2，重新啟動 Frontend、Backend、Worker 與 Beat。
 
 ### 升級到 0.6.1（從 0.6.0）
 

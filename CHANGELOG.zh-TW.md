@@ -11,6 +11,99 @@
 
 ## [未發佈]
 
+## [0.6.2]
+
+資料庫移轉目標：**075**（新增移轉 V075）。移轉、已移除的設定與 Helm values，以及部署上的變更，請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.2 說明。
+
+### 新增
+
+- API：`GET /api/v1/ready/serving` 檢查的服務與 `GET /api/v1/ready` 相同，但不含 Worker 心跳；回應格式相同，回 200 或 503。
+  Helm 後端的就緒探針改用它，Worker 卡住時 API 照常服務。`GET /api/v1/ready` 不變。
+- 問答測試、送簽核、簽核、對話紀錄與驗證題目的回答引用多帶 `document_title`（文件目前的名稱），引用預覽改顯示文件名稱，不再顯示文件 ID。
+  對外 `/v1/responses` 與公開問答 API 的引用不變。
+- API：`GET /api/v1/users`（system scope）新增 `directory_source_id`，可只搜尋單一目錄來源的人員；
+  `GET /api/v1/approvals/my-submissions` 新增 `latest_only`，只回每份文件最新的一筆送簽核。
+- 簽核與發布通知以文件名稱與版本描述，例如「「員工手冊」v1.2 等待主管簽核。」。通知的 `action_payload` 新增 `document_title` 與
+  `version_label`，既有鍵不變；較早的通知顯示「一份文件版本……」。
+- Helm values `neo4j.heap.initialSize`／`neo4j.heap.maxSize`（預設 512m）與 `postgresql.operator.podLabels`。
+
+### 變更
+
+- NomoSmart 頁面不能再被其他網站以 frame 嵌入（`frame-ancestors 'none'`、`X-Frame-Options: DENY`），瀏覽器一律依回應宣告的內容類型處理（`nosniff`）。
+- 登入次數限制（一般登入與緊急登入）依帳號名稱計算，上限為 `AUTH_LOGIN_ATTEMPTS_PER_MINUTE`，不再依來源位址或全站總量計算。
+  某個帳號名稱達到上限時，其他帳號名稱照常登入。
+- 「系統管理」的人員搜尋開放給有「人員」檢視權限，或同時有「身分」或「專案設定」區塊檢視與編輯權限的成員；只有「人員」檢視權限能看到角色。
+  專案設定的人員搜尋失敗時，會顯示搜尋失敗，不再顯示成找不到人。
+- 沒有任何權限的帳號會被導向 `/access-denied`，畫面只顯示「您沒有權限」與「請聯絡系統管理員。」，不再顯示帳號名稱與任何按鈕；
+  取得權限後重新整理頁面即進入首頁。
+- 驗證執行列表（`GET /projects/{project_id}/chat/validation-runs`）每筆只帶執行狀態與 `scenario_summary`，`items` 為空；題目改由 `/items` 讀取。
+  透過專案路由讀取別人的驗證執行，除非呼叫者是專案負責人，否則回 404 `validation_run_not_found`。
+- 每一次緊急登入失敗都會寫入稽核紀錄 `auth.emergency.failed`。
+- 串流回答、連線測試與 PDF 文件辨識改用部署環境的 proxy 設定（`HTTP_PROXY`、`HTTPS_PROXY`、`NO_PROXY`），與非串流的模型呼叫一致。
+- 前端伺服器端呼叫後端一律使用 `BACKEND_INTERNAL_API_BASE_URL`（預設 `http://127.0.0.1:8000/api/v1`）。Compose 與 Helm 原本就有設定。
+- 供 `Idempotency-Key` 重播保存的回應改以應用程式金鑰加密保存。重播回傳的狀態碼與內容照舊；升級前寫入的紀錄照常重播，直到到期
+  （預設 24 小時）。
+- 移轉 V075 為切片、向量、簽核任務、審核紀錄、資料同步紀錄、模型用量與標籤新增查詢索引，並移除一個重複的向量索引。查詢結果不變。
+- 部署初始化（`bootstrap ensure`）為知識圖譜節點的 `id` 建立唯一約束，並為 `project_id` 與 `document_version_id` 建立索引。
+  某類節點已有重複 id 時只建立一般索引，並在 `graph_schema` 輸出列出最多 20 個重複 id；不會修改任何節點。這一步失敗不會擋住部署。
+- 緊急帳號在 Compose、應用程式預設與安裝包統一命名為 `nomosmart-emergency`。安裝交接訊息不再顯示緊急帳號的臨時密碼。
+- 映像：後端映像內含預先編譯的 Python bytecode，程序啟動時不再編譯。系統套件改由固定日期的 Ubuntu 快照（後端）與更新後的
+  Node Alpine 基礎映像（前端）提供。
+- Compose 與 Helm 的 Worker 探針改讀 Worker 約每 2 秒更新一次的心跳檔（`python3 -m app.worker_heartbeat --max-age 60`），
+  不再啟動 Celery 用戶端。Compose 後端健康檢查改用 Python 呼叫 `/api/v1/ready`。
+- 就緒檢查重用 PostgreSQL 與 Neo4j 連線，每項外部檢查最多 2 秒，在 Helm 探針逾時之內。Redis 獨立模式時，就緒細節顯示
+  `standalone_ready` 或 `standalone_not_ready`。
+- Helm：內建 PostgreSQL 不使用 operator 時，連線同樣會驗證伺服器憑證（`sslmode=verify-full`）。開啟 HPA 的 Deployment 交由自動擴縮決定
+  `replicas`；`persistence.enabled=false` 時 OpenSearch 與 Neo4j 使用 `emptyDir`；主 ServiceAccount 不再自動掛載 token；
+  每個 init container 都有 resources；前端 Pod 改用前端映像等待後端。
+- Helm：直接以 Helm 安裝時，部署紀錄名稱為 `<release>-<appVersion>`，只改設定的 `helm upgrade` 會沿用。Redis HA replica 每次重啟都使用
+  Secret 目前的密碼。外部 RustFS 或 S3 時，備份 bucket Job 使用備份端點、CA 與 bucket。CloudNativePG 的 NetworkPolicy 使用
+  `postgresql.operator.namespace` 與 `postgresql.operator.podLabels`。`helm install` 與 `helm upgrade` 會顯示安裝說明。
+- 文件內容更新、封存預覽、刪除切片、「全部已讀」、API 金鑰列表、知識圖譜檢查、LDAP／AD 快照與權限檢查讀取資料的查詢次數變少。
+  OpenSearch 與 S3 連線會重用，封存清理以每批最多 1,000 個的方式刪除 S3 物件。結果不變。
+- 首頁以一次請求讀取被退回的送簽核。匯入頁只更新執行中的流程；問答測試與圖譜畫面在打開時才載入；瀏覽器分頁在背景時停止輪詢，
+  回到前景再恢復；頁面只載入目前語系的文字。
+- 介面：寬度 768 px 以下時，按鈕、連結與輸入框至少 44 px 高；文字至少 12 px；圖示、圓角、面板與破壞性按鈕採用一致的樣式。
+  英文介面使用句首大寫、數量為 1 時用單數，並使用英文標點。中文介面統一使用送簽核、簽核、專案負責人與問答測試等用語。
+- 簽核清單、簽核詳情與首頁以文件、專案、版本與送簽核人的名稱辨識，不再以 ID 前八碼代替；缺少時顯示「無法取得文件名稱」或「無法取得姓名」。
+- 送簽核頁分開顯示讀取中、讀取失敗、目前還不能送簽核的每個原因，以及可以送出。狀態、處理步驟、文件來源與報表告警類型顯示名稱，
+  不再顯示 API 代碼。
+
+### 移除
+
+- 設定 `AUTH_INGRESS_ATTEMPTS_PER_MINUTE`、`OIDC_JWKS_URL`、`OIDC_AUDIENCE`，只有已移除的舊 JWT 檢查與全站登入次數限制會讀取。
+  仍設定這些變數的既有檔案照常可用。
+- 沒有任何 template 讀取的 Helm values：`*.persistence.retain`、`postgresql.external.port`、
+  `frontend.env.NEXT_PUBLIC_APP_ORIGIN` 與 `frontend.env.FRONTEND_APP_ORIGIN`（兩者都由 `global.publicOrigin` 決定）、
+  `postgresql.operator.deploymentName`、`postgresql.cluster.minSyncReplicas` 與 `maxSyncReplicas`、`bootstrap.breakGlassPasswordKey`、
+  `opensearch.cluster.shardReplicas`、OpenSearch 與 Neo4j 的 `auth.serviceUsername` 與 `auth.servicePasswordSecretKey`，以及
+  `ingress.adminAnnotations`。仍設定這些值的 values 檔照常可用。
+- 後端映像中的 `curl` 與 `libpq5`，以及前端映像中的 `openssl` 指令。
+
+### 修正
+
+- 在「系統管理」儲存角色、成員、對應、模型、提示詞、API 金鑰或身分設定後，若重新讀取被同一區塊較新的讀取取代，畫面不再顯示無法重新整理。
+- 開啟沒有權限的專案頁時，只顯示權限不足的訊息，不再顯示專案分頁、統計、「開始問答」或文件讀取錯誤。
+- 報表：每次手動「查詢」都會重新讀取簽核統計（條件相同也一樣）；頁首只在查詢進行中顯示載入中，無法顯示時會說明。模型使用的類型篩選列出
+  所有模型類型，比例類趨勢以百分比顯示，日期時間依介面語言與時區顯示，寬度 640 px 以下的表格可以捲動看到每一欄。
+- 簽核詳情（`GET /approvals/{id}`）和簽核清單一樣，填入專案名稱、文件標題、版本與送簽核人的姓名與 email。
+- LDAP／AD 群組同步會略過不在同步範圍內的群組成員（例如電腦、聯絡人或被篩選排除的群組），不再因 `directory_nested_group_missing` 停止。
+- `POST /api/v1/system/project-settings/batch` 中某個專案遇到資料庫錯誤時，其他專案照常儲存；該專案回報 `project_settings_write_failed`。
+- 再次撤銷已撤銷的 API 金鑰時，回傳目前狀態，保留第一次撤銷的時間、撤銷人與原因。
+- 專案角色範本正在刪除時指派成員，會等刪除完成，成員不會指向已刪除的範本。
+- 「立即同步」只顯示給可以同步的成員；資料服務同步進度會持續更新到同步結束，讀取錯誤會顯示；使用者頁的身分同步會顯示結果。
+- 一次加入多位成員時，只留下失敗的成員與原因，重試不再重送已加入的人。
+- 一次性 API 金鑰視窗只能用關閉按鈕關閉，複製失敗時會顯示訊息。封存確認只顯示所選專案的數字。
+- 簽核詳情的 CSV 匯出包含修正建議、依語系顯示的引用欄標題，以及含日期的時間。
+- 標籤儲存失敗時保留輸入內容。資料服務的 Headers JSON 格式錯誤時不會送出；取消勾選 S3 的「驗證 TLS 憑證」會送出 false。
+- 建立專案後再按「新增專案」，OCR 模型維持預設值。提示詞「已儲存」提示保留到下次編輯。圖譜節點展開失敗時顯示錯誤。
+  參考面板切換版本後顯示載入中。
+- 還原工作階段草稿時，空白的數字欄位維持空白。原始檔案下載在 Safari 也能使用。
+- 文件問答測試的「下載 CSV」與評分失敗時會顯示錯誤。
+- 新增模型時，API key 欄位說明為選填，也可以改用機密參照。
+- 寬度 640 px 以下時，視窗底部按鈕可換行並完整顯示文字。版本更新改由可見的「選擇更新檔案」按鈕選擇檔案。
+- API 說明頁寫明：找不到依據時的固定回覆依問題的語言而定。
+
 ## [0.6.1]
 
 資料庫移轉目標：**074**（沒有新的移轉）。已移除的設定與新的選用設定請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.1 說明。

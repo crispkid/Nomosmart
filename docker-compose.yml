@@ -201,7 +201,7 @@ services:
     restart: unless-stopped
 
   frontend:
-    image: ${FRONTEND_IMAGE:-nomosmart/frontend:0.6.1}
+    image: ${FRONTEND_IMAGE:-nomosmart/frontend:0.6.2}
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
     mem_limit: ${FRONTEND_MEM_LIMIT:-1g}
@@ -240,7 +240,7 @@ services:
 
   backend:
     <<: *nonroot_runtime
-    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
+    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.2}
     mem_limit: ${BACKEND_MEM_LIMIT:-2g}
     build: *backend_build
     env_file: *nomosmart_env_file
@@ -287,7 +287,7 @@ services:
 
   celery-worker:
     <<: *nonroot_runtime
-    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
+    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.2}
     mem_limit: ${WORKER_MEM_LIMIT:-4g}
     build: *backend_build
     env_file: *nomosmart_env_file
@@ -315,7 +315,7 @@ services:
 
   celery-beat:
     <<: *nonroot_runtime
-    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
+    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.2}
     mem_limit: ${BEAT_MEM_LIMIT:-512m}
     build: *backend_build
     env_file: *nomosmart_env_file
@@ -371,7 +371,7 @@ services:
 
   deployment-bootstrap:
     <<: *nonroot_runtime
-    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
+    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.2}
     build: *backend_build
     env_file: *nomosmart_env_file
     environment:
@@ -410,7 +410,7 @@ services:
   deployment-finalize:
     <<: *nonroot_runtime
     profiles: ["finalize"]
-    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
+    image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.2}
     build: *backend_build
     env_file: *nomosmart_env_file
     environment:
