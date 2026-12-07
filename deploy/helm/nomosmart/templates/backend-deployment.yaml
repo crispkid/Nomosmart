@@ -11,7 +11,7 @@ metadata:
     {{- include "nomosmart.labels" . | nindent 4 }}
     app.kubernetes.io/component: backend
 spec:
-  replicas: {{ .Values.replicaCount.backend }}
+  {{- include "nomosmart.deploymentReplicas" (dict "root" . "component" "backend") | nindent 2 }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -26,11 +26,7 @@ spec:
       labels:
         {{- include "nomosmart.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: backend
-      annotations:
-        nomosmart.io/deployment-release: {{ printf "%s-%d" .Release.Name .Release.Revision | quote }}
-      {{- with .Values.podAnnotations }}
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.appPodAnnotations" . | nindent 6 }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.highAvailability.terminationGracePeriodSeconds }}
       serviceAccountName: {{ include "nomosmart.serviceAccountName" . }}
@@ -43,16 +39,13 @@ spec:
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: backend
-          image: "{{ .Values.image.backend.repository }}:{{ .Values.image.backend.tag }}"
-          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
+          {{- include "nomosmart.backendImage" . | nindent 10 }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           ports:
             - name: http
               containerPort: 8000
-          envFrom:
-            - configMapRef:
-                name: {{ include "nomosmart.fullname" . }}-config
+          {{- include "nomosmart.configEnvFrom" . | nindent 10 }}
           env:
             {{- include "nomosmart.runtimeSecretEnv" . | nindent 12 }}
           volumeMounts:

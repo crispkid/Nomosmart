@@ -20,10 +20,6 @@
 {{- if and .Values.ingress.enabled $enabled -}}true{{- else -}}false{{- end -}}
 {{- end -}}
 
-{{- define "nomosmart.componentName" -}}
-{{- printf "%s-%s" (include "nomosmart.fullname" .root) .component | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
 {{/* Per-file settings are authoritative; the finite transport envelope is separate.
 No values.yaml default for documentUpload: explicit null must fail schema validation,
 and older --reuse-values releases must derive the same effective default. */}}
@@ -93,10 +89,6 @@ and older --reuse-values releases must derive the same effective default. */}}
 {{- end -}}
 {{- end -}}
 {{- toJson $values -}}
-{{- end -}}
-
-{{- define "nomosmart.runtimeSecretName" -}}
-{{- include "nomosmart.secretName" . -}}
 {{- end -}}
 
 {{- define "nomosmart.fullname" -}}
@@ -244,4 +236,62 @@ dnsConfig:
     - {name: ndots, value: "1"}
     - {name: use-vc}
 {{- end }}
+{{- end -}}
+
+
+{{/* CHG-537 B6: the backend image reference shared by every backend-image container. */}}
+{{- define "nomosmart.backendImage" -}}
+image: "{{ .Values.image.backend.repository }}:{{ .Values.image.backend.tag }}"
+imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
+{{- end -}}
+
+{{/* CHG-537 B6: non-sensitive settings for application containers. */}}
+{{- define "nomosmart.configEnvFrom" -}}
+envFrom:
+  - configMapRef:
+      name: {{ include "nomosmart.fullname" . }}-config
+{{- end -}}
+
+{{/* CHG-537 B6: application Pod annotations; the release annotation rolls Pods on every upgrade. */}}
+{{- define "nomosmart.appPodAnnotations" -}}
+annotations:
+  nomosmart.io/deployment-release: {{ printf "%s-%d" .Release.Name .Release.Revision | quote }}
+{{- with .Values.podAnnotations }}
+  {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end -}}
+
+{{/* CHG-537 HELM537-009 (E68): init containers use the bounded Job resources, so a namespace
+ResourceQuota without a LimitRange can still admit the Pod. The requests stay below every main
+container's requests, so scheduling is unchanged. */}}
+{{- define "nomosmart.initContainerResources" -}}
+resources:
+  {{- toYaml .Values.jobs.resources | nindent 2 }}
+{{- end -}}
+
+{{/* CHG-537 HELM537-002 (E61): with an HPA the Deployment leaves replicas to the autoscaler;
+otherwise every upgrade would first scale back to replicaCount. */}}
+{{- define "nomosmart.deploymentReplicas" -}}
+{{- $autoscaling := index (.root.Values.autoscaling | default dict) .component | default dict -}}
+{{- if not $autoscaling.enabled }}
+replicas: {{ index .root.Values.replicaCount .component }}
+{{- end }}
+{{- end -}}
+
+{{/* CHG-537 HELM537-001 (E10): bootstrap evidence identifies the release name and application
+version, not the Helm revision, so a configuration-only `helm upgrade` (finalize, operational)
+keeps finding the evidence the application-stage bootstrap Job wrote. A new application version
+goes through the application stage (migration and bootstrap Jobs), which writes its evidence.
+The installer sets bootstrap.evidenceRelease explicitly and is unchanged. */}}
+{{- define "nomosmart.bootstrapEvidenceRelease" -}}
+{{- if .Values.bootstrap.evidenceRelease -}}
+{{- .Values.bootstrap.evidenceRelease -}}
+{{- else -}}
+{{- regexReplaceAll "[^A-Za-z0-9._:-]" (printf "%s-%s" .Release.Name .Chart.AppVersion) "-" | trunc 255 -}}
+{{- end -}}
+{{- end -}}
+
+{{/* CHG-537 HELM537-008 (E67): verify bundled PostgreSQL TLS (hostname and CA) for every chart-built URL. */}}
+{{- define "nomosmart.postgresqlTlsQuery" -}}
+sslmode=verify-full&sslrootcert=/etc/nomosmart/tls/postgresql-ca.crt
 {{- end -}}

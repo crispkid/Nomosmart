@@ -45,17 +45,14 @@ spec:
       {{- end }}
       containers:
         - name: finalize
-          image: "{{ .Values.image.backend.repository }}:{{ .Values.image.backend.tag }}"
+          {{- include "nomosmart.backendImage" . | nindent 10 }}
           resources:
             {{- toYaml .Values.jobs.resources | nindent 12 }}
-          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
           command: ["python", "-m", "app.deployment.bootstrap"]
           args: ["--mode", "finalize", "--wait-seconds", "0"]
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          envFrom:
-            - configMapRef:
-                name: {{ include "nomosmart.fullname" . }}-config
+          {{- include "nomosmart.configEnvFrom" . | nindent 10 }}
           env:
             {{- include "nomosmart.runtimeSecretEnv" . | nindent 12 }}
             - {name: DEPLOYMENT_PHASE, value: {{ .Values.bootstrap.deploymentPhase | quote }}}

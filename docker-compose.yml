@@ -31,20 +31,12 @@ x-nonroot-runtime: &nonroot_runtime
   cap_add: ["CHOWN", "FOWNER", "SETUID", "SETGID", "DAC_OVERRIDE"]
   security_opt: ["no-new-privileges:true"]
 
-x-backend-secrets: &backend_secrets
-  - auth_previous_keys
-  - auth_encryption_key
-  - app_encryption_key
-  - database_url
-  - redis_url
-  - celery_broker_url
-  - celery_result_backend
-  - s3_access_key_id
-  - rustfs_secret_access_key
-  - opensearch_service_password
-  - neo4j_service_password
+x-backend-build: &backend_build
+  context: ./backend
+  dockerfile: Dockerfile
 
-x-worker-secrets: &worker_secrets
+# CHG-537 COMPOSE537-001: API, worker, beat and finalize mount the same platform secrets.
+x-backend-secrets: &backend_secrets
   - auth_previous_keys
   - auth_encryption_key
   - app_encryption_key
@@ -73,19 +65,6 @@ x-bootstrap-secrets: &bootstrap_secrets
   - neo4j_admin_password
   - directory_bind_password
   - oidc_client_secret
-
-x-finalize-secrets: &finalize_secrets
-  - auth_previous_keys
-  - auth_encryption_key
-  - app_encryption_key
-  - database_url
-  - redis_url
-  - celery_broker_url
-  - celery_result_backend
-  - s3_access_key_id
-  - rustfs_secret_access_key
-  - opensearch_service_password
-  - neo4j_service_password
 
 x-backend-environment: &backend_environment
   NOMOSMART_UPLOAD_MAX_INFLIGHT: ${NOMOSMART_UPLOAD_MAX_INFLIGHT-2}
@@ -138,7 +117,7 @@ x-backend-environment: &backend_environment
   # activated encrypted DB secrets; bootstrap below overrides these two paths.
   DIRECTORY_BIND_PASSWORD_FILE: ""
   OIDC_CLIENT_SECRET_FILE: ""
-  AUTH_EMERGENCY_USERNAME: ${AUTH_EMERGENCY_USERNAME:-emergency-admin}
+  AUTH_EMERGENCY_USERNAME: ${AUTH_EMERGENCY_USERNAME:-nomosmart-emergency}
   BREAK_GLASS_RUNBOOK_URI: ${BREAK_GLASS_RUNBOOK_URI:-}
   BREAK_GLASS_ALERTING_EVIDENCE: ${BREAK_GLASS_ALERTING_EVIDENCE:-}
   IDENTITY_SYNC_TIMEZONE: ${IDENTITY_SYNC_TIMEZONE:-Asia/Taipei}
@@ -263,9 +242,7 @@ services:
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
     mem_limit: ${BACKEND_MEM_LIMIT:-2g}
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: *backend_build
     env_file: *nomosmart_env_file
     environment: *backend_environment
     secrets: *backend_secrets
@@ -301,7 +278,7 @@ services:
         condition: service_healthy
         required: false
     healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8000/api/v1/ready >/dev/null"]
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/ready', timeout=5)"]
       interval: 20s
       timeout: 5s
       retries: 12
@@ -312,11 +289,9 @@ services:
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
     mem_limit: ${WORKER_MEM_LIMIT:-4g}
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: *backend_build
     env_file: *nomosmart_env_file
-    secrets: *worker_secrets
+    secrets: *backend_secrets
     environment:
       <<: *backend_environment
       FILE_PROCESSING_WORKER_RUNTIME_ID: ${FILE_PROCESSING_WORKER_RUNTIME_ID:-compose-worker}
@@ -331,7 +306,7 @@ services:
         condition: service_healthy
         required: false
     healthcheck:
-      test: ["CMD-SHELL", "celery -A app.worker.celery_app inspect ping --destination celery@$$HOSTNAME --timeout 5 | grep -q pong"]
+      test: ["CMD", "python3", "-m", "app.worker_heartbeat", "--max-age", "60"]
       interval: 20s
       timeout: 10s
       retries: 6
@@ -342,9 +317,7 @@ services:
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
     mem_limit: ${BEAT_MEM_LIMIT:-512m}
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: *backend_build
     env_file: *nomosmart_env_file
     environment: *backend_environment
     secrets: *backend_secrets
@@ -399,9 +372,7 @@ services:
   deployment-bootstrap:
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: *backend_build
     env_file: *nomosmart_env_file
     environment:
       <<: *backend_environment
@@ -440,15 +411,13 @@ services:
     <<: *nonroot_runtime
     profiles: ["finalize"]
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.1}
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
+    build: *backend_build
     env_file: *nomosmart_env_file
     environment:
       <<: *backend_environment
       DEPLOYMENT_PHASE: ${DEPLOYMENT_PHASE:-onboarding}
       DEPLOYMENT_BOOTSTRAP_WAIT_SECONDS: ${DEPLOYMENT_BOOTSTRAP_WAIT_SECONDS:-60}
-    secrets: *finalize_secrets
+    secrets: *backend_secrets
     command: ["python", "-m", "app.deployment.bootstrap", "--mode", "finalize"]
     volumes: *internal_ca_volumes
     networks: [application]

@@ -39,17 +39,14 @@ spec:
       {{- end }}
       containers:
         - name: bootstrap
-          image: "{{ .Values.image.backend.repository }}:{{ .Values.image.backend.tag }}"
+          {{- include "nomosmart.backendImage" . | nindent 10 }}
           resources:
             {{- toYaml .Values.jobs.resources | nindent 12 }}
-          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
           command: ["python", "-m", "app.deployment.bootstrap"]
           args: ["--mode", "ensure", "--wait-seconds", {{ .Values.bootstrap.waitSeconds | quote }}]
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
-          envFrom:
-            - configMapRef:
-                name: {{ include "nomosmart.fullname" . }}-config
+          {{- include "nomosmart.configEnvFrom" . | nindent 10 }}
           volumeMounts:
             {{- include "nomosmart.internalCaVolumeMount" . | nindent 12 }}
           env:

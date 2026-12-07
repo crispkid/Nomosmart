@@ -63,7 +63,8 @@ EDGE_TLS_FILES: Final[tuple[str, ...]] = (
 )
 
 USERNAMES: Final[dict[str, str]] = {
-    "break_glass": "nomosmart",
+    # AUTHNAME537-001: the same emergency account name as Compose and the application default.
+    "break_glass": "nomosmart-emergency",
     "postgres_admin": "postgres",
     "postgres_app": "nomosmart",
     "postgres_migration": "nomosmart_migration",
@@ -896,14 +897,14 @@ def _display_once(values: dict[str, str], profile: str) -> None:
         raise PackageError("one-time credential display requires an interactive TTY; use --no-display for secret-target-only automation")
     print("\nNomoSmart one-time credential handoff")
     print("Store these values in the approved password manager now; they will not be shown again.\n")
-    print(f"break-glass username: {USERNAMES['break_glass']}")
-    print(f"break-glass temporary password: {values['break_glass_initial_password']}")
+    # AUTHNAME537-001: the emergency account has no password of its own here; it is activated for a limited
+    # recovery window through the deployment CLI, so no temporary password is shown.
+    print(f"emergency account (activated only through the deployment CLI): {USERNAMES['break_glass']}")
     print(f"profile: {profile}\n")
     for name in sorted(values):
         if name == "break_glass_initial_password":
             continue
         print(f"{name}: {values[name]}")
-    print("\nRequired: change the temporary password at first login.")
 
 
 def _replace_manifest(directory: Path, payload: dict[str, object]) -> None:

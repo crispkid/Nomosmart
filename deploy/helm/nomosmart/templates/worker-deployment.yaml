@@ -22,11 +22,7 @@ spec:
       labels:
         {{- include "nomosmart.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: worker
-      annotations:
-        nomosmart.io/deployment-release: {{ printf "%s-%d" .Release.Name .Release.Revision | quote }}
-      {{- with .Values.podAnnotations }}
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.appPodAnnotations" . | nindent 6 }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.highAvailability.terminationGracePeriodSeconds }}
       serviceAccountName: {{ include "nomosmart.serviceAccountName" . }}
@@ -42,27 +38,26 @@ spec:
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: worker
-          image: "{{ .Values.image.backend.repository }}:{{ .Values.image.backend.tag }}"
-          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
+          {{- include "nomosmart.backendImage" . | nindent 10 }}
           command: ["celery", "-A", "app.worker.celery_app", "worker"]
           args: ["--loglevel=INFO", "--concurrency={{ .Values.worker.concurrency }}"]
-          envFrom:
-            - configMapRef:
-                name: {{ include "nomosmart.fullname" . }}-config
+          {{- include "nomosmart.configEnvFrom" . | nindent 10 }}
           env:
             {{- include "nomosmart.runtimeSecretEnv" . | nindent 12 }}
             - name: FILE_PROCESSING_WORKER_RUNTIME_ID
               valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+          # CHG-537 PROBE537-001: the Worker touches /tmp/nomosmart-worker-heartbeat on every Celery
+          # heartbeat (about every 2 s); the probe only reads the file's age (stdlib, no broker call).
           readinessProbe:
             exec:
-              command: ["/bin/sh", "-c", "celery -A app.worker.celery_app inspect ping --destination celery@$HOSTNAME --timeout 5 | grep -q pong"]
+              command: ["python3", "-m", "app.worker_heartbeat", "--max-age", "60"]
             initialDelaySeconds: 10
             periodSeconds: 20
             timeoutSeconds: 10
             failureThreshold: 3
           livenessProbe:
             exec:
-              command: ["/bin/sh", "-c", "celery -A app.worker.celery_app inspect ping --destination celery@$HOSTNAME --timeout 5 | grep -q pong"]
+              command: ["python3", "-m", "app.worker_heartbeat", "--max-age", "60"]
             initialDelaySeconds: 30
             periodSeconds: 30
             timeoutSeconds: 10
@@ -70,6 +65,9 @@ spec:
           volumeMounts:
             {{- include "nomosmart.runtimeSecretVolumeMount" . | nindent 12 }}
             {{- include "nomosmart.internalCaVolumeMount" . | nindent 12 }}
+            # Writable even when securityContext sets readOnlyRootFilesystem (heartbeat file, temp files).
+            - name: tmp
+              mountPath: /tmp
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
@@ -77,4 +75,6 @@ spec:
       volumes:
         {{- include "nomosmart.runtimeSecretVolume" . | nindent 8 }}
         {{- include "nomosmart.internalCaVolume" . | nindent 8 }}
+        - name: tmp
+          emptyDir: {}
 {{- end }}

@@ -1139,6 +1139,15 @@ def _parser() -> argparse.ArgumentParser:
     signed.add_argument("--gpg-binary", default="gpg")
     signed.add_argument("--gpg-home", type=Path)
 
+    overlay = commands.add_parser("set-overlay-version",
+        help="Write the release version into the Docker Desktop overlay image tags (CHG-537)")
+    overlay.add_argument("--repo", required=True, type=Path)
+    overlay.add_argument("--release-id", required=True)
+    overlay_check = commands.add_parser("check-overlay-version",
+        help="Fail when the Docker Desktop overlay image tags differ from the release version (CHG-537)")
+    overlay_check.add_argument("--repo", required=True, type=Path)
+    overlay_check.add_argument("--release-id", required=True)
+
     create = commands.add_parser("create")
     create.add_argument("--repo", required=True, type=Path)
     create.add_argument("--commit", required=True)
@@ -1194,6 +1203,14 @@ def main(argv: list[str] | None = None) -> int:
             _emit(assemble_test_candidate(repo=args.repo, commit=args.commit,
                 candidate_id=args.candidate_id, release_id=args.release_id,
                 materials=args.materials, output_dir=args.output_dir))
+            return 0
+        if args.command == "set-overlay-version":
+            from .signed_release import write_overlay_version
+            _emit(write_overlay_version(args.repo, args.release_id))
+            return 0
+        if args.command == "check-overlay-version":
+            from .signed_release import check_overlay_version
+            _emit(check_overlay_version(args.repo.resolve(), args.release_id))
             return 0
         if args.command in {"create", "assemble-validation"}:
             reject_legacy_creation_for_protocol_chart(args.repo)

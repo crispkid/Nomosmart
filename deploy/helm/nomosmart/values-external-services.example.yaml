@@ -21,7 +21,6 @@ postgresql:
     enabled: false
   external:
     host: postgresql.external.example.test
-    port: 5432
     caSecretName: external-postgresql-ca
     caKey: ca.crt
   backup:

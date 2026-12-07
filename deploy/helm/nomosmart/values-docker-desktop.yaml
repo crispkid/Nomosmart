@@ -28,11 +28,13 @@ productionCapacity:
   enabled: true
   minimumNodeAllocatable: {cpu: 1000m, memory: 4Gi}
 
+# Written by the release tool (`nomosmart-release set-overlay-version`); the signed-release
+# check fails when these tags differ from the release version.
 image:
   frontend:
-    tag: "0.2.3"
+    tag: "0.6.1"
   backend:
-    tag: "0.2.3"
+    tag: "0.6.1"
 
 backend:
   env:
@@ -41,9 +43,6 @@ backend:
     REDIS_SENTINEL_MASTER_NAME: nomosmart
     REDIS_SENTINEL_USERNAME: nomosmart
     REDIS_TLS_CA_CERT_PATH: /etc/nomosmart/tls/redis-ca.crt
-
-migration:
-  jdbcUrl: jdbc:postgresql://nomosmart-local-postgresql:5432/nomosmart
 
 bootstrap:
   deploymentPhase: factory_acceptance

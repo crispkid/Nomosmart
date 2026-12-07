@@ -13,6 +13,7 @@ from celery.signals import heartbeat_sent, worker_ready
 from sqlalchemy import or_, select
 
 from app.core.config import get_settings
+from app.worker_heartbeat import touch as touch_worker_heartbeat
 from app.core.errors import AppError, error_code
 from app.db.models import DataConnection, DataSyncRun, Document, DocumentVersion, IdentitySyncRun, OutboxEvent, PipelineRun, Project, ValidationRun
 from app.db.session import get_session_factory
@@ -140,6 +141,10 @@ celery_app.conf.beat_schedule = {
 @worker_ready.connect
 @heartbeat_sent.connect
 def _record_worker_runtime_heartbeat(**_: object) -> None:
+    try:
+        touch_worker_heartbeat()  # CHG-537 PROBE537-001: container probes read this file's age
+    except OSError:
+        logger.warning("worker_heartbeat_file_failed", exc_info=True, extra={"worker_task": "runtime_heartbeat"})
     try:
         record_worker_heartbeat(settings)
     except Exception:

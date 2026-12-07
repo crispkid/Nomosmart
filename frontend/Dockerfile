@@ -1,10 +1,14 @@
 # syntax=docker/dockerfile:1.7
 
 # CHG-294 R2: Node's bundled crypto and Alpine's crypto are separate repair targets.
-FROM node:24.21.0-alpine3.24@sha256:be80f76cf40ec8e42b9bec49f60a55e0660f30af58d3e5a25530785b30ea67e2 AS base
-RUN apk add --no-cache --upgrade \
-    openssl=3.5.10-r0 libssl3=3.5.10-r0 libcrypto3=3.5.10-r0 zlib=1.4-r0 musl-utils=1.2.6-r3 \
-    busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32
+# IMG537-005: Alpine has no snapshot service and drops old -rN releases, so
+# packages are not version-pinned; the digest-pinned base plus apk upgrade
+# take the current fixes of the Alpine 3.24 branch.
+FROM node:24.21.0-alpine3.24@sha256:be80f76cf40ec8e42b9bec49f60a55e0660f30af58d3e5a25530785b30ea67e2 AS node-alpine
+RUN apk upgrade --no-cache
+
+FROM node-alpine AS base
+RUN apk add --no-cache openssl
 
 # CHG-301 R2: repair npm's own bundled dependencies, not application locks.
 ADD --checksum=sha256:dd77c48eb845f4856c2cdba347cfb52bd877a2655a1ea48ff0c4796e3df9dd7b https://registry.npmjs.org/npm/-/npm-11.21.1.tgz /tmp/npm-11.21.1.tgz
@@ -31,7 +35,9 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
-FROM base AS runner
+# IMG537-004: the runtime starts from the upgraded node image, without the npm
+# repair layers of `base`; npm and npx are removed because nothing runs them.
+FROM node-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV NEXT_TELEMETRY_DISABLED=1

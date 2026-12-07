@@ -44,8 +44,9 @@ spec:
           args:
             {{- if .Values.migration.jdbcUrl }}
             - {{ printf "-url=%s" .Values.migration.jdbcUrl | quote }}
-            {{- else if .Values.postgresql.operator.enabled }}
-            - {{ printf "-url=jdbc:postgresql://%s:%v/%s?sslmode=verify-full&sslrootcert=/etc/nomosmart/tls/postgresql-ca.crt" (include "nomosmart.postgresqlHost" .) .Values.postgresql.service.port .Values.postgresql.auth.database | quote }}
+            {{- else if or .Values.postgresql.operator.enabled (eq .Values.postgresql.mode "bundled") }}
+            {{- /* CHG-537 HELM537-008 (E67): bundled PostgreSQL always serves TLS; verify it. */}}
+            - {{ printf "-url=jdbc:postgresql://%s:%v/%s?%s" (include "nomosmart.postgresqlHost" .) .Values.postgresql.service.port .Values.postgresql.auth.database (include "nomosmart.postgresqlTlsQuery" .) | quote }}
             {{- else }}
             - {{ printf "-url=jdbc:postgresql://%s:%v/%s" (include "nomosmart.postgresqlHost" .) .Values.postgresql.service.port .Values.postgresql.auth.database | quote }}
             {{- end }}
