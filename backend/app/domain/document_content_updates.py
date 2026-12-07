@@ -11,10 +11,12 @@ from app.core.config import Settings
 from app.core.errors import AppError, error_code
 from app.db.models import (ApprovalRequest, Chunk, ChunkTag, Document, DocumentContentState,
     DocumentContentUpdate, DocumentVersion, DocumentVersionTag, OutboxEvent, PipelineRun,
-    PipelineRunStep, Project, Role, RolePermission, RoleUser, User)
+    PipelineRunStep, Project, User)
 from app.domain.content_diff import equal_source_ranges, rebase_range, text_digest
 from app.domain.markdown_artifacts import resolve_markdown_artifact
 from app.domain.project_access import get_scoped_project
+from app.security.effective_permissions import user_grants
+from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, PermissionAction, has_menu_permission
 from app.security.project_roles import has_project_operation
 from app.services.audit import add_audit
 
@@ -58,10 +60,10 @@ def recoverable_failed_update(session, project, version):
 def can_edit_content(session, project_id, user_id):
     """Whole-document content editing (CHG-518 PERM518-001): an active account, a role with Knowledge
     projects view, and the project operation edit_content (every project Owner holds it, CHG-519)."""
-    permission = select(RolePermission.role_id).join(RoleUser,RoleUser.role_id == RolePermission.role_id).join(Role,Role.id == RolePermission.role_id).where(
-        RoleUser.user_id == user_id,Role.is_active.is_(True),Role.deleted_at.is_(None),
-        RolePermission.module_name == "Menu",RolePermission.function_name == "KnowledgeProjects",RolePermission.can_view.is_(True)).exists()
-    if session.scalar(select(User.id).where(User.id == user_id,User.is_active.is_(True),permission)) is None:
+    # CHG-535 PERMAPI535-006: the shared effective-grant union decides Knowledge projects view.
+    if session.scalar(select(User.id).where(User.id == user_id, User.is_active.is_(True))) is None:
+        return False
+    if not has_menu_permission(list(user_grants(session, user_id)), MENU_KNOWLEDGE_PROJECTS, PermissionAction.VIEW):
         return False
     # CHG-519 OWNER519-001: a project Owner holds every project operation, whatever its member row says.
     return has_project_operation(session,project_id,user_id,"edit_content")

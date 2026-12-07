@@ -21,7 +21,7 @@ from app.core.config import Settings, create_neo4j_driver
 from app.core.errors import AppError
 from app.core.readiness_diagnostics import ReadinessDiagnostics, run_check
 from app.deployment.migration_gate import MigrationGateError, migration_connection, migration_target_detail
-from app.integrations.health import DependencyStatus
+from app.integrations.health import PROBE_TIMEOUT_SECONDS, DependencyStatus, probe_engine
 from app.integrations.redis_ha import redis_client
 from app.integrations.s3_storage import S3ObjectStorage
 from app.services.audit import add_audit
@@ -156,9 +156,9 @@ def _reject_retired_security_environment() -> None:
         raise BootstrapFailure("retired_security_contract_environment_detected")
 
 
-def _database_check(settings: Settings) -> BootstrapCheck:
+def _database_check(settings: Settings, *, probe: bool = False) -> BootstrapCheck:
     try:
-        with migration_connection(settings) as connection:
+        with migration_connection(settings, engine=probe_engine(settings) if probe else None) as connection:
             tables = set(
                 connection.scalars(
                     text(
@@ -220,9 +220,8 @@ def _database_check(settings: Settings) -> BootstrapCheck:
 
 def _bootstrap_evidence_check(settings: Settings) -> BootstrapCheck:
     release_id = _release_id(settings)
-    engine = create_engine(settings.database_url.get_secret_value(), pool_pre_ping=True)
     try:
-        with engine.connect() as connection:
+        with probe_engine(settings).connect() as connection:  # CHG-535 PROBE535-001
             row = connection.execute(
                 text(
                     "SELECT contract_version, check_names "
@@ -232,8 +231,6 @@ def _bootstrap_evidence_check(settings: Settings) -> BootstrapCheck:
             ).mappings().one_or_none()
     except Exception as exc:
         raise BootstrapFailure("deployment_evidence_unavailable") from exc
-    finally:
-        engine.dispose()
     if row is None:
         raise BootstrapFailure("deployment_evidence_missing")
     if int(row["contract_version"]) != BOOTSTRAP_CONTRACT_VERSION:
@@ -285,7 +282,7 @@ def _redis_check(settings: Settings) -> BootstrapCheck:
     return BootstrapCheck("redis", "reachable")
 
 
-def _s3_check(settings: Settings, *, ensure: bool) -> BootstrapCheck:
+def _s3_check(settings: Settings, *, ensure: bool, timeout: float = 15) -> BootstrapCheck:
     storage = S3ObjectStorage(settings)
     buckets = (settings.s3_bucket,)
     try:
@@ -294,7 +291,7 @@ def _s3_check(settings: Settings, *, ensure: bool) -> BootstrapCheck:
                 raise BootstrapFailure("s3_bucket_missing")
             if ensure:
                 storage.ensure_bucket(bucket)
-            elif storage.bucket_status(bucket) != "existing":
+            elif storage.bucket_status(bucket, timeout=timeout) != "existing":
                 raise BootstrapFailure("s3_bucket_missing")
     except BootstrapFailure:
         raise
@@ -437,6 +434,22 @@ def _ensure_neo4j_service_identity(settings: DeploymentBootstrapSettings) -> Boo
 
 
 
+def _ensure_graph_schema(settings: DeploymentBootstrapSettings, *, as_admin: bool) -> dict:
+    """CHG-536 GRAPHIDX536-004: create the knowledge-graph constraints and indexes on every `ensure` run. Never blocks a
+    deployment: a failure (for example a service identity without schema privileges) is reported and the graph keeps
+    working without the indexes. The report lists labels and duplicate node ids only, never node content."""
+    from app.domain.graph_schema import ensure_graph_schema
+    auth = (settings.neo4j_admin_username.strip(), settings.neo4j_admin_password.get_secret_value()) if as_admin else None
+    try:
+        with create_neo4j_driver(settings, auth=auth) as driver:
+            with driver.session(database=settings.neo4j_database) as session:
+                report = {"status": "ready", **ensure_graph_schema(session).summary()}
+    except Exception as exc:  # sanitized: the error type only
+        report = {"status": "failed", "code": "graph_schema_failed", "error_type": type(exc).__name__}
+    print(json.dumps({"graph_schema": report}, sort_keys=True), file=sys.stderr)
+    return report
+
+
 def run_bootstrap(settings: DeploymentBootstrapSettings, *, ensure: bool) -> list[BootstrapCheck]:
     _release_id(settings)
     _reject_retired_security_environment()
@@ -445,6 +458,8 @@ def run_bootstrap(settings: DeploymentBootstrapSettings, *, ensure: bool) -> lis
     if provision_external:
         _ensure_opensearch_service_identity(settings)
         _ensure_neo4j_service_identity(settings)
+    if ensure:
+        _ensure_graph_schema(settings, as_admin=provision_external)
     checks = [
         database_check,
         _redis_check(settings),
@@ -526,8 +541,8 @@ def _runtime_bootstrap_check(name: str, callback: Callable[[], BootstrapCheck]) 
 def runtime_bootstrap_status(settings: Settings, *, recorder: ReadinessDiagnostics | None = None) -> list[DependencyStatus]:
     checks: tuple[tuple[str, Callable[[], BootstrapCheck]], ...] = (
         ("deployment.evidence", lambda: _bootstrap_evidence_check(settings)),
-        ("deployment.database", lambda: _database_check(settings)),
-        ("deployment.s3", lambda: _s3_check(settings, ensure=False)),
+        ("deployment.database", lambda: _database_check(settings, probe=True)),
+        ("deployment.s3", lambda: _s3_check(settings, ensure=False, timeout=PROBE_TIMEOUT_SECONDS)),
         ("deployment.authentication", lambda: _protocol_authentication_check(settings)),
 
     )

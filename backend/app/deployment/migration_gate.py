@@ -5,7 +5,7 @@ import re
 from contextlib import contextmanager
 from collections.abc import Iterator
 
-from sqlalchemy import Connection, create_engine, text
+from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from app.core.config import MigrationProbeSettings, MigrationTargetSettings
@@ -77,14 +77,16 @@ def verify_migration_target(
 
 
 @contextmanager
-def migration_connection(settings: MigrationProbeSettings) -> Iterator[Connection]:
-    """Shared bounded, consistent and read-only transaction for all init paths."""
+def migration_connection(settings: MigrationProbeSettings, *, engine: Engine | None = None) -> Iterator[Connection]:
+    """Shared bounded, consistent and read-only transaction for all init paths. A caller that passes `engine`
+    (the readiness probe's pool, CHG-535 PROBE535-001) keeps it; otherwise a one-off engine is disposed here."""
     required_contract(settings.migration_required_version, settings.migration_required_checksum,
                       settings.migration_baseline_checksum)
-    engine = None
+    owned = None
     try:
-        engine = create_engine(settings.database_url.get_secret_value(), pool_pre_ping=True,
-                               connect_args={"connect_timeout": settings.migration_check_timeout_seconds})
+        if engine is None:
+            engine = owned = create_engine(settings.database_url.get_secret_value(), pool_pre_ping=True,
+                                           connect_args={"connect_timeout": settings.migration_check_timeout_seconds})
         with engine.connect().execution_options(
             isolation_level="REPEATABLE READ", postgresql_readonly=True,
         ) as connection:
@@ -96,8 +98,8 @@ def migration_connection(settings: MigrationProbeSettings) -> Iterator[Connectio
     except SQLAlchemyError as exc:
         raise MigrationGateError("database_unavailable") from exc
     finally:
-        if engine is not None:
-            engine.dispose()
+        if owned is not None:
+            owned.dispose()
 
 
 def verify_migration_database(settings: MigrationProbeSettings) -> None:

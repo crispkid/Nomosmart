@@ -27,7 +27,7 @@ from app.security.permissions import (
     has_system_permission,
     require_menu_permission,
 )
-from app.security.project_roles import canonical_project_role, project_roles
+from app.security.project_roles import canonical_project_role, project_operations_map, project_roles
 from app.domain.project_access import archive_authority, project_model_state_expressions
 from app.domain import project_overview as _overview
 from app.domain.project_model_changes import MODEL_FIELDS, model_change_audit, model_change_impact
@@ -240,6 +240,8 @@ def list_projects(
     ).all()
     projects: list[Project] = []
     owners = _overview.project_owners(session, [row.Project.id for row in rows])
+    # CHG-535 PERF535-003: every row's template operations in one batch instead of 2-3 queries per row
+    operations = project_operations_map(session, [row.Project.id for row in rows], context.user_id)
     for row in rows:
         project = row.Project
         project.owners = owners[project.id]
@@ -260,6 +262,7 @@ def list_projects(
                 is_owner=bool(row.is_owner),
                 model_configuration=("ready" if row.basic_models_ready else "incomplete", row.pdf_model_state),
                 grants=context.grants,
+                operations=operations[project.id],
             )
         )
     return projects

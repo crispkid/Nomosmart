@@ -29,9 +29,13 @@ def builtin_template(session: Session, key: str) -> ProjectRoleTemplate:
     return template
 
 
-def live_template(session: Session, template_id: UUID, *, for_update: bool = False) -> ProjectRoleTemplate:
+def live_template(session: Session, template_id: UUID, *, for_update: bool = False, for_share: bool = False) -> ProjectRoleTemplate:
     statement = select(ProjectRoleTemplate).where(ProjectRoleTemplate.id == template_id, ProjectRoleTemplate.deleted_at.is_(None))
-    template = session.scalar(statement.with_for_update() if for_update else statement)
+    if for_update:
+        statement = statement.with_for_update()
+    elif for_share:
+        statement = statement.with_for_update(read=True)
+    template = session.scalar(statement)
     if template is None:
         raise AppError("project_role_template_not_found", "Project role template was not found", status_code=404)
     return template
@@ -46,7 +50,9 @@ def member_assignment(session: Session, role: str, template_id: UUID | None) -> 
         return "owner", None
     if template_id is None:
         return role, builtin_template(session, role).id
-    template = live_template(session, template_id)
+    # CHG-535 PERMAPI535-002: hold the template until the assignment commits, so a concurrent delete
+    # (which locks it for update) waits and then sees the new member instead of leaving it on a deleted template.
+    template = live_template(session, template_id, for_share=True)
     if not template.is_active:
         raise AppError("project_role_template_inactive", "Disabled role templates cannot be assigned", status_code=422)
     return member_class_for_operations(template.operations), template.id

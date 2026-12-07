@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import hashlib
 import json
+import os
+import threading
 
 import httpx
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, create_engine, text
 
 from app.core.config import Settings, create_neo4j_driver
 from app.core.readiness_diagnostics import ReadinessDiagnostics, run_check
@@ -24,6 +27,36 @@ class DependencyStatus:
         return "healthy" if self.healthy else "unavailable"
 
 
+# CHG-535 PROBE535-001: readiness checks run every few seconds, so they reuse one small pool per process and
+# database instead of opening (and disposing) new engines on every probe.
+PROBE_TIMEOUT_SECONDS = 2
+_PROBE_ENGINES: dict[tuple, Engine] = {}
+_PROBE_DRIVERS: dict[tuple, object] = {}
+_PROBE_LOCK = threading.Lock()
+
+
+def probe_engine(settings: Settings) -> Engine:
+    url = settings.database_url.get_secret_value()
+    key = (os.getpid(), hashlib.sha256(url.encode("utf-8")).hexdigest())
+    with _PROBE_LOCK:
+        engine = _PROBE_ENGINES.get(key)
+        if engine is None:
+            engine = create_engine(url, pool_pre_ping=True, pool_size=1, max_overflow=1, pool_timeout=PROBE_TIMEOUT_SECONDS,
+                                   connect_args={"connect_timeout": PROBE_TIMEOUT_SECONDS})
+            _PROBE_ENGINES[key] = engine
+        return engine
+
+
+def probe_neo4j_driver(settings: Settings):
+    credential = hashlib.sha256(settings.neo4j_password.get_secret_value().encode("utf-8")).hexdigest()
+    key = (os.getpid(), settings.neo4j_uri, settings.neo4j_username.get_secret_value(), credential, settings.neo4j_ca_cert_path)
+    with _PROBE_LOCK:
+        driver = _PROBE_DRIVERS.get(key)
+        if driver is None:
+            driver = create_neo4j_driver(settings, connection_timeout=PROBE_TIMEOUT_SECONDS, connection_acquisition_timeout=PROBE_TIMEOUT_SECONDS,
+                                         max_connection_pool_size=1)
+            _PROBE_DRIVERS[key] = driver
+        return driver
 
 
 def _redis_status(name: str, settings: Settings, url: str) -> DependencyStatus:
@@ -42,7 +75,7 @@ def _redis_status(name: str, settings: Settings, url: str) -> DependencyStatus:
 
 def _s3_status(settings: Settings) -> DependencyStatus:
     try:
-        status = S3ObjectStorage(settings).bucket_status(settings.s3_bucket)
+        status = S3ObjectStorage(settings).bucket_status(settings.s3_bucket, timeout=PROBE_TIMEOUT_SECONDS)
         if status != "existing":
             return DependencyStatus("s3", False, "required_bucket_missing")
         return DependencyStatus("s3", True, "required_bucket_ready")
@@ -58,7 +91,7 @@ def _opensearch_status(settings: Settings) -> DependencyStatus:
                 settings.opensearch_username.get_secret_value(),
                 settings.opensearch_password.get_secret_value(),
             ),
-            timeout=2,
+            timeout=PROBE_TIMEOUT_SECONDS,
             verify=settings.opensearch_httpx_verify,
         )
         if response.status_code >= 400:
@@ -73,20 +106,14 @@ def _opensearch_status(settings: Settings) -> DependencyStatus:
 
 
 def _neo4j_status(settings: Settings) -> DependencyStatus:
-    driver = None
     try:
-        driver = create_neo4j_driver(settings, connection_timeout=2)
-        driver.verify_connectivity()
-        with driver.session(database=settings.neo4j_database) as session:
+        with probe_neo4j_driver(settings).session(database=settings.neo4j_database) as session:
             record = session.run("RETURN 1 AS ready").single()
         if record is None or record.get("ready") != 1:
             return DependencyStatus("neo4j", False, "query_not_ready")
         return DependencyStatus("neo4j", True, "query_ready")
     except Exception:  # sanitized at this boundary
         return DependencyStatus("neo4j", False, "unavailable")
-    finally:
-        if driver is not None:
-            driver.close()
 
 
 def _authentication_status(settings: Settings) -> DependencyStatus:
@@ -109,15 +136,12 @@ def _worker_status(settings: Settings) -> DependencyStatus:
 
 
 def _postgresql_status(settings: Settings) -> DependencyStatus:
-    engine = create_engine(settings.database_url.get_secret_value(), pool_pre_ping=True)
     try:
-        with engine.connect() as connection:
+        with probe_engine(settings).connect() as connection:
             connection.execute(text("SELECT 1"))
         return DependencyStatus("postgresql", True, "reachable")
     except Exception:  # sanitized at this boundary
         return DependencyStatus("postgresql", False, "unreachable")
-    finally:
-        engine.dispose()
 
 
 def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | None = None) -> list[DependencyStatus]:

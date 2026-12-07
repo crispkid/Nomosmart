@@ -12,7 +12,7 @@ import httpx
 
 from app.api.schemas import ProjectChatCitation
 from app.core.config import Settings, get_settings
-from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, verify_tls_setting
+from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_tls, verify_tls_setting
 from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel
@@ -177,7 +177,7 @@ async def _stream_provider(model: AIModel, messages: list[dict[str, str]], setti
 async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, str], model: AIModel, protocol: str) -> AsyncIterator[AIProviderStreamChunk]:
     config = model.config or {}
     try:
-        async with httpx.AsyncClient(verify=_verify_tls(config), timeout=_timeout(config), trust_env=False, follow_redirects=False) as client:
+        async with httpx.AsyncClient(verify=provider_tls(_verify_tls(config)), timeout=_timeout(config), trust_env=True, follow_redirects=False) as client:  # CHG-535 RUNTIME535-001
             async with client.stream("POST", url, json=body, headers=headers) as response:
                 if response.status_code >= 400:
                     raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
@@ -203,7 +203,7 @@ async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, st
 async def _stream_ndjson(url: str, body: dict[str, Any], headers: dict[str, str], model: AIModel) -> AsyncIterator[AIProviderStreamChunk]:
     config = model.config or {}
     try:
-        async with httpx.AsyncClient(verify=_verify_tls(config), timeout=_timeout(config), trust_env=False, follow_redirects=False) as client:
+        async with httpx.AsyncClient(verify=provider_tls(_verify_tls(config)), timeout=_timeout(config), trust_env=True, follow_redirects=False) as client:  # CHG-535 RUNTIME535-001
             async with client.stream("POST", url, json=body, headers=headers) as response:
                 if response.status_code >= 400:
                     raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})

@@ -179,8 +179,10 @@ export default function ProtocolIdentityPanel({ canEdit, onDirtyChange }: { canE
     event.preventDefault();setBusy(true);setError(null);
     try {
       const query = String(new FormData(event.currentTarget).get("person_search") || "");
-      const result = await apiJson<UserSummary[]>(apiFetch, `/users?q=${encodeURIComponent(query)}&limit=20&is_active=true`);
-      setPeople(result.filter(person => person.directory_source_id === saved?.configuration.directory.source_id));setSelectedPerson("");
+      const source = saved?.configuration.directory.source_id;
+      // CHG-535 AUTHFIX535-005: the server filters by directory before taking the first 20.
+      const result = source ? await apiJson<UserSummary[]>(apiFetch, `/users?q=${encodeURIComponent(query)}&limit=20&is_active=true&directory_source_id=${encodeURIComponent(source)}`) : [];
+      setPeople(result);setSelectedPerson("");
     } catch (e) { failure(e); } finally { setBusy(false); }
   }
   async function bindPerson(event: FormEvent<HTMLFormElement>) {

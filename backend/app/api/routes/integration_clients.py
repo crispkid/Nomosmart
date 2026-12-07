@@ -322,6 +322,10 @@ def _set_client_status(
     now = datetime.now(UTC)
     if client.status == "revoked" and status != "revoked":
         raise AppError("integration_client_revoked", "Revoked API keys cannot be reactivated", status_code=409)
+    if client.status == "revoked":
+        # CHG-535 PERMAPI535-003: revoking again keeps who revoked it, when and why; nothing changes.
+        session.rollback()
+        return _client_response(session, client)
     if status == "active" and client.expires_at is not None and client.expires_at <= now:
         raise AppError("integration_client_expired", "Expired API keys cannot be activated until expiry is extended", status_code=409)
     client.status = status

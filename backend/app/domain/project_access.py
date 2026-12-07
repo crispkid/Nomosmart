@@ -194,6 +194,7 @@ def project_capabilities(
     current_user_project_roles: set[str] | None = None,
     can_execute_archive: bool = False,
     is_owner: bool | None = None,
+    operations: frozenset[str] | None = None,
 ) -> dict[str, bool]:
     capabilities = empty_project_capabilities()
     if project.id not in visible_project_ids:
@@ -206,7 +207,10 @@ def project_capabilities(
     if project.status != "active":
         return capabilities
     # CHG-514 PROLE514-004: every capability comes from the member's role template (Owner: every operation).
-    operations = project_operations(session, project.id, user_id) if roles else frozenset()
+    if not roles:
+        operations = frozenset()
+    elif operations is None:
+        operations = project_operations(session, project.id, user_id)
     capabilities.update(
         {
             "can_upload": "upload" in operations,
@@ -236,6 +240,7 @@ def project_response_projection(
     is_owner: bool | None = None,
     grants: tuple[PermissionGrant, ...] = (),
     model_configuration: tuple[str, str] | None = None,
+    operations: frozenset[str] | None = None,
 ) -> Project:
     """Attach the current request's authoritative project access projection."""
 
@@ -273,5 +278,6 @@ def project_response_projection(
         current_user_project_roles=roles,
         is_owner=resolved_is_owner,
         can_execute_archive=has_permission(list(grants), PROJECT_MODULE, PROJECT_ARCHIVE, PermissionAction.EXECUTE),
+        operations=operations,
     )
     return project
