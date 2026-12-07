@@ -54,8 +54,10 @@ spec:
             {{- include "nomosmart.runtimeSecretVolumeMount" . | nindent 12 }}
             {{- include "nomosmart.internalCaVolumeMount" . | nindent 12 }}
           readinessProbe:
+            # READY544-003: serving readiness leaves out the Worker heartbeat, so a stuck Worker
+            # does not take every backend Pod out of the Service. /api/v1/ready keeps the full check.
             httpGet:
-              path: /api/v1/ready
+              path: /api/v1/ready/serving
               port: http
             initialDelaySeconds: 20
             periodSeconds: 20

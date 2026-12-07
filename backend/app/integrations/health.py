@@ -146,7 +146,8 @@ def _postgresql_status(settings: Settings) -> DependencyStatus:
         return DependencyStatus("postgresql", False, "unreachable")
 
 
-def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | None = None) -> list[DependencyStatus]:
+def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | None = None, include_worker: bool = True) -> list[DependencyStatus]:
+    """READY544-001: `include_worker=False` is the serving readiness the Kubernetes probe uses."""
     checks = (
         ("postgresql", lambda: _postgresql_status(settings)),
         ("redis", lambda: _redis_status("redis", settings, settings.redis_url.get_secret_value())),
@@ -158,4 +159,4 @@ def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | N
         ("authentication", lambda: _authentication_status(settings)),
         ("celery_worker", lambda: _worker_status(settings)),
     )
-    return [run_check(recorder, name, callback) for name, callback in checks]
+    return [run_check(recorder, name, callback) for name, callback in checks if include_worker or name != "celery_worker"]

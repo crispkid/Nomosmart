@@ -33,7 +33,13 @@ def get_engine() -> Engine:
 
 
 def get_session_factory() -> sessionmaker[Session]:
-    return sessionmaker(bind=get_engine(), expire_on_commit=False, autoflush=False)
+    # DBSESS544-001: one sessionmaker per engine; clearing the engine cache yields a new factory.
+    return _session_factory(get_engine())
+
+
+@lru_cache(maxsize=1)
+def _session_factory(engine: Engine) -> sessionmaker[Session]:
+    return sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
 
 
 def get_db() -> Generator[Session, None, None]:
