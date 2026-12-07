@@ -54,7 +54,7 @@ export function t(key: TranslationKey, locale: Locale = "zh") {
 
 /** UIFIX541-011: a message with a `<key>One` variant uses it when `count` is 1 (English singular). */
 function pluralKey(key: TranslationKey, params: Record<string, string | number>, locale: Locale): TranslationKey {
-  if (params.count !== 1) return key;
+  if (String(params.count) !== "1") return key; // a count already formatted for display is still singular
   const one = `${key}One` as TranslationKey;
   return (dictionaries[locale] ?? dictionaries.zh)?.[one] !== undefined ? one : key;
 }

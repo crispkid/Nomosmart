@@ -21,3 +21,23 @@ export const notificationCopies: Record<string, [TranslationKey, TranslationKey]
   reference_source_event: ["notificationReferenceTitle", "notificationReferenceMessage"],
   "graph_sync.failed": ["notificationGraphTitle", "notificationGraphMessage"],
 };
+
+const NAMED_VERSION_TYPES = new Set(["review.manager.pending", "review.owner.pending", "review.approved", "review.rejected", "document.published", "document.active_switched"]);
+
+/**
+ * UIFIX542-003: review and publish notifications name the document and its version label from the payload.
+ * Notifications written before the payload carried them read as "a document version", never an ID prefix.
+ */
+export function notificationMessage(
+  type: string,
+  payload: Record<string, unknown>,
+  t: (key: TranslationKey) => string,
+  format: (key: TranslationKey, params: Record<string, string | number>) => string,
+): string {
+  const keys = notificationCopies[type];
+  if (!keys) return t("notificationGenericMessage");
+  if (!NAMED_VERSION_TYPES.has(type)) return t(keys[1]);
+  const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
+  const document = text(payload.document_title), version = text(payload.version_label);
+  return document && version ? format(keys[1], { document, version }) : t(`${keys[1]}Unnamed` as TranslationKey);
+}

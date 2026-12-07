@@ -5967,7 +5967,7 @@ small {
 
 .chunk-card.selected {
   border-color: var(--accent);
-  box-shadow: inset 3px 0 0 var(--accent), 0 8px 20px var(--shadow-color);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 .chunk-card-actions {

@@ -347,7 +347,7 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
           <div aria-label={t("systemRoleStatusFilter")} className="system-role-status-filter" role="group">
             {(["all", "enabled", "disabled"] as RoleStatusFilter[]).map((status) => <button aria-pressed={roleStatusFilter === status} className={roleStatusFilter === status ? "active" : ""} key={status} onClick={() => setRoleStatusFilter(status)} type="button">{status === "all" ? t("systemRoleFilterAll") : status === "enabled" ? t("systemEnabled") : t("systemDisabled")}</button>)}
           </div>
-          <span aria-live="polite">{format("systemRoleResultCount", { filtered: formatCount(filteredLocalRoles.length, locale), total: formatCount(roleTotal, locale) })}</span>
+          <span aria-live="polite">{format("systemRoleResultCount", { filtered: formatCount(filteredLocalRoles.length, locale), total: formatCount(roleTotal, locale), count: roleTotal })}</span>
         </div>
         {renderListPager("roles", rolePage, rolePageSize, roleTotal, () => setRolePage(page => page - 1), rolePage * rolePageSize < roleTotal ? () => setRolePage(page => page + 1) : null, size => { setRolePageSize(size); setRolePage(1); })}
         {filteredLocalRoles.length ? <div className="system-role-grid">{filteredLocalRoles.map(renderLocalRoleCard)}</div> : sectionReady("roles") ? <EmptyInlineState>{liveRoles.length ? t("systemNoMatchingRoles") : t("systemNoLocalRoles")}</EmptyInlineState> : null}
@@ -403,7 +403,7 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
       {modal.role.isActive === false ? <FeedbackMessage tone="info"><div><strong>{t("systemRoleReadOnly")}</strong><p>{t("systemRoleMembersReadOnlyHelp")}</p></div></FeedbackMessage> : null}
       <div className="role-user-search-row">
         <label><Search size={16} /><input aria-label={t("systemRoleUserSearch")} autoFocus maxLength={100} onChange={(event) => { setRoleUserSearch(event.target.value); setMemberOffset(0); }} placeholder={t("systemRoleUserSearchPlaceholder")} value={roleUserSearch} /></label>
-        <span>{format("systemRoleUserSearchResultCount", { filtered: filteredRoleUserCandidates.length, total: activeRoleUserCandidates.length })}</span>
+        <span>{format("systemRoleUserSearchResultCount", { filtered: filteredRoleUserCandidates.length, total: activeRoleUserCandidates.length, count: activeRoleUserCandidates.length })}</span>
       </div>
       <section aria-label={t("systemRoleUserDraftSummary")} className="role-user-draft-summary">
         <div className="role-user-summary-metrics">

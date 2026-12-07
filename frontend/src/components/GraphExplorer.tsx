@@ -104,7 +104,7 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
   const activeLevel = zoomBand === "structure" || zoomBand === "chunk" ? zoomBand : "detail";
   const totalNodes = Math.max(totals?.nodeCount ?? 0, nodes.length);
   const summaryParts = [
-    format("graphShownOfTotal", { shown: visibleNodes.length, total: totalNodes }),
+    format("graphShownOfTotal", { shown: visibleNodes.length, total: totalNodes, count: totalNodes }),
     typeof totals?.edgeCount === "number" ? format("graphTotalEdges", { count: totals.edgeCount }) : null,
     totals?.updatedAt ? format("graphUpdatedOn", { date: formatShortDate(totals.updatedAt, locale) }) : null
   ].filter(Boolean).join(" · ");

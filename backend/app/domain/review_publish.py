@@ -420,11 +420,11 @@ def submit_review(
         _complete_pipeline_step(session, version.id, MANAGER_REVIEW, "Manager review waived: no eligible manager; Project Owner fallback")
         _mark_pipeline_waiting(session, version.id, OWNER_REVIEW, "project_owner")
         for owner_id in route.owner_ids:
-            _notify(session, owner_id, version.project_id, "review.owner.pending", "待 Project Owner 審核", f"文件版本 {version.version_label} 沒有可審核的主管，依系統設定由 Project Owner 審核", {"approval_task_id": str(task.id), "document_version_id": str(version.id)})
+            _notify(session, owner_id, version.project_id, "review.owner.pending", "待 Project Owner 審核", f"文件版本 {version.version_label} 沒有可審核的主管，依系統設定由 Project Owner 審核", _version_payload(session, version, approval_task_id=str(task.id)))
     else:
         version.status = "pending_manager_review"
         _mark_pipeline_waiting(session, version.id, MANAGER_REVIEW, "manager")
-        _notify(session, assignee_id, version.project_id, "review.manager.pending", "待主管審核", f"文件版本 {version.version_label} 等待主管審核", {"approval_task_id": str(task.id), "document_version_id": str(version.id)})
+        _notify(session, assignee_id, version.project_id, "review.manager.pending", "待主管審核", f"文件版本 {version.version_label} 等待主管審核", _version_payload(session, version, approval_task_id=str(task.id)))
     add_audit(session, actor_user_id=actor_user_id, action="approval.submit", resource_type="document_version", resource_id=version.id, result="success", request_id=request_id, summary={"approval_request_id": str(request.id), "review_route": route.mode, "manager_user_id": str(assignee_id) if assignee_id else None, "original_manager_user_id": str(original_manager_id) if original_manager_id else None, "delegated_from_user_id": str(delegated_from) if delegated_from else None, "manager_assignment_reason": assignment_reason, **({"manager_review_waived": True} if fallback else {})})
     return request
 
@@ -451,7 +451,7 @@ def approve_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, l
         _mark_pipeline_waiting(session, version.id, OWNER_REVIEW, "project_owner")
         for owner_id in session.scalars(select(ProjectOwner.user_id).where(ProjectOwner.project_id == task.project_id,
                                                                             ProjectOwner.user_id != task.submitter_id)):  # SELFREV471-005
-            _notify(session, owner_id, task.project_id, "review.owner.pending", "待 Owner 審核", f"文件版本 {version.version_label} 等待 Project Owner 審核", {"approval_task_id": str(owner_task.id), "document_version_id": str(version.id)})
+            _notify(session, owner_id, task.project_id, "review.owner.pending", "待 Owner 審核", f"文件版本 {version.version_label} 等待 Project Owner 審核", _version_payload(session, version, approval_task_id=str(owner_task.id)))
     elif task.review_stage == OWNER_REVIEW:
         request.status = "approved"
         request.current_task_id = None
@@ -459,7 +459,7 @@ def approve_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, l
         version.status = "approved"
         _complete_pipeline_step(session, version.id, OWNER_REVIEW, "Project Owner review approved")
         _mark_pipeline_waiting(session, version.id, PUBLISH_STAGE, "publisher")
-        _notify(session, task.submitter_id, task.project_id, "review.approved", "審核已通過，等待發布", f"文件版本 {version.version_label} 已通過審核", {"document_version_id": str(version.id)})
+        _notify(session, task.submitter_id, task.project_id, "review.approved", "審核已通過，等待發布", f"文件版本 {version.version_label} 已通過審核", _version_payload(session, version))
     add_audit(session, actor_user_id=actor_user_id, action=f"approval.{task.review_stage}.approve", resource_type="approval_task", resource_id=task.id, result="success", request_id=request_id, summary={"comment": comment})
     return task
 
@@ -483,7 +483,7 @@ def reject_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, lo
     version.inactive_reason = "review_rejected"
     _mark_pipeline_rejected(session, version.id, task.review_stage, "Review rejected")
     session.add(ReviewRecord(project_id=task.project_id, document_id=task.document_id, document_version_id=task.document_version_id, review_stage=task.review_stage, reviewer_id=actor_user_id, delegated_from_user_id=(task.assignee_user_id or task.original_manager_user_id) if owner_fallback else (None if administration else _delegated_from(task, actor_user_id)), status="rejected", decision_source="administration" if administration else ("project_owner_fallback" if owner_fallback else "reviewer"), comment=comment, created_at=now))
-    _notify(session, task.submitter_id, task.project_id, "review.rejected", "審核已退回", f"文件版本 {version.version_label} 已退回，請建立新 revision 修正後重新送審", {"document_version_id": str(version.id), "reason": comment})
+    _notify(session, task.submitter_id, task.project_id, "review.rejected", "審核已退回", f"文件版本 {version.version_label} 已退回，請建立新 revision 修正後重新送審", _version_payload(session, version, reason=comment))
     add_audit(session, actor_user_id=actor_user_id, action=f"approval.{task.review_stage}.reject", resource_type="approval_task", resource_id=task.id, result="success", request_id=request_id, summary={"comment": comment, **({"owner_fallback": True} if owner_fallback else {}), **({"administration": True} if administration else {})})
     from app.domain.staging_retention import schedule_retention
     schedule_retention(session, version, request.id, now)
@@ -609,7 +609,7 @@ def publish_version(
     if request:
         request.status = "published"
         request.published_at = now
-    _notify(session, version.published_by, version.project_id, "document.published", "文件版本已發布", f"文件版本 {version.version_label} 已正式發布", {"document_version_id": str(version.id), "manifest_id": str(manifest.id)})
+    _notify(session, version.published_by, version.project_id, "document.published", "文件版本已發布", f"文件版本 {version.version_label} 已正式發布", _version_payload(session, version, manifest_id=str(manifest.id)))
     add_audit(session, actor_user_id=actor_user_id, action="document_version.publish", resource_type="document_version", resource_id=version.id, result="success", request_id=request_id, summary={"manifest_id": str(manifest.id), "generation": generation, "opensearch_index": index_result.index_name, "graph_sync_job_id": str(graph_job.id)})
     return manifest, index_result, graph_job
 
@@ -693,7 +693,7 @@ def switch_active_version(
         requested_by_user_id=actor_user_id,
         request_id=request_id,
     )
-    _notify(session, actor_user_id, version.project_id, "document.active_switched", "生效版本已切換", f"文件版本 {version.version_label} 已切換為正式生效版本", {"document_version_id": str(version.id), "manifest_id": str(existing_manifest.id)})
+    _notify(session, actor_user_id, version.project_id, "document.active_switched", "生效版本已切換", f"文件版本 {version.version_label} 已切換為正式生效版本", _version_payload(session, version, manifest_id=str(existing_manifest.id)))
     add_audit(session, actor_user_id=actor_user_id, action="document_version.switch_active", resource_type="document_version", resource_id=version.id, result="success", request_id=request_id, summary={"manifest_id": str(existing_manifest.id), "generation": existing_manifest.publication_generation, "graph_sync_job_id": str(graph_job.id), "reason": audit_reason})
     return existing_manifest, graph_job
 
@@ -1076,6 +1076,16 @@ def _complete_pipeline_publication(session: Session, version_id: UUID) -> None:
             step.status = "completed"
             step.progress_percent = 100
             step.completed_at = datetime.now(UTC)
+
+
+def _version_payload(session: Session, version: DocumentVersion, **extra: str) -> dict[str, str]:
+    """UIFIX542-003: notifications name the document and version label; readers never see an ID prefix."""
+    payload = {"document_version_id": str(version.id), "version_label": version.version_label}
+    document = session.get(Document, version.document_id)
+    if document is not None and document.title:
+        payload["document_title"] = document.title
+    payload.update(extra)
+    return payload
 
 
 def _notify(session: Session, recipient_user_id: UUID | None, project_id: UUID | None, notification_type: str, title: str, message: str, payload: dict[str, str]) -> None:

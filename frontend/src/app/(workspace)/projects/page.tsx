@@ -440,7 +440,7 @@ export default function ProjectsPage() {
         <section aria-labelledby="project-list-title" className="panel project-list-panel">
           <div className="panel-header">
             <h2 id="project-list-title">{t("projectsListTitle")}</h2>
-            <span aria-live="polite" className="project-result-summary">{loading ? t("loadingData") : format("projectsResultSummary", { first: resultFirst, last: resultLast, total: totalProjects })}</span>
+            <span aria-live="polite" className="project-result-summary">{loading ? t("loadingData") : format("projectsResultSummary", { first: resultFirst, last: resultLast, total: totalProjects, count: totalProjects })}</span>
           </div>
           {loading ? <div className="project-list-loading" role="status" aria-label={t("loadingData")}>{[0, 1].map((index) => <span className="project-skeleton" key={index}><i /><i /><i /></span>)}</div> : null}
           {error ? <FeedbackMessage tone="error"><strong>{errorMessage(error)}</strong><button className="action-button secondary" onClick={refreshProjects} type="button"><RefreshCw size={16} />{t("retry")}</button></FeedbackMessage> : null}

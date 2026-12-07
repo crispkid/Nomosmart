@@ -12,6 +12,7 @@ import { readApprovalSummary } from "@/lib/approvalSummaryRead";
 import { localCalendarDayKey, readHomeProjectMetrics } from "@/lib/homeMetrics";
 import { useI18n } from "@/lib/i18nClient";
 import { projectColorClass } from "@/lib/projectColor";
+import { approvalItemNames } from "@/lib/approvalNames";
 import { readOpenReturnedSubmissions } from "@/lib/returnedSubmissions";
 import { ApprovalDueBadge } from "@/components/ApprovalDueBadge";
 
@@ -154,8 +155,8 @@ export default function HomePage() {
                 <Link className="home-row home-approval-row" href={`/approve/${approval.id}`}>
                   <span className="home-row-icon tone-amber" aria-hidden>{approval.review_stage === "owner_review" ? <CheckCircle2 size={16} /> : <Clock3 size={16} />}</span>
                   <span className="home-row-copy">
-                    <strong>{approval.document_title?.trim() || `${t("approvalDocument")} ${shortId(approval.document_id)}`}</strong>
-                    <small>{approval.project_name?.trim() || `${t("approvalProjectLabel")} ${shortId(approval.project_id)}`} · {approval.version_label?.trim() || `${t("approvalVersion")} ${shortId(approval.document_version_id)}`} · {new Date(approval.submitted_at).toLocaleString(numberLocale)}</small>
+                    <strong>{approvalItemNames(approval, t).document}</strong>
+                    <small>{approvalItemNames(approval, t).project} · {approvalItemNames(approval, t).version} · {new Date(approval.submitted_at).toLocaleString(numberLocale)}</small>
                   </span>
                   <ApprovalDueBadge dueAt={approval.due_at} />
                   <StatusBadge status={approval.status} />
@@ -167,8 +168,8 @@ export default function HomePage() {
                 <Link className="home-row home-returned-row" href={`/project/${submission.project_id}/knowledge/${submission.document_id}`}>
                   <span className="home-row-icon tone-danger" aria-hidden><RotateCcw size={16} /></span>
                   <span className="home-row-copy">
-                    <strong>{submission.document_title?.trim() || `${t("approvalDocument")} ${shortId(submission.document_id)}`}</strong>
-                    <small>{submission.project_name?.trim() || `${t("approvalProjectLabel")} ${shortId(submission.project_id)}`} · {submission.version_label?.trim() || `${t("approvalVersion")} ${shortId(submission.document_version_id)}`} · {format("homeReturnedSubmittedAt", { date: new Date(submission.submitted_at).toLocaleString(numberLocale) })}</small>
+                    <strong>{approvalItemNames(submission, t).document}</strong>
+                    <small>{approvalItemNames(submission, t).project} · {approvalItemNames(submission, t).version} · {format("homeReturnedSubmittedAt", { date: new Date(submission.submitted_at).toLocaleString(numberLocale) })}</small>
                   </span>
                   <StatusBadge status="review_rejected" />
                 </Link>

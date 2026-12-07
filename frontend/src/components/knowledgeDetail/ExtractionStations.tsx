@@ -318,7 +318,7 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
     <div className="chunk-reference-panel">
       <div className="chunk-reference-head">
         <strong><Link2 size={16} /> {t("referencesTitle")}</strong>
-        <small>{format("referencesSummary", { total: live.length, unresolved: unresolved.length })}</small>
+        <small>{format("referencesSummary", { total: live.length, unresolved: unresolved.length, count: live.length })}</small>
         <label className="overlap-filter"><input checked={onlyUnresolved} onChange={event => onOnlyUnresolved(event.target.checked)} type="checkbox" /> {t("referencesUnresolvedOnly")}</label>
       </div>
       {loadError ? <FeedbackMessage tone="error">{t("referencesLoadFailed")}</FeedbackMessage> : null}

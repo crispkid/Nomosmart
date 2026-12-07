@@ -204,7 +204,7 @@ export function DataServiceModal({
   const stepTwoValid = sourceValid;
   const connectionTitle = testState === "testing" ? t("serviceTestingConnection") : testState === "success" ? t("serviceConnectionSuccess") : testState === "failed" ? t("serviceConnectionFailed") : t("serviceConnectionIdle");
   const connectionHelp = testMessage ? localize(testMessage) : testState === "success" ? t("serviceConnectionSuccessHelp") : testState === "failed" ? t("serviceConnectionFailedHelp") : t("serviceConnectionIdleHelp");
-  const cronPreviewHelp = frequency === "weekly" && cronMode === "friendly" ? t("serviceWeeklyPreview") : frequency === "minutes" ? format("serviceMinutesPreview", { interval: cronInterval }) : frequency === "hourly" ? format("serviceHourlyPreview", { interval: cronInterval }) : t("serviceDailyPreview");
+  const cronPreviewHelp = frequency === "weekly" && cronMode === "friendly" ? t("serviceWeeklyPreview") : frequency === "minutes" ? format("serviceMinutesPreview", { interval: cronInterval, count: cronInterval }) : frequency === "hourly" ? format("serviceHourlyPreview", { interval: cronInterval, count: cronInterval }) : t("serviceDailyPreview");
   const footerHelp = step === 1 ? !connectionReady ? t("serviceFooterNeedConnection") : testState !== "success" ? t("serviceFooterNeedTest") : t("serviceFooterConnectionReady") : step === 2 ? !sourceValid ? t("serviceFooterNeedSource") : t("serviceFooterSourceReady") : t("serviceFooterReviewReady");
 
   return <Modal onEscape={() => requestClose()} onBackdropMouseDown={() => requestClose()} aria-labelledby="data-service-title" className="modal-panel source-modal data-service-modal optimized-source-modal">
