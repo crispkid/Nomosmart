@@ -36,7 +36,7 @@ export function ChatRetrievalSettings({ apiFetch, projectId, value, onChange, di
   const reranking = Boolean(settings?.rerank_enabled && settings?.rerank_available);
   const customized = Boolean(value.topK.trim() || value.topP.trim());
   return <details className="chat-retrieval-settings">
-    <summary><SlidersHorizontal size={15} aria-hidden="true" />{t("chatAdvancedSettings")}{customized ? <span className="chat-retrieval-settings-badge">{t("chatAdvancedCustomized")}</span> : null}</summary>
+    <summary><SlidersHorizontal size={16} aria-hidden="true" />{t("chatAdvancedSettings")}{customized ? <span className="chat-retrieval-settings-badge">{t("chatAdvancedCustomized")}</span> : null}</summary>
     <div className="chat-retrieval-settings-grid">
       <label><span>{t("chatTopKLabel")}</span>
         <input type="number" min={1} max={20} step={1} inputMode="numeric" disabled={disabled} value={value.topK} placeholder={settings ? String(settings.retrieval_top_k) : ""}

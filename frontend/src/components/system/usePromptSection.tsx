@@ -220,8 +220,8 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
     return (
       <div className="system-prompt-editor system-crud-form">
         {model ? <div className="system-prompt-target"><Bot size={16} /><span>{t("systemPromptTargetModel")}</span><strong>{model.name}</strong><small>{model.provider}</small></div> : null}
-        {projectScoped ? <div className="system-prompt-layer-note"><Lock size={17} /><div><strong>{format("systemPromptProjectReadOnly", { name: prompt.project_name ?? prompt.project_id ?? "—" })}</strong><p>{t("systemPromptProjectReadOnlyHelp")}</p></div></div> : null}
-        {promptDraftSourceVersion ? <div className="system-prompt-layer-note"><Info size={17} /><div><strong>{format("systemPromptLoadedVersionDraft", { version: promptDraftSourceVersion })}</strong><p>{t("systemPromptVersionAppendOnlyHelp")}</p></div></div> : null}
+        {projectScoped ? <div className="system-prompt-layer-note"><Lock size={18} /><div><strong>{format("systemPromptProjectReadOnly", { name: prompt.project_name ?? prompt.project_id ?? "—" })}</strong><p>{t("systemPromptProjectReadOnlyHelp")}</p></div></div> : null}
+        {promptDraftSourceVersion ? <div className="system-prompt-layer-note"><Info size={18} /><div><strong>{format("systemPromptLoadedVersionDraft", { version: promptDraftSourceVersion })}</strong><p>{t("systemPromptVersionAppendOnlyHelp")}</p></div></div> : null}
         <div className="identity-form-grid">
           <label className="identity-wide-field"><span>{t("systemPromptContent")}</span><textarea readOnly={promptBlocked || projectScoped} maxLength={8000} onChange={(event) => setPromptDraft(event.target.value)} rows={12} value={promptDraft} /><small>{format("systemPromptLength", { count: promptDraft.length, max: 8000 })}{promptDraftBlank ? ` · ${t("systemPromptBlankContentError")}` : ""}</small></label>
         </div>
@@ -256,7 +256,7 @@ export function createPromptView(state: PromptState, actions: PromptActions, dep
       <SectionHeader description={t("systemPromptsDescription")} title={t("systemPrompts")} />
       {!promptEditorOpen ? renderPromptFeedback() : null}
     
-      <div className="system-prompt-layer-stack"><Layers3 size={17} /><div><strong>{t("systemPromptLayerOrderTitle")}</strong><span>{t("systemPromptLayerOrderHelp")}</span></div></div>
+      <div className="system-prompt-layer-stack"><Layers3 size={18} /><div><strong>{t("systemPromptLayerOrderTitle")}</strong><span>{t("systemPromptLayerOrderHelp")}</span></div></div>
       <section className="system-prompt-area">
         <div className="system-subsection-title"><div><h3><Globe2 size={18} />{t("systemPromptGlobalSection")}</h3><p>{t("systemPromptGlobalSectionHelp")}</p></div></div>
         <div className="system-prompt-global-grid">

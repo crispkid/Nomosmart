@@ -434,15 +434,15 @@ export default function ChatTestPage() {
           <header className="chat-conversation-header">
             <div><strong>{detail?.document.title ?? t("documentChatTitleFallback")}</strong><small>{t("documentChatScopeHelp")}</small></div>
             <div className="chat-conversation-header-actions">
-              <button className="action-button secondary" disabled={!canContinue || queryBusy} onClick={openUploadModal} type="button"><Upload size={17} /> {t("uploadTestConversations")}</button>
-              <button className="action-button secondary" disabled={!access.canExport || !conversationEntries.length} onClick={() => void downloadConversationRecords()} type="button"><Download size={17} /> {t("downloadConversation")}</button>
-              <button className="action-button secondary" disabled={!historyReady} onClick={startNewConversation} type="button"><MessageSquarePlus size={17} /> {t("chatNewOwnConversation")}</button>
+              <button className="action-button secondary" disabled={!canContinue || queryBusy} onClick={openUploadModal} type="button"><Upload size={18} /> {t("uploadTestConversations")}</button>
+              <button className="action-button secondary" disabled={!access.canExport || !conversationEntries.length} onClick={() => void downloadConversationRecords()} type="button"><Download size={18} /> {t("downloadConversation")}</button>
+              <button className="action-button secondary" disabled={!historyReady} onClick={startNewConversation} type="button"><MessageSquarePlus size={18} /> {t("chatNewOwnConversation")}</button>
             </div>
           </header>
           <div className="chat-thread" aria-live="polite" ref={chatThreadRef}>
             {(activeConversationId || batchDisplay) && !canContinue ? <FeedbackMessage tone="info">{t(otherConversation ? "chatOtherConversationReadOnly" : "chatConversationWriteDenied")}</FeedbackMessage> : null}
             {activeValidationRun ? <p role="status"><StatusBadge status={activeValidationRun.status} /> {format("documentChatBatchProgress", { completed: activeValidationRun.completed_count, failed: activeValidationRun.failed_count, total: activeValidationRun.total_count })}{activeValidationRun.scenario_summary ? ` · ${format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}` : ""}</p> : null}
-            {conversationEntries.length === 0 ? <div className="chat-empty-state"><MessageSquarePlus size={22} /><span>{t("emptyConversation")}</span></div> : null}
+            {conversationEntries.length === 0 ? <div className="chat-empty-state"><MessageSquarePlus size={20} /><span>{t("emptyConversation")}</span></div> : null}
             {conversationEntries.map((entry) => (
               <div className="chat-response-pair" key={entry.id}>
                 <article className="chat-message user-message"><div className="user-message-body"><small>{authorName}</small><p>{entry.question}</p></div></article>
@@ -455,7 +455,7 @@ export default function ChatTestPage() {
           <ChatModePicker locked={Boolean(activeConversationId && (conversationEntries.length || activeHistory))} mode={activeHistory?.conversation_mode ?? draftMode} onChange={setDraftMode} />
           <form aria-busy={queryBusy} className="chat-composer" onSubmit={submitQuestion}>
             <label htmlFor="chat-question">{t("askQuestion")}</label>
-            <div><textarea disabled={!canContinue || queryBusy} id="chat-question" onChange={(event) => setQuestion(event.target.value)} onKeyDown={submitQuestionOnEnter} placeholder={t("chatPlaceholder")} rows={2} value={question} /><button aria-label={queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")} className="action-button" disabled={!question.trim() || !canContinue || queryBusy} type="submit"><Send size={17} /> {queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")}</button></div>
+            <div><textarea disabled={!canContinue || queryBusy} id="chat-question" onChange={(event) => setQuestion(event.target.value)} onKeyDown={submitQuestionOnEnter} placeholder={t("chatPlaceholder")} rows={2} value={question} /><button aria-label={queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")} className="action-button" disabled={!question.trim() || !canContinue || queryBusy} type="submit"><Send size={18} /> {queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")}</button></div>
           </form>
         </div>
       </section>
@@ -465,9 +465,9 @@ export default function ChatTestPage() {
             <div className="modal-header"><div><p className="eyebrow">{t("batchValidation")}</p><h2 id="batch-chat-upload-title">{t("uploadTestConversations")}</h2></div><button aria-label={t("closeDialog")} className="icon-button" onClick={() => setUploadOpen(false)} type="button"><X size={18} /></button></div>
             {batchCompletedCount !== null ? <div className="batch-upload-complete"><CheckCircle2 size={24} /><div><strong>{t(validationRunning ? "documentChatBatchQueued" : "documentChatBatchFinished")}</strong><span>{activeValidationRun ? format("documentChatBatchProgress", { completed: activeValidationRun.completed_count, failed: activeValidationRun.failed_count, total: activeValidationRun.total_count }) : format("documentChatBatchCreated", { count: batchCompletedCount })}</span></div></div> : (
               <div className="batch-upload-body">
-                <div className="batch-template-row"><div><strong>{t("csvTemplate")}</strong><small>question、expected_answer、expected_keywords、selected_document_ids、category、priority、conversation_key、turn</small><small>{t("validationScenarioCsvHelp")}</small></div><button className="action-button secondary" onClick={downloadQuestionTemplate} type="button"><FileDown size={16} /> {t("downloadTemplate")}</button></div>
-                <label className="csv-upload-field"><Upload size={22} /><span><strong>{t("selectCsvFile")}</strong><small>.csv · UTF-8</small></span><input accept=".csv,text/csv" onChange={selectCsvFile} type="file" /></label>
-                {uploadFileName ? <div className="batch-file-status"><FileText size={17} /><span><strong>{uploadFileName}</strong><small>{uploadError ? localize(uploadError) : format("documentChatValidQuestionCount", { count: uploadQuestions.length })}</small></span></div> : null}
+                <div className="batch-template-row"><div><strong>{t("csvTemplate")}</strong><small>{["question", "expected_answer", "expected_keywords", "selected_document_ids", "category", "priority", "conversation_key", "turn"].join(t("listSeparator"))}</small><small>{t("validationScenarioCsvHelp")}</small></div><button className="action-button secondary" onClick={downloadQuestionTemplate} type="button"><FileDown size={16} /> {t("downloadTemplate")}</button></div>
+                <label className="csv-upload-field"><Upload size={20} /><span><strong>{t("selectCsvFile")}</strong><small>.csv · UTF-8</small></span><input accept=".csv,text/csv" onChange={selectCsvFile} type="file" /></label>
+                {uploadFileName ? <div className="batch-file-status"><FileText size={18} /><span><strong>{uploadFileName}</strong><small>{uploadError ? localize(uploadError) : format("documentChatValidQuestionCount", { count: uploadQuestions.length })}</small></span></div> : null}
                 {uploadError ? <FeedbackMessage tone="error">{localize(uploadError)}</FeedbackMessage> : null}
                 {uploadQuestions.length ? <ol className="batch-question-preview">{uploadQuestions.slice(0, 3).map((item, index) => <li key={`${item.question}-${index}`}>{item.conversation_key ? `${format("validationScenarioTurnLabel", { key: item.conversation_key, turn: item.turn ?? 0 })}｜` : ""}{item.question}</li>)}{uploadQuestions.length > 3 ? <li>{format("projectChatMoreQuestions", { count: uploadQuestions.length - 3 })}</li> : null}</ol> : null}
               </div>

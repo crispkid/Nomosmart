@@ -421,7 +421,7 @@ export default function ProjectsPage() {
           <label className="project-search-field">
             <Search aria-hidden="true" size={16} />
             <input aria-label={t("projectsSearchLabel")} onChange={(event) => setSearchInput(event.target.value)} placeholder={t("projectsSearchPlaceholder")} type="search" value={searchInput} />
-            {searchInput ? <button aria-label={t("projectsClearSearch")} className="project-search-clear" onClick={() => setSearchInput("")} type="button"><X size={15} /></button> : null}
+            {searchInput ? <button aria-label={t("projectsClearSearch")} className="project-search-clear" onClick={() => setSearchInput("")} type="button"><X size={16} /></button> : null}
           </label>
           <div className="project-filter-control" ref={filterControlRef}>
             <button aria-expanded={filterOpen} className={activeFilterCount ? "action-button secondary project-tool-button active" : "action-button secondary project-tool-button"} onClick={() => filterOpen ? setFilterOpen(false) : openFilters()} ref={filterButtonRef} type="button"><SlidersHorizontal size={16} />{t("projectsFilter")}{activeFilterCount ? <span>{activeFilterCount}</span> : null}</button>
@@ -440,15 +440,15 @@ export default function ProjectsPage() {
         <section aria-labelledby="project-list-title" className="panel project-list-panel">
           <div className="panel-header">
             <h2 id="project-list-title">{t("projectsListTitle")}</h2>
-            <span aria-live="polite" className="project-result-summary">{loading ? t("loadingData") : format("projectsResultSummary", { first: resultFirst, last: resultLast, total: totalProjects })}</span>
+            <span aria-live="polite" className="project-result-summary">{loading ? t("loadingData") : format("projectsResultSummary", { first: resultFirst, last: resultLast, total: totalProjects, count: totalProjects })}</span>
           </div>
           {loading ? <div className="project-list-loading" role="status" aria-label={t("loadingData")}>{[0, 1].map((index) => <span className="project-skeleton" key={index}><i /><i /><i /></span>)}</div> : null}
-          {error ? <FeedbackMessage tone="error"><strong>{errorMessage(error)}</strong><button className="action-button secondary" onClick={refreshProjects} type="button"><RefreshCw size={15} />{t("retry")}</button></FeedbackMessage> : null}
+          {error ? <FeedbackMessage tone="error"><strong>{errorMessage(error)}</strong><button className="action-button secondary" onClick={refreshProjects} type="button"><RefreshCw size={16} />{t("retry")}</button></FeedbackMessage> : null}
           {!loading && !error && projects.length === 0 ? <div className="empty-state project-empty-state">
             <span className="project-empty-icon">{hasDiscoveryCriteria ? <Search aria-hidden="true" size={20} /> : <FolderKanban aria-hidden="true" size={20} />}</span>
             <strong>{hasDiscoveryCriteria ? t("projectsNoMatchingProjects") : t("projectsNoVisibleProjects")}</strong>
             {!hasDiscoveryCriteria && activeTab === "active" ? <p>{t("projectsEmptyHelp")}</p> : null}
-            {hasDiscoveryCriteria ? <button className="action-button secondary" onClick={clearDiscovery} type="button"><X size={15} />{t("projectsClearDiscovery")}</button>
+            {hasDiscoveryCriteria ? <button className="action-button secondary" onClick={clearDiscovery} type="button"><X size={16} />{t("projectsClearDiscovery")}</button>
               : activeTab === "active" && canCreate ? <button className="action-button" onClick={openCreate} type="button"><Plus size={16} />{t("projectsCreateProject")}</button> : null}
           </div> : null}
           {projects.length ? <div className="project-grid">
@@ -467,12 +467,12 @@ export default function ProjectsPage() {
                     : <span className={`project-authority-badge${project.is_owner ? " owner" : (project.capabilities.can_archive_project || project.capabilities.can_retry_archive_cleanup) ? " execute" : ""}`}>{projectAuthorityLabel(project)}</span>}
                 </header>
                 <p className="project-card-description">{project.description || t("projectsNoDescription")}</p>
-                {owners.length ? <p className="project-card-owners"><UserRound aria-hidden="true" size={14} />{format("projectsOwnersLine", { names: formatList(owners, locale) })}</p> : null}
+                {owners.length ? <p className="project-card-owners"><UserRound aria-hidden="true" size={16} />{format("projectsOwnersLine", { names: formatList(owners, locale) })}</p> : null}
                 {!archived ? <dl className="project-card-metrics">
-                  <div><dt><Files aria-hidden="true" size={14} />{t("projectsDocumentCount")}</dt><dd>{formatCount(project.document_count, locale)}</dd></div>
-                  <div><dt><FileCheck2 aria-hidden="true" size={14} />{t("projectsPublishedVersionCount")}</dt><dd>{formatCount(project.published_version_count, locale)}</dd></div>
-                  <div><dt><Layers aria-hidden="true" size={14} />{t("projectsChunkCount")}</dt><dd>{formatCount(project.chunk_count ?? 0, locale)}</dd></div>
-                  <div><dt><BrainCircuit aria-hidden="true" size={14} />{t("projectsModelCompleteness")}</dt><dd className={`project-model-state${project.model_configuration_state === "ready" && project.pdf_model_state !== "invalid" ? "" : " needs-attention"}`}><span>{t(project.model_configuration_state === "ready" ? "projectsBasicReady" : "projectsBasicIncomplete")}</span><small>{t(`projectsPdfModel_${project.pdf_model_state}`)}</small></dd></div>
+                  <div><dt><Files aria-hidden="true" size={16} />{t("projectsDocumentCount")}</dt><dd>{formatCount(project.document_count, locale)}</dd></div>
+                  <div><dt><FileCheck2 aria-hidden="true" size={16} />{t("projectsPublishedVersionCount")}</dt><dd>{formatCount(project.published_version_count, locale)}</dd></div>
+                  <div><dt><Layers aria-hidden="true" size={16} />{t("projectsChunkCount")}</dt><dd>{formatCount(project.chunk_count ?? 0, locale)}</dd></div>
+                  <div><dt><BrainCircuit aria-hidden="true" size={16} />{t("projectsModelCompleteness")}</dt><dd className={`project-model-state${project.model_configuration_state === "ready" && project.pdf_model_state !== "invalid" ? "" : " needs-attention"}`}><span>{t(project.model_configuration_state === "ready" ? "projectsBasicReady" : "projectsBasicIncomplete")}</span><small>{t(`projectsPdfModel_${project.pdf_model_state}`)}</small></dd></div>
                 </dl> : null}
                 <footer className="project-card-footer">
                   <div className="project-card-status">
@@ -483,8 +483,8 @@ export default function ProjectsPage() {
                     {!archived && project.capabilities.can_archive_project ? <div className="project-card-menu" data-project-menu={project.id}>
                       <button aria-expanded={menuProjectId === project.id} aria-haspopup="menu" aria-label={format("projectsMoreActions", { name: project.name })} className="ws-icon-button" onClick={() => setMenuProjectId((current) => current === project.id ? null : project.id)} type="button"><MoreHorizontal aria-hidden="true" size={16} /></button>
                       {menuProjectId === project.id ? <div className="project-card-menu-list" role="menu">
-                        <Link href={`/project/${project.id}/import`} role="menuitem"><ExternalLink aria-hidden="true" size={15} />{t("projectsOpenProject")}</Link>
-                        <button className="project-archive-action" onClick={() => { setMenuProjectId(null); void openArchive(project); }} role="menuitem" type="button"><Archive aria-hidden="true" size={15} />{t("projectsArchiveMenuItem")}</button>
+                        <Link href={`/project/${project.id}/import`} role="menuitem"><ExternalLink aria-hidden="true" size={16} />{t("projectsOpenProject")}</Link>
+                        <button className="project-archive-action" onClick={() => { setMenuProjectId(null); void openArchive(project); }} role="menuitem" type="button"><Archive aria-hidden="true" size={16} />{t("projectsArchiveMenuItem")}</button>
                       </div> : null}
                     </div> : null}
                     {!archived ? <Link className="action-button secondary project-enter-action" href={`/project/${project.id}/import`}>{t("projectsOpenProject")}<ArrowRight aria-hidden="true" size={16} /></Link> : null}
@@ -512,8 +512,8 @@ export default function ProjectsPage() {
                   {modelLoadState === "ready" && missingModelTypes.length ? <p>{format("projectsModelReadinessMissing", { models: missingModelList })}</p> : null}
                   {modelLoadState === "ready" && !missingModelTypes.length && !hasCompatibleModelPair ? <p>{t("projectsModelPairRequired")}</p> : null}
                   {modelLoadState !== "loading" ? <div className="project-model-readiness-actions">
-                    {modelLoadState === "error" ? <button className="text-link" onClick={() => { void modelsRead.reload(); }} type="button"><RefreshCw size={15} />{t("projectsModelReadinessRetry")}</button> : null}
-                    {canManageModels ? <Link className="text-link" href="/system?tab=models"><Settings size={15} />{t("projectsGoToAiModels")}</Link> : <span>{t("projectsContactAdministrator")}</span>}
+                    {modelLoadState === "error" ? <button className="text-link" onClick={() => { void modelsRead.reload(); }} type="button"><RefreshCw size={16} />{t("projectsModelReadinessRetry")}</button> : null}
+                    {canManageModels ? <Link className="text-link" href="/system?tab=models"><Settings size={16} />{t("projectsGoToAiModels")}</Link> : <span>{t("projectsContactAdministrator")}</span>}
                   </div> : null}
                 </div>
               </div> : null}

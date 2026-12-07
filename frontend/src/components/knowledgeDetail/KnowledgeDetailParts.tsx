@@ -59,7 +59,7 @@ function LayoutPipelineFallback({ detail, retryingStep, retryError, reviewLocked
   return (
     <div className={embedded ? "knowledge-detail-gate-body" : `pipeline-layout-fallback ${failedStep ? "failed" : active ? "running" : "idle"}`}>
       {!embedded ? <div className="pipeline-layout-icon" aria-hidden="true">
-        {active ? <Loader2 className="spin" size={22} /> : failedStep ? <AlertTriangle size={22} /> : <FileText size={22} />}
+        {active ? <Loader2 className="spin" size={20} /> : failedStep ? <AlertTriangle size={20} /> : <FileText size={20} />}
       </div> : null}
       <div className="pipeline-layout-content">
         {!embedded ? <><strong>{active ? t("knowledgeDetailPipelineGeneratingLayout") : failedStep ? t("knowledgeDetailPipelineFailedTitle") : t("knowledgeDetailPipelineWaitingTitle")}</strong>
@@ -163,7 +163,7 @@ export function TagEditor({
           <span className={`knowledge-tag-chip tag-source-${tag.source}`} key={tag.tag_id}>
             <em>{tag.tag_text}</em>
             <small>{tag.source}</small>
-            <button aria-label={`${t("knowledgeDetailDeleteTag")} ${tag.tag_text}`} disabled={disabled || busy} onClick={() => onDelete(tag.tag_id)} type="button"><Trash2 size={12} /></button>
+            <button aria-label={`${t("knowledgeDetailDeleteTag")} ${tag.tag_text}`} disabled={disabled || busy} onClick={() => onDelete(tag.tag_id)} type="button"><Trash2 size={16} /></button>
           </span>
         )) : <small>{t("knowledgeDetailNoTags")}</small>}
         {adding ? (
@@ -192,9 +192,9 @@ export function TagEditor({
             value={draft}
           />
         ) : (
-          <button className="knowledge-tag-add-button" disabled={disabled || busy} onClick={() => setAdding(true)} title={t("knowledgeDetailAddTag")} type="button"><Plus size={15} /></button>
+          <button className="knowledge-tag-add-button" disabled={disabled || busy} onClick={() => setAdding(true)} title={t("knowledgeDetailAddTag")} type="button"><Plus size={16} /></button>
         )}
-        <button className="knowledge-tag-auto-button" disabled={disabled || busy} onClick={onAuto} title={t("knowledgeDetailAutoTag")} type="button">{busy ? <Loader2 className="spin" size={15} /> : <Wand2 size={15} />}</button>
+        <button className="knowledge-tag-auto-button" disabled={disabled || busy} onClick={onAuto} title={t("knowledgeDetailAutoTag")} type="button">{busy ? <Loader2 className="spin" size={16} /> : <Wand2 size={16} />}</button>
       </div>
     </div>
   );

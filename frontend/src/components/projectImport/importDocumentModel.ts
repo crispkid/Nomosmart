@@ -25,9 +25,11 @@ const REFERENCE_SOURCE = "reference";
 
 export function sourceTypeLabel(document: Pick<DocumentItem, "sourceType" | "serviceSource">, t: Translate, format: Format) {
   if (document.sourceType === FILE_UPLOAD_SOURCE) return t("projectImportSourceFileUpload");
-  if (document.sourceType === SERVICE_SOURCE) return format("projectImportSourceService", { type: document.serviceSource?.serviceType ?? "" });
+  if (document.sourceType === "project_reference") return t("projectImportReferenceOtherProject");
+  if (document.sourceType?.endsWith("_service") && !document.serviceSource) return t("documentSourceService");
+  if (document.sourceType === SERVICE_SOURCE) return document.serviceSource?.serviceType ? format("projectImportSourceService", { type: document.serviceSource.serviceType }) : t("documentSourceService");
   if (document.sourceType === REFERENCE_SOURCE) return t("projectImportReferenceOtherProject");
-  return document.sourceType;
+  return t("documentSourceOther"); // UIFIX541-003: never the API code
 }
 
 /** TEXT538-001 (E48): API timestamps (UTC ISO) are shown in the user's time zone and locale, with the date. */

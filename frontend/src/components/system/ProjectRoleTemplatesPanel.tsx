@@ -84,7 +84,7 @@ export function ProjectRoleTemplatesPanel() {
     {rows.length ? <DataTable rows={rows} rowKey={row => row.id} wrapClassName="project-role-table" columns={[
       { key: "name", header: t("projectRoleTemplateName"), rowHeader: true, cell: row => <>
         <strong>{templateName(row, t)}</strong>
-        {row.builtin_key ? <span className="project-role-badge"><Lock size={12} aria-hidden="true" />{t("projectRoleTemplateBuiltin")}</span> : null}
+        {row.builtin_key ? <span className="project-role-badge"><Lock size={16} aria-hidden="true" />{t("projectRoleTemplateBuiltin")}</span> : null}
         {!row.is_active ? <span className="project-role-badge muted">{t("systemDisabled")}</span> : null}
         {row.description && !row.builtin_key ? <small>{row.description}</small> : null}
       </> },
@@ -92,10 +92,10 @@ export function ProjectRoleTemplatesPanel() {
         {row.operations.map(operation => <li key={operation}>{t(operationLabelKeys[operation])}</li>)}</ul> },
       { key: "usage", header: t("projectRoleTemplateUsage"), cell: row => format("projectRoleTemplateUsageValue", { members: formatCount(row.member_count), projects: formatCount(row.project_count) }) },
       { key: "actions", headerLabel: t("systemActionsColumn"), className: "approval-administration-nowrap", cell: row => <div className="project-role-actions">
-        {canCreate ? <button className="icon-text-button" type="button" onClick={() => open("create", row)}><Copy size={15} />{t("projectRoleTemplateCopy")}</button> : null}
-        {canEdit && !row.builtin_key ? <button className="icon-text-button" type="button" onClick={() => open("edit", row)}><Pencil size={15} />{t("systemEdit")}</button> : null}
-        {canEdit && !row.builtin_key ? <button className="icon-text-button" type="button" disabled={busyId === row.id} onClick={() => void toggle(row)}><Power size={15} />{t(row.is_active ? "projectRoleTemplateDisable" : "projectRoleTemplateEnable")}</button> : null}
-        {canDelete && !row.builtin_key ? <button className="icon-text-button danger" type="button" onClick={() => { setError(""); setNotice(""); setRemoving(row); }}><Trash2 size={15} />{t("delete")}</button> : null}
+        {canCreate ? <button className="icon-text-button" type="button" onClick={() => open("create", row)}><Copy size={16} />{t("projectRoleTemplateCopy")}</button> : null}
+        {canEdit && !row.builtin_key ? <button className="icon-text-button" type="button" onClick={() => open("edit", row)}><Pencil size={16} />{t("systemEdit")}</button> : null}
+        {canEdit && !row.builtin_key ? <button className="icon-text-button" type="button" disabled={busyId === row.id} onClick={() => void toggle(row)}><Power size={16} />{t(row.is_active ? "projectRoleTemplateDisable" : "projectRoleTemplateEnable")}</button> : null}
+        {canDelete && !row.builtin_key ? <button className="icon-text-button danger" type="button" onClick={() => { setError(""); setNotice(""); setRemoving(row); }}><Trash2 size={16} />{t("delete")}</button> : null}
       </div> },
     ]} /> : templates.status === "loading" ? <p className="field-note">{t("loadingData")}</p> : <p className="field-note">{t("projectRoleTemplatesEmpty")}</p>}
     {draft ? <TemplateDialog draft={draft} onClose={() => setDraft(null)} onSaved={(message) => { setDraft(null); setNotice(message); templates.reload(); }} /> : null}

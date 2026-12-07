@@ -205,7 +205,7 @@ export function ContentChecklist({ detail, onLocate, t, format }: { detail: Know
   const row = (label: string, value: string | number) => <div className="station-check-row"><span>{label}</span><strong>{value}</strong></div>;
   const items = (entries: ChecklistItem[]) => entries.length ? (
     <ul className="station-check-items">{entries.slice(0, 50).map(item => (
-      <li key={item.key}><button className="text-link" onClick={() => onLocate(item.excerpt)} type="button"><FileText size={14} /> {item.excerpt}</button></li>
+      <li key={item.key}><button className="text-link" onClick={() => onLocate(item.excerpt)} type="button"><FileText size={16} /> {item.excerpt}</button></li>
     ))}</ul>
   ) : <small className="field-note">{t("stationChecklistNone")}</small>;
   return (
@@ -317,8 +317,8 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
   return (
     <div className="chunk-reference-panel">
       <div className="chunk-reference-head">
-        <strong><Link2 size={15} /> {t("referencesTitle")}</strong>
-        <small>{format("referencesSummary", { total: live.length, unresolved: unresolved.length })}</small>
+        <strong><Link2 size={16} /> {t("referencesTitle")}</strong>
+        <small>{format("referencesSummary", { total: live.length, unresolved: unresolved.length, count: live.length })}</small>
         <label className="overlap-filter"><input checked={onlyUnresolved} onChange={event => onOnlyUnresolved(event.target.checked)} type="checkbox" /> {t("referencesUnresolvedOnly")}</label>
       </div>
       {loadError ? <FeedbackMessage tone="error">{t("referencesLoadFailed")}</FeedbackMessage> : null}
@@ -343,7 +343,7 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
                 </select>
                 {item.status !== "external" ? <button className="action-button secondary compact" disabled={busy !== null} onClick={() => void run(`${item.id}:external`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "external" }))} type="button">{t("referencesMarkExternal")}</button> : null}
                 {item.status !== "unresolved" ? <button className="action-button secondary compact" disabled={busy !== null} onClick={() => void run(`${item.id}:unresolve`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "unresolve" }))} type="button">{t("referencesUnresolve")}</button> : null}
-                <button aria-label={t("referencesDelete")} className="icon-button" disabled={busy !== null} onClick={() => void run(`${item.id}:delete`, () => deleteChunkReference(apiFetch, projectId, documentId, versionId, item.id, item.lock_version))} title={t("referencesDelete")} type="button"><Trash2 size={15} /></button>
+                <button aria-label={t("referencesDelete")} className="icon-button" disabled={busy !== null} onClick={() => void run(`${item.id}:delete`, () => deleteChunkReference(apiFetch, projectId, documentId, versionId, item.id, item.lock_version))} title={t("referencesDelete")} type="button"><Trash2 size={16} /></button>
               </div>
             ) : null}
           </li>

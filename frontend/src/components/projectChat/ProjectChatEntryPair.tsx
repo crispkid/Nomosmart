@@ -24,9 +24,9 @@ export function ProjectChatEntryPair({ access, authorName, entry, judgments, per
   const { t, localize } = useI18n();
   return (
     <div className="chat-response-pair">
-      <article className="chat-message user-message"><div className="message-avatar"><UserRound size={17} /></div><div className="user-message-body"><small>{authorName}</small><p>{entry.question}</p></div></article>
+      <article className="chat-message user-message"><div className="message-avatar"><UserRound size={18} /></div><div className="user-message-body"><small>{authorName}</small><p>{entry.question}</p></div></article>
       <article aria-busy={entry.loading || undefined} className="chat-message assistant-message">
-        <div className="message-avatar"><Bot size={17} /></div>
+        <div className="message-avatar"><Bot size={18} /></div>
         <div className="assistant-message-body">
           <small>NomoSmart · {retrievalLabel(entry.retrievalStrategy, t)}</small>
           {entry.loading ? (entry.answer ? <p className="chat-streaming-answer">{entry.answer}</p> : <ChatWaitingIndicator label={t("projectChatQueryingPublishedKnowledge")} />) : entry.error ? <FeedbackField>{localize(entry.error)}</FeedbackField> : (
@@ -41,8 +41,8 @@ export function ProjectChatEntryPair({ access, authorName, entry, judgments, per
           )}
           {!entry.loading && !entry.error ? <ChatTurnContextNote context={entry.context} /> : null}
           <div className="answer-judgment">
-            <button disabled={!entry.recordId || !access.canEvaluate} className={judgments[entry.id] === "correct" ? "selected correct" : ""} onClick={() => void persistFeedback(entry, "correct")} type="button"><CheckCircle2 size={15} /> {t("answerCorrect")}</button>
-            <button disabled={!entry.recordId || !access.canEvaluate} className={judgments[entry.id] === "revision" ? "selected needs-revision" : ""} onClick={() => { if (!access.canEvaluate) return; setRevisionEntryId(entry.id); setRevisionText(""); }} type="button"><Wrench size={15} /> {t("answerNeedsRevision")}</button>
+            <button disabled={!entry.recordId || !access.canEvaluate} className={judgments[entry.id] === "correct" ? "selected correct" : ""} onClick={() => void persistFeedback(entry, "correct")} type="button"><CheckCircle2 size={16} /> {t("answerCorrect")}</button>
+            <button disabled={!entry.recordId || !access.canEvaluate} className={judgments[entry.id] === "revision" ? "selected needs-revision" : ""} onClick={() => { if (!access.canEvaluate) return; setRevisionEntryId(entry.id); setRevisionText(""); }} type="button"><Wrench size={16} /> {t("answerNeedsRevision")}</button>
           </div>
         </div>
       </article>

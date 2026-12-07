@@ -13,7 +13,7 @@ const stateBadgeIcons = { green: CheckCircle2, gold: AlertTriangle, gray: MinusC
 /** Tone is always paired with text and an icon, never color alone. */
 export function StateBadge({ children, tone = "green" }: { children: ReactNode; tone?: StateTone }) {
   const Icon = stateBadgeIcons[tone];
-  return <span className={`system-state system-state-${tone}`}><Icon aria-hidden="true" size={12} />{children}</span>;
+  return <span className={`system-state system-state-${tone}`}><Icon aria-hidden="true" size={16} />{children}</span>;
 }
 
 export function statusTone(status: string): StateTone {

@@ -262,7 +262,7 @@ export function createProjectPermissionView(state: ProjectPermissionState, actio
                         <span className="project-permission-selected-user" key={user.id}>
                           {formatPersonName(user, locale)}
                           <button aria-label={t("projectImportRemovePendingMember")} onClick={() => setPendingPermissionUsers((current) => current.filter((item) => item.id !== user.id))} type="button">
-                            <X size={13} />
+                            <X size={16} />
                           </button>
                         </span>
                       ))}
@@ -282,7 +282,7 @@ export function createProjectPermissionView(state: ProjectPermissionState, actio
                         <div>
                           <strong>{formatPersonName(member, locale)}</strong>
                           <small>{member.email ?? member.user_id}</small>
-                          {protection ? <span className="project-permission-protection-reason" id={protectionId}><ShieldCheck size={13} />{t(protection === "last_owner" ? "projectImportLastOwnerProtected" : "projectImportSelfOwnerProtected")}</span> : null}
+                          {protection ? <span className="project-permission-protection-reason" id={protectionId}><ShieldCheck size={16} />{t(protection === "last_owner" ? "projectImportLastOwnerProtected" : "projectImportSelfOwnerProtected")}</span> : null}
                         </div>
                         <ProjectMemberRoleSelector
                           describedBy={protectionId}
@@ -300,7 +300,7 @@ export function createProjectPermissionView(state: ProjectPermissionState, actio
                               ? <option value={member.role_template_id}>{member.role_template_builtin_key ? permissionRoleLabel(member.role_template_builtin_key) : member.role_template_name ?? ""}</option> : null}
                             {roleTemplates.map((template) => <option key={template.id} value={template.id}>{templateName(template, t)}</option>)}
                           </select></label> : null}
-                        {protection ? null : <button className="icon-button danger" disabled={!canManageProjectPermissions || busy} onClick={() => { void removeProjectPermissionMember(member.user_id); }} title={t("projectImportRemoveMember")} type="button" aria-label={t("projectImportRemoveMember")}><Trash2 size={17} /></button>}
+                        {protection ? null : <button className="icon-button danger" disabled={!canManageProjectPermissions || busy} onClick={() => { void removeProjectPermissionMember(member.user_id); }} title={t("projectImportRemoveMember")} type="button" aria-label={t("projectImportRemoveMember")}><Trash2 size={18} /></button>}
                       </article>
                     );
                   })}

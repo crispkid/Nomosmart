@@ -111,8 +111,8 @@ export function ProjectReferenceModal({
           <button className={mode === "copy" ? "active" : ""} onClick={() => switchMode("copy")} type="button"><Copy size={16} /> {t("referenceModeCopy")}</button>
         </div>
         {resultCount !== null ? <div className="reference-result"><CheckCircle2 size={20} /><span><strong>{format("referenceResultTitle", { count: resultCount })}</strong><small>{t("referenceResultHelp")}</small></span></div> : null}
-        {loading ? <div className="empty-state compact" role="status"><LoaderCircle size={22} /><p>{t("referenceLoadingSources")}</p></div> : null}
-        {error ? <FeedbackMessage tone="error"><strong>{localize(error)}</strong><button className="text-link" onClick={onRefresh} type="button"><RefreshCcw size={15} /> {t("retry")}</button></FeedbackMessage> : null}
+        {loading ? <div className="empty-state compact" role="status"><LoaderCircle size={20} /><p>{t("referenceLoadingSources")}</p></div> : null}
+        {error ? <FeedbackMessage tone="error"><strong>{localize(error)}</strong><button className="text-link" onClick={onRefresh} type="button"><RefreshCcw size={16} /> {t("retry")}</button></FeedbackMessage> : null}
         {!loading && !error && !sources.length ? <div className="empty-state compact"><FolderKanban size={24} /><p>{t("projectImportNoReferenceProjects")}</p></div> : null}
         {!loading && !error && sources.length ? (
           <div className="reference-picker-layout">
@@ -126,7 +126,7 @@ export function ProjectReferenceModal({
               ))}
             </aside>
             <div className="reference-documents">
-              <label className="reference-search"><Search size={15} /><input aria-label={t("referenceSearchPlaceholder")} onChange={(event) => setQuery(event.target.value)} placeholder={t("referenceSearchPlaceholder")} value={query} /></label>
+              <label className="reference-search"><Search size={16} /><input aria-label={t("referenceSearchPlaceholder")} onChange={(event) => setQuery(event.target.value)} placeholder={t("referenceSearchPlaceholder")} value={query} /></label>
               <div className="reference-document-list">
                 {documents.map((document) => {
                   const key = selectionKey(activeProject.id, document.id);
@@ -135,15 +135,15 @@ export function ProjectReferenceModal({
                   return (
                     <article className={disabledDuplicate ? "duplicate" : ""} key={document.id}>
                       <div className="reference-document-head">
-                        <FileText size={17} />
+                        <FileText size={18} />
                         <div><strong>{document.title}</strong><small>{t("referenceOwner")} {document.owner ?? t("projectImportSystemSync")}</small></div>
                         {disabledDuplicate ? <span>{t("referenceDuplicate")}</span> : null}
                       </div>
-                      {disabledDuplicate && document.duplicate ? <div className="reference-duplicate-note"><AlertTriangle size={14} /> {format("referenceDuplicateNote", { title: document.duplicate.target_title, version: document.duplicate.source_version_label })}</div> : (
+                      {disabledDuplicate && document.duplicate ? <div className="reference-duplicate-note"><AlertTriangle size={16} /> {format("referenceDuplicateNote", { title: document.duplicate.target_title, version: document.duplicate.source_version_label })}</div> : (
                         <div className="reference-version-options">
                           {document.versions.map((version) => (
                             <button aria-pressed={selected?.version.id === version.id} className={selected?.version.id === version.id ? "selected" : ""} key={version.id} onClick={() => selectVersion(activeProject, document, version)} type="button">
-                              <span className="reference-radio">{selected?.version.id === version.id ? <Check size={12} /> : null}</span>
+                              <span className="reference-radio">{selected?.version.id === version.id ? <Check size={16} /> : null}</span>
                               {version.version_label}
                               {version.status === "active" ? <em>{t("labelActive")}</em> : <small>{t("referenceHistoricalVersion")}</small>}
                             </button>
@@ -161,8 +161,8 @@ export function ProjectReferenceModal({
                 <article key={selectionKey(item.project.id, item.document.id)}>
                   <span><strong>{item.document.title}</strong><small>{item.project.name} · {item.version.version_label}</small></span>
                   {mode === "copy" ? <label className="field-stack reference-copy-title"><span>{t("referenceCopyTitleLabel")}</span><input maxLength={200} onChange={(event) => { const title = event.target.value; setSelections((current) => { const key = selectionKey(item.project.id, item.document.id); return current[key] ? { ...current, [key]: { ...current[key], title } } : current; }); }} placeholder={item.document.title} value={item.title ?? ""} /></label> : null}
-                  <button aria-label={format("referenceRemoveDocument", { title: item.document.title })} onClick={() => setSelections((current) => { const next = { ...current }; delete next[selectionKey(item.project.id, item.document.id)]; return next; })} type="button"><Trash2 size={14} /></button>
-                  {item.version.status !== "active" ? <em><AlertTriangle size={12} /> {t("referenceOldVersion")}</em> : null}
+                  <button aria-label={format("referenceRemoveDocument", { title: item.document.title })} onClick={() => setSelections((current) => { const next = { ...current }; delete next[selectionKey(item.project.id, item.document.id)]; return next; })} type="button"><Trash2 size={16} /></button>
+                  {item.version.status !== "active" ? <em><AlertTriangle size={16} /> {t("referenceOldVersion")}</em> : null}
                 </article>
               )) : <p>{t("referenceNoSelection")}</p>}
             </aside>

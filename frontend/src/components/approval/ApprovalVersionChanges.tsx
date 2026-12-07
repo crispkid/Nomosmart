@@ -10,10 +10,10 @@ function NameChanges({ added, removed, icon: Icon, title }: { added: string[]; r
   const { t } = useI18n();
   return (
     <section className="approval-changes-block">
-      <h4><Icon aria-hidden="true" size={14} />{title}</h4>
+      <h4><Icon aria-hidden="true" size={16} />{title}</h4>
       {added.length || removed.length ? <ul className="approval-changes-names">
-        {added.map((name) => <li className="is-added" key={`added:${name}`}><Plus aria-hidden="true" size={12} /><span className="sr-only">{t("approvalChangesLineAdded")}</span>{name}</li>)}
-        {removed.map((name) => <li className="is-removed" key={`removed:${name}`}><Minus aria-hidden="true" size={12} /><span className="sr-only">{t("approvalChangesLineRemoved")}</span><del>{name}</del></li>)}
+        {added.map((name) => <li className="is-added" key={`added:${name}`}><Plus aria-hidden="true" size={16} /><span className="sr-only">{t("approvalChangesLineAdded")}</span>{name}</li>)}
+        {removed.map((name) => <li className="is-removed" key={`removed:${name}`}><Minus aria-hidden="true" size={16} /><span className="sr-only">{t("approvalChangesLineRemoved")}</span><del>{name}</del></li>)}
       </ul> : <p className="approval-changes-note">{t("approvalChangesNone")}</p>}
     </section>
   );
@@ -29,7 +29,7 @@ export function ApprovalVersionChangesView({ changes }: { changes: ApprovalVersi
       {changes.first_submission ? <p className="approval-changes-note">{t("approvalChangesFirstSubmission")}</p> : <>
         <p className="approval-changes-note">{format("approvalChangesComparedWith", { version: changes.previous_version_label ?? t("approvalChangesPreviousPublished") })}</p>
         <section className="approval-changes-block">
-          <h4><FilePen aria-hidden="true" size={14} />{t("approvalChangesText")}{changes.text_status === "available" ? <small>{format("approvalChangesLineCounts", { added: changes.lines_added, removed: changes.lines_removed })}</small> : null}</h4>
+          <h4><FilePen aria-hidden="true" size={16} />{t("approvalChangesText")}{changes.text_status === "available" ? <small>{format("approvalChangesLineCounts", { added: changes.lines_added, removed: changes.lines_removed })}</small> : null}</h4>
           {changes.text_status === "unchanged" ? <p className="approval-changes-note">{t("approvalChangesTextUnchanged")}</p>
             : changes.text_status === "unavailable" ? <p className="approval-changes-note">{t("approvalChangesTextUnavailable")}</p>
               : <ol className="approval-changes-lines">

@@ -14,6 +14,7 @@ import { tabIndexForKey } from "@/lib/workspaceNavigation";
 import { ArrowRight, ArrowUpDown, CheckCircle2, ChevronRight, Loader2, RefreshCw } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AppShell, StatCard, StatusToneBadge, ToneBadge } from "@/components/AppShell";
+import { sourceTypeLabel } from "@/components/projectImport/importDocumentModel";
 import { ApprovalPreview } from "@/components/approval/ApprovalPreview";
 import { listApprovalHistoryPage, listMyApprovalSubmissionsPage, listPendingApprovalsPage, listPendingPublishApprovalsPage, listRejectedApprovalsPage, publishDocumentVersion, type ApprovalPendingPublishResponse, type ApprovalTaskResponse } from "@/lib/api";
 import { formatShortDateTime } from "@/lib/dateFormat";
@@ -23,7 +24,7 @@ import { DropdownSelect } from "@/components/DropdownSelect";
 import { t as translate, type Locale } from "@/lib/i18n";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
-import { formatPersonName } from "@/lib/personName";
+import { approvalItemNames, approvalSubmitterDetail, approvalSubmitterName } from "@/lib/approvalNames";
 import { projectColorClass } from "@/lib/projectColor";
 
 type Translate = (key: TranslationKey) => string;
@@ -36,29 +37,6 @@ function stageLabel(stage: string, t: Translate) {
 function shortId(value: string) {
   return value.slice(0, 8);
 }
-
-type SubmitterDisplay = {
-  submitter_given_name: string | null;
-  submitter_family_name: string | null;
-  submitter_name: string | null;
-  submitter_email: string | null;
-  submitter_id: string | null;
-};
-
-function displaySubmitterName(item: SubmitterDisplay, locale: Locale) {
-  return formatPersonName({
-    given_name: item.submitter_given_name,
-    family_name: item.submitter_family_name,
-    display_name: item.submitter_name
-  }, locale) || item.submitter_email || (item.submitter_id ? shortId(item.submitter_id) : "-");
-}
-
-function displaySubmitterDetail(item: SubmitterDisplay, t: Translate) {
-  if (item.submitter_name && item.submitter_email) return item.submitter_email;
-  if (!item.submitter_id) return t("approvalSubmitterUnknown");
-  return `${t("approvalSubmitter")} ${shortId(item.submitter_id)}`;
-}
-
 
 // CHG-495 M21: list and summary side by side above 1280px; narrower screens open the detail page.
 const wideQuery = "(min-width: 1281px)";
@@ -161,7 +139,7 @@ export default function ApprovalPage() {
     }
   }
 
-  const projectLine = (projectId: string, projectName: string | null) => <><span aria-hidden="true" className={`project-color-dot ${projectColorClass(projectId)}`} />{projectName ?? `${t("approvalProjectLabel")} ${shortId(projectId)}`}</>;
+  const projectLine = (projectId: string, projectName: string | null) => <><span aria-hidden="true" className={`project-color-dot ${projectColorClass(projectId)}`} />{approvalItemNames({ project_name: projectName }, t).project}</>;
   const listTitle = activeTab === "pending" ? t("approvalPendingList") : activeTab === "mine" ? t("approvalMySubmissionsPanel") : activeTab === "history" ? t("approvalTabHistory") : t("approvalTabRejected");
 
   return (
@@ -179,7 +157,7 @@ export default function ApprovalPage() {
         <ReadResourceStatus label={t("approval")} loading={summaryRead.status === "loading"} error={summaryRead.error} onRetry={summaryRead.reload} />
         {activeTab !== "publish" ? <ReadResourceStatus label={t("approvalPublishControl")} loading={false} error={publishRead.error} onRetry={publishRead.retry} /> : null}
         {currentPublication?.error ? <FeedbackMessage title={t("approvalPublishFailed")}>{operationalErrorMessage(currentPublication.error, t, format, "approvalPublishFailed")}</FeedbackMessage> : null}
-        {currentPublication?.generation !== undefined ? <section className="approval-result approve" role="status"><CheckCircle2 size={17} /> {format("approvalPublishedGeneration", { generation: currentPublication.generation })}</section> : null}
+        {currentPublication?.generation !== undefined ? <section className="approval-result approve" role="status"><CheckCircle2 size={18} /> {format("approvalPublishedGeneration", { generation: currentPublication.generation })}</section> : null}
 
         <div aria-label={t("approvalTabsLabel")} className="ws-tabs approval-tabs" role="tablist">
           {tabs.map((tab, index) => <button aria-controls={`${tabGroupId}-panel`} aria-selected={activeTab === tab.id} className="ws-tab" id={`${tabGroupId}-${tab.id}`} key={tab.id} onClick={() => openTab(tab.id)} onKeyDown={event => {
@@ -197,7 +175,7 @@ export default function ApprovalPage() {
               <header className="approval-list-header approval-publish-toolbar" aria-live="polite">
                 <h2 id={`${tabGroupId}-publish-title`}>{t("approvalPendingPublishPanel")}</h2>
                 <span>{publishRead.ready ? format(publishRead.total !== null ? "approvalPendingPublishCount" : "approvalPendingPublishUnknownTotal", { count: pendingPublish.length, total: publishRead.total ?? "—" }) : "—"}</span>
-                <button aria-label={format("uiReadRetrySection", { section: t("approvalPendingPublishPanel") })} className="action-button secondary" disabled={publishRead.loading} onClick={() => { void publishRead.reload(); }} type="button"><RefreshCw aria-hidden="true" size={15} />{t("uiReadRetry")}</button>
+                <button aria-label={format("uiReadRetrySection", { section: t("approvalPendingPublishPanel") })} className="action-button secondary" disabled={publishRead.loading} onClick={() => { void publishRead.reload(); }} type="button"><RefreshCw aria-hidden="true" size={16} />{t("uiReadRetry")}</button>
               </header>
               {publishRead.stale ? <p className="form-helper approval-list-note" role="status">{t("approvalPendingPublishStale")}</p> : null}
               <ReadResourceStatus label={t("approvalPendingPublishPanel")} loading={publishRead.loading} error={publishRead.error} onRetry={publishRead.retry} />
@@ -207,10 +185,10 @@ export default function ApprovalPage() {
                   return (
                     <div aria-busy={publishingThisVersion} className="table-row approval-submission-row approval-pending-publish-row" key={item.document_version_id}>
                       <div className="approval-row-main">
-                        <strong>{item.document_title ?? `${t("approvalDocument")} ${shortId(item.document_id)}`}<span className="approval-version-label">{item.version_label ?? shortId(item.document_version_id)}</span></strong>
+                        <strong>{approvalItemNames(item, t).document}<span className="approval-version-label">{approvalItemNames(item, t).version}</span></strong>
                         <small className="approval-row-line">
                           <span>{projectLine(item.project_id, item.project_name)}</span>
-                          <span title={displaySubmitterDetail(item, t)}>{t("approvalSubmitter")} {displaySubmitterName(item, locale)}</span>
+                          <span title={approvalSubmitterDetail(item, t)}>{t("approvalSubmitter")} {approvalSubmitterName(item, locale, t)}</span>
                           <span>{item.approved_at ? `${t("approvalWorkflowApproved")} ${formatShortDateTime(item.approved_at, locale)}` : t("approvalApprovedTimeUnknown")}</span>
                         </small>
                       </div>
@@ -235,13 +213,13 @@ export default function ApprovalPage() {
                 <header className="approval-list-header read-resource-toolbar" aria-live="polite">
                   <h2 id={`${tabGroupId}-list-title`}>{listTitle}</h2>
                   <span>{loadedLabel(activeRead.ready, activeRead.items.length)}</span>
-                  {activeTab === "pending" ? <label className="approval-sort"><ArrowUpDown aria-hidden="true" size={15} /><span className="sr-only">{t("approvalSortLabel")}</span>
+                  {activeTab === "pending" ? <label className="approval-sort"><ArrowUpDown aria-hidden="true" size={16} /><span className="sr-only">{t("approvalSortLabel")}</span>
                     <DropdownSelect aria-label={t("approvalSortLabel")} onChange={event => setPendingSort(event.target.value === "due" ? "due" : "submitted")} value={pendingSort}>
                       <option value="submitted">{t("approvalSortNewest")}</option>
                       <option value="due">{t("approvalSortDue")}</option>
                     </DropdownSelect>
                   </label> : null}
-                  <button className="action-button secondary" disabled={activeRead.loading} onClick={() => { void activeRead.reload(); }} type="button"><RefreshCw aria-hidden="true" size={15} />{t("uiReadRetry")}</button>
+                  <button className="action-button secondary" disabled={activeRead.loading} onClick={() => { void activeRead.reload(); }} type="button"><RefreshCw aria-hidden="true" size={16} />{t("uiReadRetry")}</button>
                 </header>
                 <ReadResourceStatus loading={activeRead.loading} error={activeRead.error} onRetry={activeRead.ready ? activeRead.loadMore : activeRead.reload} />
                 {activeTab === "mine" ? (
@@ -249,7 +227,7 @@ export default function ApprovalPage() {
                     {submissions.map((submission) => (
                       <div className="table-row approval-submission-row" key={submission.id}>
                         <div className="approval-row-main">
-                          <strong>{submission.document_title ?? `${t("approvalDocument")} ${shortId(submission.document_id)}`}<span className="approval-version-label">{submission.version_label ?? shortId(submission.document_version_id)}</span></strong>
+                          <strong>{approvalItemNames(submission, t).document}<span className="approval-version-label">{approvalItemNames(submission, t).version}</span></strong>
                           <small className="approval-row-line">
                             <span>{projectLine(submission.project_id, submission.project_name)}</span>
                             <span>{t("approvalSubmission")} {shortId(submission.id)} · {formatShortDateTime(submission.submitted_at, locale)}</span>
@@ -268,14 +246,14 @@ export default function ApprovalPage() {
                       return (
                         <Link aria-current={previewTaskId === approval.id ? "true" : undefined} className="table-row approval-task-row" href={`/approve/${approval.id}`} key={approval.id} onClick={event => selectTask(event, approval.id)}>
                           <div className="approval-row-main">
-                            <strong>{approval.document_title ?? `${t("approvalDocument")} ${shortId(approval.document_id)}`}<span className="approval-version-label">{approval.version_label ?? shortId(approval.document_version_id)}</span></strong>
+                            <strong>{approvalItemNames(approval, t).document}<span className="approval-version-label">{approvalItemNames(approval, t).version}</span></strong>
                             <small className="approval-row-line">
                               <span>{projectLine(approval.project_id, approval.project_name)}</span>
                               <span>{stageLabel(approval.review_stage, t)}</span>
-                              <span title={displaySubmitterDetail(approval, t)}>{t("approvalSubmitter")} {displaySubmitterName(approval, locale)}</span>
+                              <span title={approvalSubmitterDetail(approval, t)}>{t("approvalSubmitter")} {approvalSubmitterName(approval, locale, t)}</span>
                               <span>{formatShortDateTime(approval.submitted_at, locale)}</span>
                               {activeTab !== "pending" && approval.completed_at ? <span>{t("approvalFilterCompletedTime")} {formatShortDateTime(approval.completed_at, locale)}</span> : null}
-                              {activeTab !== "pending" && approval.source_type ? <span>{approval.source_type}</span> : null}
+                              {activeTab !== "pending" && approval.source_type ? <span>{sourceTypeLabel({ sourceType: approval.source_type }, t, format)}</span> : null}
                             </small>
                           </div>
                           <span className="approval-row-badges">
@@ -283,7 +261,7 @@ export default function ApprovalPage() {
                             {ownSubmission && activeTab === "pending" ? <ToneBadge tone="violet">{t("approvalOwnSubmissionBadge")}</ToneBadge> : null}
                             <StatusToneBadge status={approval.status} />
                           </span>
-                          <ChevronRight aria-hidden="true" className="approval-row-chevron" size={17} />
+                          <ChevronRight aria-hidden="true" className="approval-row-chevron" size={18} />
                         </Link>
                       );
                     })}

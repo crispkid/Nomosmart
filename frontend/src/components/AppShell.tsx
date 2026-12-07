@@ -192,7 +192,7 @@ export function WorkspaceChrome({ children }: { children: React.ReactNode }) {
           <button className="ws-account-trigger" type="button" aria-expanded={accountOpen} aria-haspopup="true" aria-label={format("headerAccountMenu", { name: userDisplayName })} onClick={() => setAccountOpen(open => !open)}>
             <span className="ws-avatar" aria-hidden>{initialOf(userDisplayName)}</span>
             <span className="ws-account-name"><span>{userDisplayName}</span>{department ? <small>{department}</small> : null}</span>
-            <ChevronsUpDown size={15} aria-hidden />
+            <ChevronsUpDown size={16} aria-hidden />
           </button>
           {accountOpen ? <div className="ws-account-panel"><AccountControls onDone={() => setAccountOpen(false)} /></div> : null}
         </div>
@@ -294,7 +294,7 @@ export function StatusBadge({ status }: { status: string }) {
   const { t } = useI18n();
   const tone = ["failed", "review_rejected", "deleted"].includes(status) ? "error" : ["completed", "approved", "published_active", "active", "submission_ready", "publish_ready", "skipped"].includes(status) ? "success" : status === "inactive" || !statusLabelKeys[status] ? "warning" : "info";
   const Icon = feedbackIcons[tone];
-  return <span className={`status-badge feedback-status-badge feedback-${tone}`}><Icon size={14} aria-hidden="true" />{statusLabel(status, t)}</span>;
+  return <span className={`status-badge feedback-status-badge feedback-${tone}`}><Icon size={16} aria-hidden="true" />{statusLabel(status, t)}</span>;
 }
 
 export type BadgeTone = "accent" | "info" | "amber" | "danger" | "violet" | "neutral";

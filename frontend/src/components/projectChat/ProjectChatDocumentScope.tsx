@@ -31,12 +31,12 @@ export function ProjectChatDocumentScope({ allIds, documentDisabledLabel, docume
         <div><strong>{t("projectChatDocumentSelection")}</strong><small>{format("projectChatActiveDocumentCount", { source: documentSourceLabel, selected: selectedIds.length, total: eligibleIds.length })}</small></div>
         {fixedVersionId === undefined ? <div><button onClick={() => setSelectedIds(allIds)} type="button">{t("projectChatSelectAll")}</button><button onClick={() => setSelectedIds([])} type="button">{t("projectChatClearSelection")}</button></div> : null}
       </div>
-      <label className="project-document-search"><Search size={15} /><input aria-label={t("projectChatSearchReferenceDocuments")} onChange={(event) => setQuery(event.target.value)} placeholder={t("projectChatSearchDocumentPlaceholder")} value={query} /></label>
+      <label className="project-document-search"><Search size={16} /><input aria-label={t("projectChatSearchReferenceDocuments")} onChange={(event) => setQuery(event.target.value)} placeholder={t("projectChatSearchDocumentPlaceholder")} value={query} /></label>
       <div className="project-document-options">
         {filtered.map((document) => {
           const selected = selectedIds.includes(document.id);
           const eligible = isDocumentEligible(document);
-          return <button aria-disabled={!eligible} aria-pressed={selected} className={`${selected ? "selected" : ""}${!eligible ? " disabled" : ""}`} disabled={!eligible} key={document.id} onClick={() => toggleDocument(document.id)} type="button"><span className="document-check">{selected ? <Check size={14} /> : null}</span><span><strong>{document.title}{!eligible ? <em>{documentDisabledLabel(document)}</em> : null}</strong><small>{document.version} · {document.source} · {format("projectChatChunkCountInline", { count: document.chunks })}{!eligible ? ` · ${t("projectChatDocumentUnavailableHelp")}` : ""}</small></span></button>;
+          return <button aria-disabled={!eligible} aria-pressed={selected} className={`${selected ? "selected" : ""}${!eligible ? " disabled" : ""}`} disabled={!eligible} key={document.id} onClick={() => toggleDocument(document.id)} type="button"><span className="document-check">{selected ? <Check size={16} /> : null}</span><span><strong>{document.title}{!eligible ? <em>{documentDisabledLabel(document)}</em> : null}</strong><small>{document.version} · {document.source} · {format("projectChatChunkCountInline", { count: document.chunks })}{!eligible ? ` · ${t("projectChatDocumentUnavailableHelp")}` : ""}</small></span></button>;
         })}
       </div>
       {!selectedIds.length ? <FeedbackMessage tone="warning">{t("projectChatSelectAtLeastOne")}</FeedbackMessage> : null}

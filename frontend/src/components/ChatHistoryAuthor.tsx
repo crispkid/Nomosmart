@@ -7,7 +7,7 @@ export function ChatHistoryAuthor({ name, isMine, readOnly }: { name?: string | 
   const { t, format } = useI18n();
   const label = name?.trim() || t("chatAuthorNameMissing");
   return <span className="chat-history-author">
-    <span title={label}><UserRound size={13} aria-hidden="true" />{format("chatAuthorName", { name: label })}{isMine ? ` · ${t("chatAuthorMe")}` : ""}</span>
-    {readOnly ? <span><LockKeyhole size={13} aria-hidden="true" />{t(isMine ? "chatHistoryCannotContinue" : "chatHistoryReadOnly")}</span> : null}
+    <span title={label}><UserRound size={16} aria-hidden="true" />{format("chatAuthorName", { name: label })}{isMine ? ` · ${t("chatAuthorMe")}` : ""}</span>
+    {readOnly ? <span><LockKeyhole size={16} aria-hidden="true" />{t(isMine ? "chatHistoryCannotContinue" : "chatHistoryReadOnly")}</span> : null}
   </span>;
 }

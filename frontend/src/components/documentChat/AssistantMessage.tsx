@@ -53,8 +53,8 @@ export function AssistantMessage({ entry, canEvaluate, evaluation, extractionHre
         {!entry.loading && !entry.error ? <ChatTurnContextNote context={entry.context} /> : null}
         <div className="answer-judgment" aria-label={t("documentChatAnswerJudgmentAria")} role="group">
           <small className="answer-judgment-label" aria-hidden="true">{t("documentChatEvaluateLabel")}</small>
-          <button aria-pressed={evaluation?.judgment === "correct"} className={evaluation?.judgment === "correct" ? "selected correct" : ""} disabled={!entry.recordId || !canEvaluate} onClick={() => { void onEvaluate(entry, "correct"); }} type="button"><Check size={15} /> {t("answerCorrect")}</button>
-          <button aria-pressed={evaluation?.judgment === "needs_revision"} className={evaluation?.judgment === "needs_revision" ? "selected needs-revision" : ""} disabled={!entry.recordId || !canEvaluate} onClick={openRevisionModal} type="button"><PencilLine size={15} /> {t("answerNeedsRevision")}</button>
+          <button aria-pressed={evaluation?.judgment === "correct"} className={evaluation?.judgment === "correct" ? "selected correct" : ""} disabled={!entry.recordId || !canEvaluate} onClick={() => { void onEvaluate(entry, "correct"); }} type="button"><Check size={16} /> {t("answerCorrect")}</button>
+          <button aria-pressed={evaluation?.judgment === "needs_revision"} className={evaluation?.judgment === "needs_revision" ? "selected needs-revision" : ""} disabled={!entry.recordId || !canEvaluate} onClick={openRevisionModal} type="button"><PencilLine size={16} /> {t("answerNeedsRevision")}</button>
           {evaluation ? <span className="answer-judgment-result">{evaluation.judgment === "correct" ? t("documentChatRecordedCorrect") : format("documentChatRecordedSuggestion", { suggestion: evaluation.suggestion })}</span> : null}
         </div>
       </div>

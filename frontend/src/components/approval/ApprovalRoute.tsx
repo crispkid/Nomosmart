@@ -11,19 +11,34 @@ import { formatPersonName } from "@/lib/personName";
 import { reviewWorkflow, type ReviewStepState } from "@/lib/reviewPresentation";
 
 type Translate = (key: TranslationKey) => string;
-type Person = { given_name?: string | null; family_name?: string | null; display_name?: string; email?: string };
-type Actors = { manager?: Person | null; owners?: Person[] };
+type Person = { user_id?: string | null; given_name?: string | null; family_name?: string | null; display_name?: string; email?: string };
+type Actors = { submitter?: Person | null; manager?: Person | null; owners?: Person[] };
 
-/** Submitter, manager and owner names for an approval, from the request and the evidence manifest. */
+function actorsOf(detail: ApprovalTaskDetail) {
+  return (detail.evidence_manifest as { actors?: Actors } | null)?.actors;
+}
+
+/**
+ * Submitter, manager and owner names for an approval, from the request and the evidence manifest.
+ * UIFIX541-007 (REVIEW-023): a person without a recorded name shows a plain "name not available", never an ID prefix.
+ */
 export function approvalPeople(detail: ApprovalTaskDetail, locale: "zh" | "en", t: Translate) {
-  const actors = (detail.evidence_manifest as { actors?: Actors } | null)?.actors;
+  const actors = actorsOf(detail);
+  const unknown = t("approvalPersonUnavailable");
   const submitter = formatPersonName({ given_name: detail.request.submitter_given_name, family_name: detail.request.submitter_family_name, display_name: detail.request.submitter_name }, locale)
-    || detail.request.submitter_email || detail.request.submitter_id.slice(0, 8);
+    || detail.request.submitter_email || unknown;
   const manager = actors?.manager
-    ? formatPersonName(actors.manager, locale) || actors.manager.email || detail.task.assignee_user_id?.slice(0, 8) || t("approvalOwnerGroup")
-    : detail.task.assignee_user_id?.slice(0, 8) ?? t("approvalOwnerGroup");
+    ? formatPersonName(actors.manager, locale) || actors.manager.email || unknown
+    : detail.task.assignee_user_id ? unknown : t("approvalOwnerGroup");
   const owners = actors?.owners?.map((owner) => formatPersonName(owner, locale) || owner.email || t("approvalProjectOwners")) ?? [t("approvalProjectOwners")];
   return { submitter, manager, owners };
+}
+
+/** The recorded name of a reviewer, matched against the people in the evidence manifest (UIFIX541-007). */
+export function approvalReviewerName(detail: ApprovalTaskDetail, reviewerId: string, locale: "zh" | "en", t: Translate) {
+  const actors = actorsOf(detail);
+  const person = [actors?.submitter, actors?.manager, ...(actors?.owners ?? [])].find((item) => item?.user_id === reviewerId);
+  return (person && (formatPersonName(person, locale) || person.email)) || t("approvalPersonUnavailable");
 }
 
 export function approvalStageLabel(stage: string, t: Translate) {
@@ -42,10 +57,10 @@ function stateText(state: RouteState, t: Translate) {
 }
 
 function StepIcon({ state }: { state: RouteState }) {
-  if (state === "complete") return <Check aria-hidden="true" size={14} />;
-  if (state === "rejected" || state === "cancelled") return <X aria-hidden="true" size={14} />;
-  if (state === "current") return <Clock3 aria-hidden="true" size={14} />;
-  if (state === "skipped") return <Minus aria-hidden="true" size={14} />;
+  if (state === "complete") return <Check aria-hidden="true" size={16} />;
+  if (state === "rejected" || state === "cancelled") return <X aria-hidden="true" size={16} />;
+  if (state === "current") return <Clock3 aria-hidden="true" size={16} />;
+  if (state === "skipped") return <Minus aria-hidden="true" size={16} />;
   return null;
 }
 
@@ -99,7 +114,7 @@ export function ApprovalRoute({ detail, showRecords = false }: { detail: Approva
         <ol className="approval-history">
           {records.length ? records.map((record) => <li key={record.id}>
             <strong>{approvalStageLabel(record.review_stage, t)} · {record.status === "approved" ? t("approvalWorkflowApproved") : record.status === "rejected" ? t("statusReviewRejected") : statusLabel(record.status, t)}</strong>
-            <p>{record.reviewer_id.slice(0, 8)} · {formatShortDateTime(record.created_at, locale)} · {record.comment || t("approvalNoComment")}</p>
+            <p>{approvalReviewerName(detail, record.reviewer_id, locale, t)} · {formatShortDateTime(record.created_at, locale)} · {record.comment || t("approvalNoComment")}</p>
           </li>) : <li><strong>{t("approvalNoLiveReviewHistory")}</strong><p>{t("approvalNoLiveReviewHistoryHelp")}</p></li>}
         </ol>
       </details> : null}

@@ -68,7 +68,7 @@ export function EmbeddingRebuildGuard({ projectId, children }: { projectId: stri
       <section className="panel embedding-rebuild-panel">
         <h2 id="embedding-rebuild-lock-title"><Lock aria-hidden="true" size={18} />{t("rebuildLockTitle")}</h2>
         <p>{t("rebuildLockExplain")}</p>
-        {run.status === "queued" ? <p className="field-note"><LoaderCircle aria-hidden="true" className="spin" size={15} /> {t("rebuildQueued")}</p> : null}
+        {run.status === "queued" ? <p className="field-note"><LoaderCircle aria-hidden="true" className="spin" size={16} /> {t("rebuildQueued")}</p> : null}
         <EmbeddingRebuildProgress run={run} />
       </section>
     </div> : null}
@@ -78,7 +78,7 @@ export function EmbeddingRebuildGuard({ projectId, children }: { projectId: stri
 function RebuildResult({ run, onClose }: { run: EmbeddingRebuildRun; onClose: () => void }) {
   const { t, format } = useI18n();
   if (run.status === "succeeded") {
-    return <FeedbackMessage tone="success" title={t("rebuildDoneTitle")} actions={<button className="action-button secondary" type="button" onClick={() => window.location.reload()}><RefreshCw size={15} />{t("rebuildReload")}</button>}>
+    return <FeedbackMessage tone="success" title={t("rebuildDoneTitle")} actions={<button className="action-button secondary" type="button" onClick={() => window.location.reload()}><RefreshCw size={16} />{t("rebuildReload")}</button>}>
       {format("rebuildDoneBody", { count: formatCount(run.total_versions) })}
     </FeedbackMessage>;
   }

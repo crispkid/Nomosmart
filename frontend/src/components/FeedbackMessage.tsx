@@ -24,12 +24,12 @@ export function FeedbackMessage({ tone = "error", title, children, actions, crit
 }
 
 export function FeedbackField({ id, children }: { id?: string; children: ReactNode }) {
-  return <span id={id} className="feedback-field"><AlertCircle size={14} aria-hidden="true" />{children}</span>;
+  return <span id={id} className="feedback-field"><AlertCircle size={16} aria-hidden="true" />{children}</span>;
 }
 
 export function FeedbackSeverityBadge({ severity }: { severity: string }) {
   const { t } = useI18n();
   const tone = severity === "critical" || severity === "error" ? "error" : severity === "warning" ? "warning" : severity === "success" ? "success" : "info";
   const Icon = feedbackIcons[tone];
-  return <span className={`feedback-status-badge feedback-${tone}`}><Icon size={14} aria-hidden="true" />{t(severity === "critical" ? "feedbackCritical" : tone === "error" ? "feedbackSeverityError" : tone === "warning" ? "feedbackSeverityWarning" : tone === "success" ? "feedbackSeveritySuccess" : "feedbackSeverityInfo")}</span>;
+  return <span className={`feedback-status-badge feedback-${tone}`}><Icon size={16} aria-hidden="true" />{t(severity === "critical" ? "feedbackCritical" : tone === "error" ? "feedbackSeverityError" : tone === "warning" ? "feedbackSeverityWarning" : tone === "success" ? "feedbackSeveritySuccess" : "feedbackSeverityInfo")}</span>;
 }

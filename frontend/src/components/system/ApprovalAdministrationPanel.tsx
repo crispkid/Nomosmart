@@ -63,8 +63,8 @@ export function ApprovalAdministrationPanel() {
         { key: "reviewer", header: t("approvalAdministrationReviewer"), className: "approval-administration-nowrap", cell: row => row.unattended ? <StateBadge tone="coral">{t("approvalAdministrationUnattended")}</StateBadge> : row.assignee?.display_name ?? t("submitReviewAnyOwner") },
         { key: "submitter", header: t("approvalAdministrationSubmitter"), cell: row => <><strong>{row.submitter?.display_name ?? "-"}</strong><small>{formatDateTime(row.submitted_at, locale)}</small></> },
         { key: "actions", headerLabel: t("systemActionsColumn"), className: "approval-administration-nowrap", cell: row => <span className="system-row-actions">
-          {row.review_stage === "manager_review" ? <button className="action-button secondary" onClick={() => { setNotice(""); setAction({ kind: "reassign", task: row }); }} type="button"><UserRoundCog size={15} />{t("approvalAdministrationReassign")}</button> : null}
-          <button className="action-button danger" onClick={() => { setNotice(""); setAction({ kind: "return", task: row }); }} type="button"><RotateCcw size={15} />{t("approvalAdministrationReturn")}</button>
+          {row.review_stage === "manager_review" ? <button className="action-button secondary" onClick={() => { setNotice(""); setAction({ kind: "reassign", task: row }); }} type="button"><UserRoundCog size={16} />{t("approvalAdministrationReassign")}</button> : null}
+          <button className="action-button danger" onClick={() => { setNotice(""); setAction({ kind: "return", task: row }); }} type="button"><RotateCcw size={16} />{t("approvalAdministrationReturn")}</button>
         </span> }
       ]} /> : null}
       {action ? <ApprovalAdministrationDialog action={action} onClose={() => setAction(null)} onDone={message => { setAction(null); setNotice(message); tasks.reload(); }} /> : null}

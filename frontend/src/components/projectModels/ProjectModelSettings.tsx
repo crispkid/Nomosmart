@@ -104,7 +104,7 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
   return <section className="panel project-settings-section" aria-labelledby="project-model-settings-title">
     <div className="panel-header">
       <div><h2 id="project-model-settings-title"><Cpu aria-hidden="true" size={18} />{t("projectModelsTitle")}</h2><p>{t(canEdit ? "projectModelsOwnerHelp" : "projectModelsReadOnlyHelp")}</p></div>
-      {canEdit && !editing ? <button className="action-button secondary" disabled={modelsRead.status !== "ready"} onClick={startEdit} type="button"><Pencil size={15} />{t("projectModelsEdit")}</button> : null}
+      {canEdit && !editing ? <button className="action-button secondary" disabled={modelsRead.status !== "ready"} onClick={startEdit} type="button"><Pencil size={16} />{t("projectModelsEdit")}</button> : null}
     </div>
     {modelsRead.status === "error" ? <FeedbackMessage tone="error">{operationalErrorMessage(modelsRead.error, t, format, "apiGenericError")}</FeedbackMessage> : null}
     {error ? <FeedbackMessage tone="error"><strong>{operationalErrorMessage(error, t, format, "apiGenericError")}</strong></FeedbackMessage> : null}
@@ -127,7 +127,7 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
         {field === "embedding_model_id" && embeddingIncompatible ? <small className="field-error">{t("projectModelsEmbeddingIncompatible")}</small> : null}
       </label>)}
       <div className="project-settings-actions">
-        <button className="action-button secondary" onClick={() => setEditing(false)} type="button"><X size={15} />{t("cancel")}</button>
+        <button className="action-button secondary" onClick={() => setEditing(false)} type="button"><X size={16} />{t("cancel")}</button>
         <button className="action-button" disabled={!changed.length || embeddingIncompatible || missing} type="submit">{t("modelImpactReview")}</button>
       </div>
     </form>}

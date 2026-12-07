@@ -53,7 +53,7 @@ export function EmbeddingChangePanel() {
     {overview.status !== "loading" && !rows.length ? <p className="field-note">{t("projectSettingsEmpty")}</p> : null}
     {rows.length ? <DataTable rows={rows} rowKey={row => row.id} wrapClassName="project-settings-table" columns={[
       { key: "name", header: t("projectSettingsProject"), rowHeader: true, cell: row => <strong>{row.name}</strong> },
-      { key: "embedding", header: "Embedding", cell: row => row.embedding_model?.name ?? <span className="field-note">{t("projectSettingsNotSet")}</span> },
+      { key: "embedding", header: t("reportModelTypeEmbedding"), cell: row => row.embedding_model?.name ?? <span className="field-note">{t("projectSettingsNotSet")}</span> },
       { key: "chat", header: t("labelChat"), cell: row => row.llm_model?.name ?? "-" },
       { key: "documents", header: t("embeddingChangeDocuments"), cell: row => formatCount(row.document_count) },
       { key: "blocking", header: t("embeddingChangeState"), cell: row => row.documents_in_review || row.documents_processing
@@ -61,7 +61,7 @@ export function EmbeddingChangePanel() {
         : <span className="field-note">{t("embeddingChangeReady")}</span> },
       ...(editable ? [{ key: "action", headerLabel: t("systemActionsColumn"), className: "approval-administration-nowrap", cell: (row: EmbeddingChangeProject) =>
         <button className="action-button secondary" type="button" disabled={Boolean(running)} title={running ? t("embeddingChangeRunningHelp") : undefined}
-          onClick={() => { setNotice(""); setTarget(row); }}><ArrowRightLeft size={15} />{t("embeddingChangeAction")}</button> }] : []),
+          onClick={() => { setNotice(""); setTarget(row); }}><ArrowRightLeft size={16} />{t("embeddingChangeAction")}</button> }] : []),
     ]} /> : null}
     {target ? <EmbeddingChangeDialog project={target} onClose={() => setTarget(null)}
       onDone={(message) => { setTarget(null); setNotice(message); overview.reload(); }} /> : null}

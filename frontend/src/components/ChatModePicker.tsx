@@ -10,8 +10,8 @@ export function ChatModePicker({ mode, locked, onChange }: { mode: ConversationM
   return (
     <div className="chat-mode-picker" role="group" aria-label={t("chatModeLabel")}>
       <span className="chat-mode-label">{t("chatModeLabel")}</span>
-      <button aria-pressed={mode === "single"} className={mode === "single" ? "selected" : ""} disabled={locked} onClick={() => onChange("single")} type="button"><MessageSquare size={14} /> {t("chatModeSingle")}</button>
-      <button aria-pressed={mode === "multi"} className={mode === "multi" ? "selected" : ""} disabled={locked} onClick={() => onChange("multi")} type="button"><MessagesSquare size={14} /> {t("chatModeMulti")}</button>
+      <button aria-pressed={mode === "single"} className={mode === "single" ? "selected" : ""} disabled={locked} onClick={() => onChange("single")} type="button"><MessageSquare size={16} /> {t("chatModeSingle")}</button>
+      <button aria-pressed={mode === "multi"} className={mode === "multi" ? "selected" : ""} disabled={locked} onClick={() => onChange("multi")} type="button"><MessagesSquare size={16} /> {t("chatModeMulti")}</button>
       {locked ? <small>{t("chatModeLockedHint")}</small> : null}
     </div>
   );

@@ -38,21 +38,22 @@ export const defaultSystemParameters: SystemParameterValues = {
   ocrDocumentOutputTokens: null
 };
 
+/** Returns translation keys per field (UIFIX542-005), the same keys the system parameter screen shows. */
 export function validateSystemParameters(values: SystemParameterValues) {
   const errors: Partial<Record<keyof SystemParameterValues, string>> = {};
 
   if (!Number.isInteger(values.uploadLimitMb) || values.uploadLimitMb < 1 || values.uploadLimitMb > 10240) {
-    errors.uploadLimitMb = "請輸入 1–10240 MB 的整數";
+    errors.uploadLimitMb = "settingsInvalidInteger";
   }
   try {
     if (!values.timezone.trim()) throw new Error();
     new Intl.DateTimeFormat("en", { timeZone: values.timezone });
-  } catch { errors.timezone = "請輸入有效的 IANA 時區，例如 Asia/Taipei"; }
+  } catch { errors.timezone = "settingsInvalidTimezone"; }
   if (!Number.isInteger(values.stagingTtlDays) || values.stagingTtlDays < 1 || values.stagingTtlDays > 3650) {
-    errors.stagingTtlDays = "請輸入 1–3650 天的整數";
+    errors.stagingTtlDays = "settingsInvalidInteger";
   }
   if (!Number.isInteger(values.sessionDraftTtlMinutes) || (values.sessionDraftTtlMinutes !== 0 && (values.sessionDraftTtlMinutes < 5 || values.sessionDraftTtlMinutes > 120))) {
-    errors.sessionDraftTtlMinutes = "請輸入 0 或 5–120 分鐘的整數";
+    errors.sessionDraftTtlMinutes = "settingsInvalidInteger";
   }
 
   if (values.ocrRequestOutputTokens == null || !Number.isInteger(values.ocrRequestOutputTokens) || values.ocrRequestOutputTokens < 1 || values.ocrRequestOutputTokens > 2147483647) errors.ocrRequestOutputTokens = "ocrTokenPositiveInteger";

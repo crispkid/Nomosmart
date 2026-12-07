@@ -595,7 +595,7 @@ export default function ApiDocumentationPage() {
                     <ul className={`api-docs-list ${section.variant === "checklist" ? "api-docs-list-check" : ""}`}>
                       {section.bullets.map((bullet) => (
                         <li key={bullet}>
-                          {section.variant === "checklist" ? <CheckCircle2 size={14} /> : null}
+                          {section.variant === "checklist" ? <CheckCircle2 size={16} /> : null}
                           <span>{t(bullet)}</span>
                         </li>
                       ))}

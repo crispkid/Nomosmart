@@ -29,7 +29,7 @@ import {
   X,
   XCircle
 } from "lucide-react";
-import { AppShell, StatusBadge, StatusToneBadge, ToneBadge } from "@/components/AppShell";
+import { AppShell, StatusBadge, StatusToneBadge, ToneBadge, statusLabel } from "@/components/AppShell";
 import { ApprovalRoute, approvalPeople } from "@/components/approval/ApprovalRoute";
 import { ApprovalVersionChangesSection } from "@/components/approval/ApprovalVersionChanges";
 import { Modal } from "@/components/Modal";
@@ -164,7 +164,7 @@ export default function ApprovalDetailPage() {
   const people = liveDetail ? approvalPeople(liveDetail, locale, t) : null;
   const approval = liveDetail?.task.id === params.approvalTaskId && people ? {
     id: liveDetail.task.id,
-    project: liveDetail.task.project_name ?? `${t("approvalProjectLabel")} ${liveDetail.task.project_id.slice(0, 8)}`,
+    project: liveDetail.task.project_name?.trim() || t("approvalProjectUnavailable"),
     document: liveDetail.document.title,
     version: liveDetail.version.version_label,
     editor: people.submitter,
@@ -318,13 +318,13 @@ export default function ApprovalDetailPage() {
       <div className="submission-page approval-detail-page">
         {readOnly ? (
           <FeedbackMessage tone="info">
-            <ShieldCheck size={17} />
+            <ShieldCheck size={18} />
             <span><strong>{t("approvalReadOnlyEvidence")}</strong><small>{readOnlyReason}</small></span>
           </FeedbackMessage>
         ) : null}
         {ownerFallback ? (
           <FeedbackMessage tone="info">
-            <ShieldCheck size={17} />
+            <ShieldCheck size={18} />
             <span><strong>{t("approvalOwnerFallbackTitle")}</strong><small>{t("approvalOwnerFallbackNotice")}</small></span>
           </FeedbackMessage>
         ) : null}
@@ -349,10 +349,10 @@ export default function ApprovalDetailPage() {
                 </div>
                 <dl className="submission-detail-list">
                   <div><dt>{t("projectImportCurrentVersion")}</dt><dd>{approval.version}</dd></div>
-                  <div><dt>{t("approvalDocumentStatus")}</dt><dd>{approval.status}</dd></div>
+                  <div><dt>{t("approvalDocumentStatus")}</dt><dd>{statusLabel(approval.status, t)}</dd></div>
                   <div><dt>{t("approvalCreator")}</dt><dd>{approval.editor}</dd></div>
                   <div><dt>{t("approvalSubmittedAt")}</dt><dd>{approval.submittedAt}</dd></div>
-                  <div><dt>{t("pipelineStatus")}</dt><dd className="submission-positive"><CheckCircle2 size={14} /> {t("pipelineWaiting")} {currentStageLabel}</dd></div>
+                  <div><dt>{t("pipelineStatus")}</dt><dd className="submission-positive"><CheckCircle2 size={16} /> {t("pipelineWaiting")} {currentStageLabel}</dd></div>
                   <div><dt>{t("approvalEvidenceFreshness")}</dt><dd className={liveDetail?.evidence_stale ? "field-error" : "submission-positive"}>{liveDetail?.evidence_stale ? t("approvalEvidenceStale") : t("approvalEvidenceCurrent")}</dd></div>
                 </dl>
               </section>
@@ -376,13 +376,13 @@ export default function ApprovalDetailPage() {
                   <button className="action-button secondary" onClick={() => setGraphOpen(true)} type="button"><Network size={16} /> {t("viewGraphPreview")}</button>
                 </div>
                 <div className="graph-summary-row">
-                  <span><FileText size={17} /><small>{t("approvalGraphDocument")}</small><strong>1</strong><em>{t("submitReviewDocumentNode")}</em></span>
-                  <span><MessageSquareText size={17} /><small>{t("approvalGraphChunk")}</small><strong>{evidenceManifest?.graph?.chunk_count ?? 0}</strong><em>{t("submitReviewChunkNode")}</em></span>
-                  <span><Tags size={17} /><small>{t("approvalGraphTag")}</small><strong>{tags.length}</strong><em>{t("approvalTagNode")}</em></span>
-                  <span><Network size={17} /><small>{t("approvalGraphEdges")}</small><strong>{evidenceManifest?.graph?.edge_count ?? 0}</strong><em>{t("approvalTraceableRelation")}</em></span>
+                  <span><FileText size={18} /><small>{t("approvalGraphDocument")}</small><strong>1</strong><em>{t("submitReviewDocumentNode")}</em></span>
+                  <span><MessageSquareText size={18} /><small>{t("approvalGraphChunk")}</small><strong>{evidenceManifest?.graph?.chunk_count ?? 0}</strong><em>{t("submitReviewChunkNode")}</em></span>
+                  <span><Tags size={18} /><small>{t("approvalGraphTag")}</small><strong>{tags.length}</strong><em>{t("approvalTagNode")}</em></span>
+                  <span><Network size={18} /><small>{t("approvalGraphEdges")}</small><strong>{evidenceManifest?.graph?.edge_count ?? 0}</strong><em>{t("approvalTraceableRelation")}</em></span>
                 </div>
                 <div className="submission-graph-detail">
-                  <div><strong>{t("approvalContentTypeCoverage")}</strong><span><FileText size={15} /> {t("submitReviewText")}</span><span><ImageIcon size={15} /> {t("submitReviewImage")}</span><span><Table2 size={15} /> {t("submitReviewTable")}</span><span><BarChart3 size={15} /> {t("chunkChart")}</span></div>
+                  <div><strong>{t("approvalContentTypeCoverage")}</strong><span><FileText size={16} /> {t("submitReviewText")}</span><span><ImageIcon size={16} /> {t("submitReviewImage")}</span><span><Table2 size={16} /> {t("submitReviewTable")}</span><span><BarChart3 size={16} /> {t("chunkChart")}</span></div>
                   <p><CheckCircle2 size={16} /><span><strong>{t("approvalSourceTraceabilityComplete")}</strong><small>{t("approvalStagingGraphHelp")}</small></span></p>
                 </div>
               </section>
@@ -399,15 +399,15 @@ export default function ApprovalDetailPage() {
                     return (
                       <article className={`submission-conversation-group${expanded ? " expanded" : ""}`} key={conversation.id}>
                         <button aria-controls={`${conversation.id}-turns`} aria-expanded={expanded} className="submission-conversation-toggle" onClick={() => toggleConversation(conversation.id)} type="button">
-                          <span className="submission-conversation-main"><MessageSquareText size={17} /><span><strong>{conversation.title}</strong><small>{approval.document} · {approval.version}</small></span></span>
-                          <span className="submission-conversation-summary"><span>{format("submitReviewTurnCount", { count: conversation.turns.length })}</span><span>{t("submitReviewEvaluationCorrect")} {counts.correct}</span><span>{t("submitReviewEvaluationNeedsRevision")} {counts.needs_revision}</span><span>{t("submitReviewEvaluationNotEvaluated")} {counts.not_evaluated}</span><span><Clock3 size={12} /> {conversation.updatedAt}</span></span>
-                          <ChevronDown className="submission-conversation-chevron" size={19} />
+                          <span className="submission-conversation-main"><MessageSquareText size={18} /><span><strong>{conversation.title}</strong><small>{approval.document} · {approval.version}</small></span></span>
+                          <span className="submission-conversation-summary"><span>{format("submitReviewTurnCount", { count: conversation.turns.length })}</span><span>{t("submitReviewEvaluationCorrect")} {counts.correct}</span><span>{t("submitReviewEvaluationNeedsRevision")} {counts.needs_revision}</span><span>{t("submitReviewEvaluationNotEvaluated")} {counts.not_evaluated}</span><span><Clock3 size={16} /> {conversation.updatedAt}</span></span>
+                          <ChevronDown className="submission-conversation-chevron" size={18} />
                         </button>
                         {expanded ? <div className="submission-chat-list" id={`${conversation.id}-turns`}>{conversation.turns.map((turn, index) => (
                           <article key={`${conversation.id}-${turn.time}`}>
                             <div className="submission-chat-question"><span>Q{index + 1}</span><strong>{turn.question}</strong><span className={`review-evaluation ${turn.evaluation}`}>{evaluationLabel(turn.evaluation, t)}</span></div>
                             <ChatResponseEvidence answer={turn.answer} answerContainerClassName="submission-chat-answer" answerFallback={t("approvalNoAnswerGenerated")} answerLabel={t("submitReviewAnswer")} citations={turn.citations} citationsContainerClassName="submission-chat-citations" citationsLabel={t("submitReviewCitations")} idPrefix={`approval-${conversation.id}-${index + 1}`} noCitationsLabel={t("projectChatNoBackendCitation")} />
-                            <footer><span><Clock3 size={13} /> {t("approvalQuestionAnswerTime")} {turn.time}</span><p>{turn.suggestion ? <><strong>{t("submitReviewRevisionSuggestion")}：</strong>{turn.suggestion}</> : turn.evaluation === "not_evaluated" ? t("submitReviewPendingManualEvaluation") : t("submitReviewManualEvaluationCompleted")}</p></footer>
+                            <footer><span><Clock3 size={16} /> {t("approvalQuestionAnswerTime")} {turn.time}</span><p>{turn.suggestion ? <><strong>{t("submitReviewRevisionSuggestion")}{t("labelColon")}</strong>{turn.suggestion}</> : turn.evaluation === "not_evaluated" ? t("submitReviewPendingManualEvaluation") : t("submitReviewManualEvaluationCompleted")}</p></footer>
                           </article>
                         ))}</div> : null}
                       </article>
@@ -434,7 +434,7 @@ export default function ApprovalDetailPage() {
 
             <section className="submission-section approval-validation-section">
               <div className="submission-section-title"><Table2 size={18} /><h3>{t("batchValidation")}</h3></div>
-              {(evidenceManifest?.validation?.runs ?? []).length ? (evidenceManifest?.validation?.runs ?? []).map((run) => <div className="approval-validation-result" key={run.id}><CheckCircle2 size={20} /><div><strong>{run.status}</strong><p>{run.completed} / {run.total} · {t("statusFailed")} {run.failed}</p><small>{run.id}</small></div></div>) : <div className="approval-validation-result"><Clock3 size={20} /><div><strong>{t("approvalNoLiveValidationEvidence")}</strong><p>{t("approvalNoLiveValidationEvidenceHelp")}</p><small>{t("approvalScope")}：{approval.document} · {approval.version}</small></div></div>}
+              {(evidenceManifest?.validation?.runs ?? []).length ? (evidenceManifest?.validation?.runs ?? []).map((run) => <div className="approval-validation-result" key={run.id}><CheckCircle2 size={20} /><div><strong>{run.status}</strong><p>{run.completed} / {run.total} · {t("statusFailed")} {run.failed}</p><small>{run.id}</small></div></div>) : <div className="approval-validation-result"><Clock3 size={20} /><div><strong>{t("approvalNoLiveValidationEvidence")}</strong><p>{t("approvalNoLiveValidationEvidenceHelp")}</p><small>{t("approvalScope")}{t("labelColon")}{approval.document} · {approval.version}</small></div></div>}
             </section>
           </section>
 
@@ -447,7 +447,7 @@ export default function ApprovalDetailPage() {
                   if (liveDetail) getApprovalTask(apiFetch, liveDetail.task.id).then(value => { setLiveDetail(value); setDecisionOutcome(null); }).catch(() => undefined);
                 }}><RefreshCw size={16} /> {t("feedbackQueryOutcome")}</button> : undefined}>{localize(decisionOutcome.detail)}</FeedbackMessage> : null
               ) : result ? (
-                <div className="approval-result approve" role="status"><CheckCircle2 size={17} /> {localize(result)}</div>
+                <div className="approval-result approve" role="status"><CheckCircle2 size={18} /> {localize(result)}</div>
               ) : (
                 <div className="approval-decision-stack">
                   {publishError ? (
@@ -456,11 +456,11 @@ export default function ApprovalDetailPage() {
                     }}><RefreshCw size={16} /> {t("feedbackQueryOutcome")}</button> : undefined}>{localize(publishError)}</FeedbackMessage>
                   ) : null}
                   <div aria-live="polite" className="approval-decision-actions" role={publishingVersion ? "status" : undefined}>
-                    <button className="action-button danger" disabled={!canDecide || !allowedDecisions.includes("reject")} onClick={() => { setDecisionOutcome(null); setDecision("reject"); }} type="button"><XCircle size={17} /> {t("reject")}</button>
-                    <button className="action-button" disabled={!canDecide || !allowedDecisions.includes("approve")} onClick={() => { setDecisionOutcome(null); setDecision("approve"); }} type="button"><ShieldCheck size={17} /> {t("approve")}</button>
+                    <button className="action-button danger" disabled={!canDecide || !allowedDecisions.includes("reject")} onClick={() => { setDecisionOutcome(null); setDecision("reject"); }} type="button"><XCircle size={18} /> {t("reject")}</button>
+                    <button className="action-button" disabled={!canDecide || !allowedDecisions.includes("approve")} onClick={() => { setDecisionOutcome(null); setDecision("approve"); }} type="button"><ShieldCheck size={18} /> {t("approve")}</button>
                     {liveDetail?.version.status === "approved" ? (
                       <button className="action-button secondary approval-publish-action" disabled={!canPublish} onClick={() => { void publishLiveVersion(); }} type="button">
-                        {publishingVersion ? <Loader2 className="spin" size={17} /> : <CheckCircle2 size={17} />}
+                        {publishingVersion ? <Loader2 className="spin" size={18} /> : <CheckCircle2 size={18} />}
                         {publishingVersion ? t("approvalPublishing") : t("publish")}
                       </button>
                     ) : null}
