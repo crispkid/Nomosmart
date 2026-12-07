@@ -10,7 +10,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from sqlalchemy import and_, func, or_, select, true, tuple_
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from app.api.schemas import (
     ApprovalDecisionPayload,
@@ -57,7 +57,7 @@ router = APIRouter(tags=["approvals"])
 
 def _validated_filters(request: Request, *, q: str | None = None, stage: str | None = None,
                        date_from: datetime | None = None, date_to: datetime | None = None) -> str | None:
-    for name in ("q", "project_id", "document_id", "submitter_id", "editor_id", "stage", "result", "priority", "source_type", "date_from", "date_to", "cursor", "limit", "kind", "tab"):
+    for name in ("q", "project_id", "document_id", "submitter_id", "editor_id", "stage", "result", "priority", "source_type", "date_from", "date_to", "cursor", "limit", "kind", "tab", "latest_only"):
         if len(request.query_params.getlist(name)) > 1:
             raise AppError("approval_filter_invalid", "Approval filter must not be repeated", status_code=422)
     if stage and stage not in ("manager_review", "owner_review"):
@@ -320,12 +320,23 @@ def my_submissions(
     result: str | None = Query(default=None, max_length=32),
     date_from: datetime | None = None,
     date_to: datetime | None = None,
+    latest_only: bool = False,
     cursor: str | None = None,
     limit: int = Query(default=20, ge=1, le=100),
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> ApprovalRequestPage:
     statement = _submission_query(context)
+    if latest_only:
+        # CHG-535 PERF535-002: keep only each document's newest submission by this submitter, so the home page
+        # reads its open returned submissions (`result=rejected&latest_only=true`) with one request.
+        newer = aliased(ApprovalRequest)
+        statement = statement.where(~select(newer.id).where(
+            newer.document_id == ApprovalRequest.document_id,
+            newer.submitter_id == ApprovalRequest.submitter_id,
+            or_(newer.submitted_at > ApprovalRequest.submitted_at,
+                and_(newer.submitted_at == ApprovalRequest.submitted_at, newer.id > ApprovalRequest.id)),
+        ).exists())
     return _request_page(
         session,
         request,
@@ -340,6 +351,7 @@ def my_submissions(
         result=result,
         date_from=date_from,
         date_to=date_to,
+        latest_only=latest_only,
         cursor=cursor,
         limit=limit,
     )
@@ -986,6 +998,7 @@ def _request_page(
     date_to: datetime | None,
     cursor: str | None,
     limit: int,
+    latest_only: bool = False,
 ) -> ApprovalRequestPage:
     q = _validated_filters(request, q=q, stage=stage, date_from=date_from, date_to=date_to)
     if q:
@@ -1020,6 +1033,7 @@ def _request_page(
             "result": result,
             "date_from": date_from,
             "date_to": date_to,
+            **({"latest_only": True} if latest_only else {}),
         }
     )
     if cursor:

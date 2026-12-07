@@ -188,6 +188,14 @@ def _tls_verification(verify_tls: bool) -> ssl.SSLContext | bool:
         return True
 
 
+def provider_tls(verify: ssl.SSLContext | bool) -> ssl.SSLContext | bool:
+    """TLS verification for a provider client that reads proxy settings from the environment (trust_env=True).
+
+    An explicit context keeps the certificate bundle fixed, so only the proxy comes from the environment and an
+    unrelated SSL_CERT_FILE never replaces the public CA bundle (CHG-535 RUNTIME535-001)."""
+    return verify if isinstance(verify, ssl.SSLContext) else _tls_verification(verify)
+
+
 def provider_client(verify_tls: bool) -> httpx.Client:
     """Process-wide client per TLS mode; keyed by process id so forked workers get their own pool."""
     key = (os.getpid(), verify_tls)

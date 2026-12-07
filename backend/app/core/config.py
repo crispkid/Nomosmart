@@ -183,7 +183,6 @@ class Settings(MigrationProbeSettings):
     neo4j_ca_cert_path: str = ""
 
     oidc_issuer_url: str = "http://127.0.0.1:8080/realms/nomosmart"
-    oidc_jwks_url: str = ""
     oidc_client_secret: SecretStr = SecretStr("")
     deployment_phase: Literal["onboarding", "operational", "factory_acceptance"] = "operational"
     auth_bootstrap_configuration: str = ""
@@ -197,11 +196,9 @@ class Settings(MigrationProbeSettings):
     auth_session_idle_seconds: Literal[1800] = 1800
     auth_flow_ttl_seconds: Literal[300] = 300
     auth_emergency_ttl_seconds: Literal[900] = 900
-    auth_ingress_attempts_per_minute: int = Field(default=1000, ge=20, le=10000)
     auth_login_attempts_per_minute: int = Field(default=10, ge=1, le=100)
     auth_network_timeout_seconds: int = Field(default=10, ge=1, le=60)
     auth_emergency_username: str = "nomosmart-emergency"
-    oidc_audience: str = "nomosmart-backend"
     break_glass_runbook_uri: str = ""
     break_glass_alerting_evidence: str = ""
     identity_sync_timezone: str = "Asia/Taipei"
@@ -478,10 +475,6 @@ class Settings(MigrationProbeSettings):
     @property
     def auth_encryption_key_bytes(self) -> bytes:
         return bytes.fromhex(self.auth_encryption_key.get_secret_value()) if self.auth_encryption_key.get_secret_value() else self.encryption_key_bytes
-
-    @property
-    def oidc_jwks_endpoint(self) -> str:
-        return self.oidc_jwks_url.strip() or f"{self.oidc_issuer_url.rstrip('/')}/protocol/openid-connect/certs"
 
 
     @property

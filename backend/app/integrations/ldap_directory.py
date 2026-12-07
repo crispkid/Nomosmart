@@ -247,6 +247,12 @@ class LdapDirectory:
             person_dn = {p.dn.casefold(): p.object_id for p in people}
             person_uid = {p.username.casefold(): p.object_id for p in people}
             memberships: dict[str, set[str]] = {p.object_id: set() for p in people}
+            # CHG-535 PERF535-001: index people by primary group once instead of scanning everyone per group.
+            primary_members: dict[str, list[str]] = {}
+            for person in people:
+                group_id = primary.get(person.primary_group_sid) if person.primary_group_sid else None
+                if group_id:
+                    primary_members.setdefault(group_id, []).append(person.object_id)
             for root in groups:
                 pending, visited = [root], set()
                 while pending:
@@ -261,9 +267,9 @@ class LdapDirectory:
                             memberships[user_id].add(root.object_id)
                         elif key in by_dn:
                             pending.append(by_dn[key])
-                        elif cfg.group_member_attribute != "memberUid" and key.endswith(cfg.groups_dn.casefold()):
-                            raise AppError("directory_nested_group_missing", "A nested group is outside the complete snapshot", status_code=422)
-                for person in people:
-                    if person.primary_group_sid and primary.get(person.primary_group_sid) in visited:
-                        memberships[person.object_id].add(root.object_id)
+                        # CHG-535 AUTHFIX535-008: any other member (a computer, a contact, a person outside the people
+                        # search or a group the group filter excludes) is not part of the complete snapshot and is skipped.
+                for group_id in visited:
+                    for person_id in primary_members.get(group_id, ()):
+                        memberships[person_id].add(root.object_id)
             return DirectorySnapshot(cfg.source_id, cfg.schema_type, people, tuple(groups), {key: frozenset(value) for key, value in memberships.items()})

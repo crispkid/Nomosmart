@@ -1,17 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
+import { backendInternalApiBaseUrl } from "@/lib/backendInternalUrl";
 import { acquireUploadSlot, forwardUploadBody, isDocumentUpload, uploadProxyLimits, UploadProxyError } from "@/lib/uploadProxyStream";
 
 export const runtime = "nodejs";
 
 const hopByHopHeaders = new Set(["connection", "content-length", "host", "keep-alive", "transfer-encoding", "upgrade"]);
 
-function backendBaseUrl() {
-  return (process.env.BACKEND_INTERNAL_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://127.0.0.1:8000/api/v1").replace(/\/$/, "");
-}
-
 async function proxy(request: NextRequest, context: { params: Promise<{ path: string[] }> }) {
   const { path } = await context.params;
-  const upstreamUrl = new URL(`${backendBaseUrl()}/${path.map(encodeURIComponent).join("/")}`);
+  const upstreamUrl = new URL(`${backendInternalApiBaseUrl()}/${path.map(encodeURIComponent).join("/")}`);
   upstreamUrl.search = request.nextUrl.search;
 
   const headers = new Headers();

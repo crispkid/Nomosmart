@@ -21,7 +21,7 @@ from app.security.auth_configuration import configuration, current_setting, read
 from app.security.context import IdentityContext, get_identity_context
 from app.security.effective_permissions import user_is_system_admin
 from app.security.oidc_protocol import consume_flow, discard_failed_flow, resolve_oidc_user, safe_return_path, start_flow
-from app.security.session_auth import SESSION_COOKIE, FLOW_COOKIE, csrf_token, digest, issue_session, require_origin, require_session, revoke_session, session_expiration
+from app.security.session_auth import SESSION_COOKIE, FLOW_COOKIE, csrf_token, digest, issue_session, require_origin, require_session, revoke_session, session_expiration, validate_session_row
 from app.services.audit import add_audit
 from app.services.auth_alerts import emergency_alert
 
@@ -49,10 +49,11 @@ def login_browser(request: Request, response: Response) -> str:
 
 
 def throttle(request: Request, session: Session, username: str, *, purpose: str = "login") -> None:
+    # CHG-535 AUTHFIX535-002 (Q1 B): every sign-in reaches the backend through the frontend proxy, so the
+    # client address is the same for everyone; attempts are counted per account name only.
     now = datetime.now(UTC)
-    address = request.client.host if request.client else ""
     settings = request.app.state.settings
-    rules = [(purpose + "|" + address + "|" + username.casefold(), settings.auth_login_attempts_per_minute), ("auth-ingress|" + address, settings.auth_ingress_attempts_per_minute)]
+    rules = [(purpose + "|" + username.casefold(), settings.auth_login_attempts_per_minute)]
     exceeded = False
     for identity, limit in rules:
         key = digest(identity)
@@ -78,11 +79,11 @@ def public_config(request: Request, response: Response, session: Session = Depen
 def session_state(request: Request, response: Response, session: Session = Depends(get_db)) -> dict:
     response.headers["Cache-Control"] = "no-store"
     raw = request.cookies.get(SESSION_COOKIE, "")
-    row = session.scalar(select(AuthSession).where(AuthSession.secret_digest == digest(raw))) if raw else None
+    row = session.scalar(select(AuthSession).where(AuthSession.secret_digest == digest(raw))) if raw and len(raw) <= 200 else None
     valid = False
     if row:
         try:
-            require_session(request, session)
+            validate_session_row(request.app.state.settings, session, row)  # CHG-535 AUTHFIX535-003: one session read
             valid = True
         except AppError as exc:
             if exc.code not in {"session_expired", "session_revoked", "user_disabled"}:
@@ -205,6 +206,18 @@ def logout(request: Request, session: Session = Depends(get_db)) -> Response:
     return response
 
 
+_UNUSABLE_EMERGENCY_VERIFIER: str | None = None
+
+
+def _unusable_emergency_verifier() -> str:
+    """A verifier for a random secret nobody knows, made once per process with the default parameters."""
+
+    global _UNUSABLE_EMERGENCY_VERIFIER
+    if _UNUSABLE_EMERGENCY_VERIFIER is None:
+        _UNUSABLE_EMERGENCY_VERIFIER = PasswordHasher().hash(secrets.token_urlsafe(32))
+    return _UNUSABLE_EMERGENCY_VERIFIER
+
+
 @router.post("/emergency/login")
 def emergency_login(payload: LoginPayload, request: Request, response: Response, session: Session = Depends(get_db)) -> dict:
     require_origin(request)
@@ -213,9 +226,14 @@ def emergency_login(payload: LoginPayload, request: Request, response: Response,
     now = datetime.now(UTC)
     try:
         if row is None or row.active_until is None or now >= row.active_until or not row.password_verifier:
+            # CHG-535 AUTHFIX535-001: the same password work for an unknown or inactive account.
+            PasswordHasher().verify(_unusable_emergency_verifier(), payload.password.get_secret_value())
             raise ValueError("disabled")
         PasswordHasher().verify(row.password_verifier, payload.password.get_secret_value())
     except (ValueError, VerificationError, InvalidHashError) as exc:
+        session.rollback()
+        add_audit(session, actor_user_id=None, action="auth.emergency.failed", resource_type="auth_session", resource_id=None, result="denied", request_id=request.state.request_id, summary={"method": "emergency", "code": "invalid_credentials", "identity_fingerprint": digest(payload.username.casefold())})
+        session.commit()
         raise AppError("invalid_credentials", "Emergency sign-in could not be verified", status_code=401) from exc
     user = session.get(User, row.user_id)
     auth = issue_session(request, response, session, user, method="emergency", emergency_expires_at=row.active_until)
