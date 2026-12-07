@@ -134,6 +134,7 @@ spec:
               # official files without attempting to restore its timestamps.
               cp -R /usr/share/opensearch/plugins/. /work/plugins/
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+          {{- include "nomosmart.initContainerResources" . | nindent 10 }}
           volumeMounts:
             - {name: official-plugins, mountPath: /work/plugins}
         - name: official-repository-s3
@@ -144,6 +145,7 @@ spec:
             - {name: OPENSEARCH_REPOSITORY_S3_URL, value: {{ .Values.opensearch.repositoryS3.url | quote }}}
             - {name: OPENSEARCH_REPOSITORY_S3_SHA256, value: {{ .Values.opensearch.repositoryS3.sha256 | quote }}}
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+          {{- include "nomosmart.initContainerResources" . | nindent 10 }}
           volumeMounts:
             - {name: official-plugins, mountPath: /usr/share/opensearch/plugins}
             - {name: plugin-script, mountPath: /opt/nomosmart, readOnly: true}
@@ -160,6 +162,7 @@ spec:
               install -m 0600 "${JAVA_HOME}/lib/security/cacerts" /truststore/cacerts
               keytool -importcert -noprompt -storepass changeit -keystore /truststore/cacerts -alias nomosmart-rustfs -file /rustfs-ca/ca.crt
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
+          {{- include "nomosmart.initContainerResources" . | nindent 10 }}
           volumeMounts:
             - {name: snapshot-credentials, mountPath: /snapshot-credentials, readOnly: true}
             - {name: rustfs-ca, mountPath: /rustfs-ca, readOnly: true}
@@ -229,7 +232,7 @@ spec:
                 - /bin/sh
                 - -c
                 - >-
-                  printf 'user = "admin:%s"\n' "$OPENSEARCH_INITIAL_ADMIN_PASSWORD" |
+                  printf 'user = "%s:%s"\n' {{ .Values.opensearch.auth.adminUsername | squote }} "$OPENSEARCH_INITIAL_ADMIN_PASSWORD" |
                   curl --config - --cacert /usr/share/opensearch/config/tls/ca.crt
                   --connect-timeout {{ $probes.connectTimeoutSeconds }} --max-time {{ $probes.maxTimeSeconds }}
                   --resolve {{ $fullname }}-opensearch:{{ .Values.opensearch.service.port }}:127.0.0.1
@@ -243,7 +246,7 @@ spec:
                 - /bin/sh
                 - -c
                 - >-
-                  printf 'user = "admin:%s"\n' "$OPENSEARCH_INITIAL_ADMIN_PASSWORD" |
+                  printf 'user = "%s:%s"\n' {{ .Values.opensearch.auth.adminUsername | squote }} "$OPENSEARCH_INITIAL_ADMIN_PASSWORD" |
                   curl --config - --cacert /usr/share/opensearch/config/tls/ca.crt
                   --connect-timeout {{ $probes.connectTimeoutSeconds }} --max-time {{ $probes.maxTimeSeconds }}
                   --resolve {{ $fullname }}-opensearch:{{ .Values.opensearch.service.port }}:127.0.0.1
@@ -257,7 +260,7 @@ spec:
                 - /bin/sh
                 - -c
                 - >-
-                  printf 'user = "admin:%s"\n' "$OPENSEARCH_INITIAL_ADMIN_PASSWORD" |
+                  printf 'user = "%s:%s"\n' {{ .Values.opensearch.auth.adminUsername | squote }} "$OPENSEARCH_INITIAL_ADMIN_PASSWORD" |
                   curl --config - --cacert /usr/share/opensearch/config/tls/ca.crt
                   --connect-timeout {{ $probes.connectTimeoutSeconds }} --max-time {{ $probes.maxTimeSeconds }}
                   --resolve {{ $fullname }}-opensearch:{{ .Values.opensearch.service.port }}:127.0.0.1
@@ -296,6 +299,10 @@ spec:
         - {name: snapshot-keystore, emptyDir: {medium: Memory}}
         - {name: snapshot-truststore, emptyDir: {medium: Memory}}
         {{- end }}
+        {{- if not .Values.opensearch.persistence.enabled }}
+        - {name: data, emptyDir: {}}
+        {{- end }}
+  {{- if .Values.opensearch.persistence.enabled }}
   volumeClaimTemplates:
     - metadata: {name: data, annotations: {helm.sh/resource-policy: keep}}
       spec:
@@ -304,4 +311,5 @@ spec:
         storageClassName: {{ .Values.opensearch.persistence.storageClass | quote }}
         {{- end }}
         resources: {requests: {storage: {{ .Values.opensearch.persistence.size }}}}
+  {{- end }}
 {{- end }}

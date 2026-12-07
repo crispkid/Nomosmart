@@ -12,7 +12,7 @@ import httpx
 
 from app.core.errors import AppError
 from app.domain.ocr_timeout_policy import OCRRequestWindow, diagnostic_error, safe_provider_error
-from app.integrations.provider_http import current_retry, parse_retry_after
+from app.integrations.provider_http import current_retry, parse_retry_after, provider_tls
 
 
 _private_request = ContextVar("private_ocr_http", default=False)
@@ -72,7 +72,7 @@ async def _request(url: str, headers: dict[str, str], content: bytes,
         window.check(attempted=False)
         if max_request_bytes is not None and len(content) > max_request_bytes:
             raise diagnostic_error("ocr_request_too_large", "OCR request exceeds its byte limit", kind="input_limit", attempted=False, status_code=422)
-        client = httpx.AsyncClient(verify=verify, timeout=window.remaining(), trust_env=False, follow_redirects=False)
+        client = httpx.AsyncClient(verify=provider_tls(verify), timeout=window.remaining(), trust_env=True, follow_redirects=False)  # CHG-535 RUNTIME535-001
         # Client construction imports its transports; register filters on emitting loggers,
         # not the root logger (ancestor filters do not filter propagated child records).
         for name in tuple(logging.Logger.manager.loggerDict):

@@ -850,7 +850,10 @@ def list_project_chat_validation_runs(
         mismatch_message='Cursor does not match the current validation scope',
         id_key='run_id',
     )
-    return ValidationRunPage(items=[_validation_run_response(session, run) for run in runs], next_cursor=next_cursor, has_more=has_more)
+    # CHG-535 PERMAPI535-005 (Q5 A): the list carries run state and the scenario summary only; items come from /items.
+    summaries = _validation_scenario_summaries(session, [run.id for run in runs])
+    return ValidationRunPage(items=[_validation_run_metadata(run, scenario_summary=summaries.get(run.id)) for run in runs],
+                             next_cursor=next_cursor, has_more=has_more)
 
 
 VALIDATION_ITEM_IDS_MAX = 50
@@ -862,7 +865,8 @@ def _project_validation_run(session: Session, project_id: UUID, run_id: UUID, co
     if run is None or run.project_id != project.id:
         raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
     if run.created_by != context.user_id and session.get(ProjectOwner, (project.id, context.user_id)) is None:
-        raise AppError("validation_run_forbidden", "Validation run belongs to another user", status_code=403)
+        # CHG-535 PERMAPI535-004: a run the caller may not read is answered as not found, like the canonical route.
+        raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
     return run
 
 
@@ -1089,6 +1093,8 @@ def retry_failed_project_chat_validation_items(project_id: UUID, run_id: UUID, c
     if run is None or run.project_id != project.id:
         raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
     if run.created_by != context.user_id:
+        if session.get(ProjectOwner, (project.id, context.user_id)) is None:  # CHG-535 PERMAPI535-004
+            raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
         raise AppError("validation_run_forbidden", "Validation run belongs to another user", status_code=403)
     if run.status in {"queued", "running"}:
         raise AppError("validation_retry_not_available", "Validation run is still running", status_code=409)
@@ -1782,6 +1788,17 @@ def _validation_item_responses(session: Session, run: ValidationRun, items: list
         _validation_item_response(item, citations=citations, record=records.get(item.chat_record_id))
         for item, citations in zip(items, hydrated_groups, strict=True)
     ]
+
+
+def _validation_scenario_summaries(session: Session, run_ids: list[UUID]) -> dict[UUID, dict[str, Any] | None]:
+    """Scenario summaries of several runs from one read of their current items' keys and statuses."""
+    if not run_ids:
+        return {}
+    grouped: dict[UUID, list[Any]] = {run_id: [] for run_id in run_ids}
+    for row in session.execute(select(ValidationRunItem.run_id, ValidationRunItem.status, ValidationRunItem.conversation_key)
+                               .where(ValidationRunItem.run_id.in_(run_ids), ValidationRunItem.is_current.is_(True))):
+        grouped[row.run_id].append(row)
+    return {run_id: scenario_summary(rows) for run_id, rows in grouped.items()}
 
 
 def _validation_run_progress(session: Session, run: ValidationRun) -> ValidationRunResponse:

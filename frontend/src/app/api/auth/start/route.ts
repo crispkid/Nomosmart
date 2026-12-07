@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { backendInternalApiBaseUrl } from "@/lib/backendInternalUrl";
 import { safeReturnPath } from "@/lib/oidc";
 
 export async function GET(request: NextRequest) {
   const origin = (process.env.FRONTEND_APP_ORIGIN || request.nextUrl.origin).replace(/\/$/, "");
-  const base = (process.env.BACKEND_INTERNAL_API_BASE_URL || "http://127.0.0.1:8000/api/v1").replace(/\/$/, "");
+  const base = backendInternalApiBaseUrl();
   const returnTo = safeReturnPath(request.nextUrl.searchParams.get("returnTo"));
   try {
     const upstream = await fetch(`${base}/auth/oidc/start`, { method: "POST", headers: { "Content-Type": "application/json", Origin: origin, Cookie: request.headers.get("cookie") || "" }, body: JSON.stringify({ return_to: returnTo }), cache: "no-store", redirect: "error", signal: AbortSignal.timeout(15000) });

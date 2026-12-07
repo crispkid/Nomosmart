@@ -216,12 +216,12 @@ class S3ObjectStorage(ObjectStorage):
         length = response.headers.get("content-length")
         return response.headers.get("etag"), int(length) if length and length.isdigit() else None
 
-    def bucket_status(self, bucket: str) -> str:
+    def bucket_status(self, bucket: str, *, timeout: float = 15) -> str:
         url = urljoin(self.config.endpoint_url.rstrip("/") + "/", f"{quote(bucket, safe='')}/")
         now = datetime.now(UTC)
         headers = self._signed_headers("HEAD", url, b"", now, None)
         try:
-            response = self._send("HEAD", url, headers=headers, timeout=15)
+            response = self._send("HEAD", url, headers=headers, timeout=timeout)
         except httpx.HTTPError as exc:
             raise AppError("s3_bucket_check_failed", "S3 bucket readiness check failed", status_code=503) from exc
         if response.status_code in {200, 204}:

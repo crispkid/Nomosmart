@@ -14,7 +14,7 @@ from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel, DataConnection
 from app.domain.connection_evidence import ai_model_connection_fingerprint, data_connection_fingerprint
-from app.integrations.provider_http import timeout_setting, verify_tls_setting
+from app.integrations.provider_http import provider_tls, timeout_setting, verify_tls_setting
 from app.integrations.remote_sources import HTTPRemoteSourceClient
 from app.integrations.s3_storage import S3ClientConfig, S3ObjectStorage
 from app.security.secrets import resolve_runtime_secret
@@ -214,7 +214,7 @@ def _probe_http_model(model: AIModel, api_key: str | None, settings: Settings) -
         url = f"{base}/models" if not base.endswith("/models") else base
         headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
     try:
-        with httpx.Client(timeout=timeout, verify=verify_tls, follow_redirects=False, trust_env=False) as client:
+        with httpx.Client(timeout=timeout, verify=provider_tls(verify_tls), follow_redirects=False, trust_env=True) as client:  # CHG-535 RUNTIME535-001
             response = client.get(url, headers=headers)
     except httpx.TimeoutException as exc:
         raise AppError("model_connection_timeout", "Model provider connection timed out", status_code=503) from exc

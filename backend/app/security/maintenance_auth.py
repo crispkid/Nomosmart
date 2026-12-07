@@ -3,7 +3,6 @@ from sqlalchemy import select
 
 from app.core.errors import AppError
 from app.db.models import IdentitySetting
-from app.security.auth import build_identity_jwt_validator, is_token_revoked
 from app.security.session_auth import principal_for_session, validate_session_secret
 
 
@@ -30,12 +29,5 @@ def maintenance_principal(session, settings, payload):
             raise AppError("authentication_required", "An application session is required", status_code=401)
         row = validate_session_secret(settings, session, payload["session_cookie"])
         return principal_for_session(settings, session, row)
-    # Explicit pre-protocol configuration only. A current deployment never
-    # accepts an external JWT as a replacement for its server-owned session.
-    token = payload.get("access_token")
-    if fields != {"access_token"} or not isinstance(token, str) or not 1 <= len(token) <= 32768:
-        raise AppError("authentication_required", "A legacy maintenance credential is required", status_code=401)
-    principal = build_identity_jwt_validator(settings, current.configuration).validate(token)
-    if is_token_revoked(session, principal, token):
-        raise AppError("token_revoked", "Maintenance credential has been revoked", status_code=401)
-    return principal
+    # CHG-535 AUTHFIX535-009: the pre-protocol external JWT branch could never succeed and was removed.
+    raise AppError("authentication_required", "An application session is required", status_code=401)

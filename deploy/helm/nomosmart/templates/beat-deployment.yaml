@@ -20,11 +20,7 @@ spec:
       labels:
         {{- include "nomosmart.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: beat
-      annotations:
-        nomosmart.io/deployment-release: {{ printf "%s-%d" .Release.Name .Release.Revision | quote }}
-      {{- with .Values.podAnnotations }}
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.appPodAnnotations" . | nindent 6 }}
     spec:
       serviceAccountName: {{ include "nomosmart.fullname" . }}-beat
       terminationGracePeriodSeconds: {{ .Values.highAvailability.terminationGracePeriodSeconds }}
@@ -39,12 +35,9 @@ spec:
       {{- include "nomosmart.localPodDnsConfig" $ | nindent 6 }}
       containers:
         - name: beat-agent
-          image: "{{ .Values.image.backend.repository }}:{{ .Values.image.backend.tag }}"
-          imagePullPolicy: {{ .Values.image.backend.pullPolicy }}
+          {{- include "nomosmart.backendImage" . | nindent 10 }}
           command: ["python", "-m", "app.beat_leader"]
-          envFrom:
-            - configMapRef:
-                name: {{ include "nomosmart.fullname" . }}-config
+          {{- include "nomosmart.configEnvFrom" . | nindent 10 }}
           env:
             {{- include "nomosmart.runtimeSecretEnv" . | nindent 12 }}
             - name: POD_NAME

@@ -7,7 +7,7 @@ metadata:
     {{- include "nomosmart.labels" . | nindent 4 }}
     app.kubernetes.io/component: frontend
 spec:
-  replicas: {{ .Values.replicaCount.frontend }}
+  {{- include "nomosmart.deploymentReplicas" (dict "root" . "component" "frontend") | nindent 2 }}
   strategy:
     type: RollingUpdate
     rollingUpdate:
@@ -22,11 +22,7 @@ spec:
       labels:
         {{- include "nomosmart.selectorLabels" . | nindent 8 }}
         app.kubernetes.io/component: frontend
-      annotations:
-        nomosmart.io/deployment-release: {{ printf "%s-%d" .Release.Name .Release.Revision | quote }}
-      {{- with .Values.podAnnotations }}
-        {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "nomosmart.appPodAnnotations" . | nindent 6 }}
     spec:
       terminationGracePeriodSeconds: {{ .Values.highAvailability.terminationGracePeriodSeconds }}
       serviceAccountName: {{ include "nomosmart.serviceAccountName" . }}
@@ -50,17 +46,16 @@ spec:
           ports:
             - name: http
               containerPort: 3000
-          envFrom:
-            - configMapRef:
-                name: {{ include "nomosmart.fullname" . }}-config
+          {{- include "nomosmart.configEnvFrom" . | nindent 10 }}
+          {{- /* CHG-537 HELM537-010 (O20): the frontend proxies to the Backend over the internal HTTP
+          Service and reads no CA, authentication or embedding files, so none are mounted. */}}
+          {{- if .Values.frontend.readOnlyRootFilesystem }}
           volumeMounts:
-            {{- include "nomosmart.internalCaVolumeMount" (merge (dict "omitAuthKeys" true) .) | nindent 12 }}
-            {{- if .Values.frontend.readOnlyRootFilesystem }}
             - name: next-cache
               mountPath: /app/.next/cache
             - name: tmp
               mountPath: /tmp
-            {{- end }}
+          {{- end }}
           readinessProbe:
             httpGet:
               path: /
@@ -79,14 +74,13 @@ spec:
             failureThreshold: 6
           resources:
             {{- toYaml .Values.frontend.resources | nindent 12 }}
+      {{- if .Values.frontend.readOnlyRootFilesystem }}
       volumes:
-        {{- include "nomosmart.internalCaVolume" (merge (dict "omitAuthKeys" true) .) | nindent 8 }}
-        {{- if .Values.frontend.readOnlyRootFilesystem }}
         - name: next-cache
           emptyDir:
             sizeLimit: 256Mi
         - name: tmp
           emptyDir:
             sizeLimit: 64Mi
-        {{- end }}
+      {{- end }}
 {{- end }}

@@ -113,7 +113,8 @@ securityContext:
     drop: ["ALL"]
 
 # OPT424-040: bounded resources for migration, bootstrap, finalize and
-# backup-bucket Jobs.
+# backup-bucket Jobs. CHG-537: also every chart init container (readiness waits,
+# OpenSearch plugin/keystore preparation), staying below each main container's requests.
 jobs:
   resources:
     requests: {cpu: 100m, memory: 256Mi}
@@ -136,10 +137,9 @@ frontend:
   service:
     type: ClusterIP
     port: 3000
+  # NEXT_PUBLIC_APP_ORIGIN and FRONTEND_APP_ORIGIN always come from global.publicOrigin.
   env:
-    NEXT_PUBLIC_APP_ORIGIN: https://nomosmart.local
     NEXT_PUBLIC_API_BASE_URL: /api/backend
-    FRONTEND_APP_ORIGIN: https://nomosmart.local
     FRONTEND_PUBLIC_API_BASE_URL: /api/backend
     FRONTEND_AUTH_LOGOUT_TIMEOUT_MS: "10000"
     FRONTEND_UPLOAD_WAIT_NOTICE_MS: "30000"
@@ -249,9 +249,9 @@ worker:
     limits: {cpu: "1", memory: 1Gi}
 
 migration:
-  # Migration target from deploy/migrations/release-contract.json (074 since CHG-514).
-  requiredVersion: "074"
-  requiredChecksum: "211231438"
+  # Migration target from deploy/migrations/release-contract.json (075 since CHG-536).
+  requiredVersion: "075"
+  requiredChecksum: "-676671939"
   baselineChecksum: ""
   checkTimeoutSeconds: 10
   jdbcUrl: ""
@@ -262,9 +262,10 @@ migration:
 
 bootstrap:
   deploymentPhase: onboarding
+  # Empty: "<release name>-<chart appVersion>", stable across configuration-only upgrades;
+  # the application-stage bootstrap Job writes it for each application version.
   evidenceRelease: ""
   onboardingAdminAllowCidr: 127.0.0.1/32,192.168.49.0/24
-  breakGlassPasswordKey: BREAK_GLASS_INITIAL_PASSWORD
   finalize:
     enabled: false
   waitSeconds: 600
@@ -305,16 +306,19 @@ postgresql:
   operator:
     enabled: false
     version: "1.30.0"
+    # Namespace and Pod labels of the installed CloudNativePG operator (NetworkPolicy webhook access).
     namespace: cnpg-system
-    deploymentName: cnpg-controller-manager
+    podLabels:
+      app.kubernetes.io/name: cloudnative-pg
   cluster:
     image: {repository: ghcr.io/cloudnative-pg/postgresql, tag: "18.4-standard-trixie@sha256:f0cc49632b5cc1e51f65ba03658c89bd31d64ea2672b14843a808a8d281417e1", pullPolicy: IfNotPresent}
     instances: 1
     synchronousReplicas: 0
-    minSyncReplicas: 0
-    maxSyncReplicas: 0
     topologyKey: kubernetes.io/hostname
     podDisruptionBudget: {minAvailable: 1}
+  # Bundled PostgreSQL (with or without the operator) always serves TLS from this Secret; the
+  # chart-built DATABASE_URL and migration URL verify it (sslmode=verify-full, mounted CA), so its
+  # certificate must name the Service host (<fullname>-postgresql, or <fullname>-postgresql-rw).
   tls:
     secretName: nomosmart-postgresql-tls
     replicationSecretName: nomosmart-postgresql-replication-tls
@@ -353,10 +357,9 @@ postgresql:
     appSecretName: nomosmart-postgresql-app
   external:
     host: postgresql.example.com
-    port: 5432
     caSecretName: ""
     caKey: ca.crt
-  persistence: {enabled: true, size: 20Gi, storageClass: "", retain: true}
+  persistence: {enabled: true, size: 20Gi, storageClass: ""}
   resources:
     requests: {cpu: 250m, memory: 512Mi}
     limits: {cpu: "1", memory: 2Gi}
@@ -381,7 +384,7 @@ redis:
     url: redis://redis.example.com:6379
     caSecretName: ""
     caKey: ca.crt
-  persistence: {enabled: true, size: 5Gi, storageClass: "", retain: true}
+  persistence: {enabled: true, size: 5Gi, storageClass: ""}
   auth:
     username: nomosmart
     passwordSecretKey: REDIS_PASSWORD
@@ -413,7 +416,7 @@ rustfs:
     topologyKey: kubernetes.io/hostname
     maxSkew: 1
     podDisruptionBudget: {minAvailable: 1}
-  persistence: {enabled: true, size: 50Gi, storageClass: "", retain: true}
+  persistence: {enabled: true, size: 50Gi, storageClass: ""}
   resources:
     requests: {cpu: 250m, memory: 512Mi}
     limits: {cpu: "1", memory: 2Gi}
@@ -444,15 +447,12 @@ opensearch:
     replicas: 1
     bootstrapMode: single-node
     roles: [cluster_manager, data, ingest, remote_cluster_client]
-    shardReplicas: 1
     topologyKey: kubernetes.io/hostname
     podDisruptionBudget: {minAvailable: 1}
     terminationGracePeriodSeconds: 120
   auth:
     adminUsername: admin
     adminPasswordSecretKey: OPENSEARCH_ADMIN_PASSWORD
-    serviceUsername: nomosmart
-    servicePasswordSecretKey: OPENSEARCH_PASSWORD
   tls:
     secretName: nomosmart-opensearch-tls
     httpCertificateKey: tls.crt
@@ -475,7 +475,7 @@ opensearch:
     secretKeyKey: S3_SECRET_ACCESS_KEY
     caSecretName: nomosmart-rustfs-tls
     caKey: ca.crt
-  persistence: {enabled: true, size: 30Gi, storageClass: "", retain: true}
+  persistence: {enabled: true, size: 30Gi, storageClass: ""}
   resources:
     requests: {cpu: 500m, memory: 1Gi}
     limits: {cpu: "2", memory: 2Gi}
@@ -492,9 +492,11 @@ neo4j:
   auth:
     adminUsername: neo4j
     adminPasswordSecretKey: NEO4J_ADMIN_PASSWORD
-    serviceUsername: nomosmart
-    servicePasswordSecretKey: NEO4J_PASSWORD
-  persistence: {enabled: true, size: 20Gi, storageClass: "", retain: true}
+  # Java heap for the bundled server; keep within resources.limits.memory.
+  heap:
+    initialSize: 512m
+    maxSize: 512m
+  persistence: {enabled: true, size: 20Gi, storageClass: ""}
   resources:
     requests: {cpu: 250m, memory: 512Mi}
     limits: {cpu: "1", memory: 2Gi}
@@ -528,7 +530,6 @@ ingress:
   #   readTimeoutSeconds: 600 # integer 1..3600; public ingress only
   annotations:
     nginx.ingress.kubernetes.io/ssl-redirect: "true"
-  adminAnnotations: {}
   hosts:
     - host: nomosmart.local
       paths:

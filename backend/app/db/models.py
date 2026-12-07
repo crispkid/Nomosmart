@@ -760,7 +760,7 @@ class EmbeddingBuildVector(UUIDPrimaryKeyMixin, Base):
     __table_args__ = (
         UniqueConstraint("embedding_build_id", "chunk_id"),
         UniqueConstraint("embedding_build_id", "chunk_index"),
-        Index("ix_embedding_build_vectors_build", "embedding_build_id", "chunk_index"),
+        Index("ix_embedding_build_vectors_chunk", "chunk_id"),  # CHG-536 DBIDX536-002 (V075); the build index was a duplicate
     )
     embedding_build_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("embedding_builds.id", ondelete="CASCADE"), nullable=False)
     chunk_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("chunks.id", ondelete="CASCADE"), nullable=False)

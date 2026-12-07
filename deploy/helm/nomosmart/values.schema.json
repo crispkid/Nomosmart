@@ -475,10 +475,6 @@
             ]
           }
         },
-        "breakGlassPasswordKey": {
-          "type": "string",
-          "minLength": 1
-        },
         "finalize": {
           "type": "object",
           "properties": {
@@ -511,7 +507,6 @@
         "deploymentPhase",
         "evidenceRelease",
         "onboardingAdminAllowCidr",
-        "breakGlassPasswordKey",
         "finalize",
         "waitSeconds",
         "backoffLimit",
@@ -543,7 +538,29 @@
       ]
     },
     "postgresql": {
-      "$ref": "#/definitions/component"
+      "allOf": [
+        {
+          "$ref": "#/definitions/component"
+        }
+      ],
+      "properties": {
+        "operator": {
+          "type": "object",
+          "properties": {
+            "namespace": {
+              "type": "string",
+              "minLength": 1
+            },
+            "podLabels": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
     },
     "redis": {
       "$ref": "#/definitions/component"
@@ -555,7 +572,26 @@
       "$ref": "#/definitions/opensearch"
     },
     "neo4j": {
-      "$ref": "#/definitions/component"
+      "allOf": [
+        {
+          "$ref": "#/definitions/component"
+        }
+      ],
+      "properties": {
+        "heap": {
+          "type": "object",
+          "properties": {
+            "initialSize": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*[kmgKMG]$"
+            },
+            "maxSize": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*[kmgKMG]$"
+            }
+          }
+        }
+      }
     },
     "keycloak": false,
     "beat": {
@@ -809,6 +845,42 @@
             }
           }
         }
+      }
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "name"
+        ]
+      }
+    },
+    "nodeSelector": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "tolerations": {
+      "type": "array",
+      "items": {
+        "type": "object"
+      }
+    },
+    "affinity": {
+      "type": "object"
+    },
+    "podAnnotations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
       }
     }
   },
@@ -1209,13 +1281,6 @@
                     "minimum": 25
                   }
                 }
-              },
-              "longhorn": {
-                "properties": {
-                  "requiredReplicaCount": {
-                    "const": 1
-                  }
-                }
               }
             }
           },
@@ -1317,12 +1382,6 @@
                         "synchronousReplicas": {
                           "const": 1
                         },
-                        "minSyncReplicas": {
-                          "const": 1
-                        },
-                        "maxSyncReplicas": {
-                          "const": 1
-                        },
                         "topologyKey": {
                           "const": "kubernetes.io/hostname"
                         },
@@ -1341,8 +1400,6 @@
                         "image",
                         "instances",
                         "synchronousReplicas",
-                        "minSyncReplicas",
-                        "maxSyncReplicas",
                         "topologyKey",
                         "podDisruptionBudget"
                       ]
@@ -1603,21 +1660,6 @@
                 },
                 "then": {
                   "properties": {
-                    "cache": {
-                      "properties": {
-                        "mode": {
-                          "const": "ispn"
-                        },
-                        "stack": {
-                          "type": "string",
-                          "minLength": 1
-                        }
-                      },
-                      "required": [
-                        "mode",
-                        "stack"
-                      ]
-                    },
                     "cluster": {
                       "properties": {
                         "enabled": {
@@ -1924,9 +1966,6 @@
             },
             "storageClass": {
               "type": "string"
-            },
-            "retain": {
-              "type": "boolean"
             }
           }
         },
@@ -2075,11 +2114,6 @@
                     }
                   ]
                 },
-                "shardReplicas": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 2
-                },
                 "topologyKey": {
                   "const": "kubernetes.io/hostname"
                 },
@@ -2106,7 +2140,6 @@
                 "replicas",
                 "bootstrapMode",
                 "roles",
-                "shardReplicas",
                 "topologyKey",
                 "podDisruptionBudget",
                 "terminationGracePeriodSeconds"
@@ -2273,9 +2306,6 @@
                       "fresh",
                       "existing"
                     ]
-                  },
-                  "shardReplicas": {
-                    "const": 1
                   },
                   "topologyKey": {
                     "const": "kubernetes.io/hostname"

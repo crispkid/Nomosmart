@@ -2752,6 +2752,7 @@
   "projectSettingsApply": "套用到選取的專案",
   "projectSettingsPutMemberHelp": "把這位使用者加入選取的專案並設定角色；已是成員的專案會改成這個角色。",
   "projectSettingsRemoveMemberHelp": "把這位使用者從選取的專案移除；專案唯一的專案負責人不會被移除。",
+  "projectSettingsUserSearchFailed": "無法搜尋人員，請稍後再試。",
   "projectSettingsFindUser": "搜尋",
   "projectSettingsUser": "使用者",
   "projectSettingsChooseUser": "請選擇使用者",

@@ -55,6 +55,12 @@
 
 ## 各版注意事項
 
+### 升級到 0.6.2（從 0.6.1）
+
+- **緊急帳號名稱。** Compose、應用程式預設與安裝包統一使用緊急帳號名稱 `nomosmart-emergency`（Compose 先前為
+  `emergency-admin`）。原本依賴舊預設、想沿用舊名稱的 Compose 部署，請在 `deploy/docker/nomosmart.env` 設定
+  `AUTH_EMERGENCY_USERNAME=emergency-admin`。安裝交接訊息不再顯示緊急帳號的臨時密碼；緊急帳號仍只能透過部署 CLI 啟用。
+
 ### 升級到 0.6.1（從 0.6.0）
 
 - 沒有資料庫移轉；移轉目標維持 074（checksum `211231438`）。

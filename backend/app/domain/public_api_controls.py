@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings
+from app.core.config import Settings, get_settings
 from app.core.encryption import EnvelopeCipher
 from app.core.errors import AppError
 from app.core.idempotency import canonical_request_hash, storage_scope, validate_replay
@@ -93,7 +93,7 @@ def begin_idempotent_operation(
 def _existing_idempotency(record: IdempotencyKey, request_hash: str, now: datetime, settings: Settings) -> IdempotencyReplay | None:
     validate_replay(record.request_hash, request_hash)
     if record.status in {"completed", "failed"} and record.response_summary is not None:
-        return IdempotencyReplay(status_code=record.response_status or 200, body=record.response_summary)
+        return IdempotencyReplay(status_code=record.response_status or 200, body=_opened_replay(settings, record))
     lease_deadline = record.created_at + timedelta(seconds=settings.public_api_idempotency_lease_seconds)
     if lease_deadline <= now:
         record.status = "expired"
@@ -102,17 +102,39 @@ def _existing_idempotency(record: IdempotencyKey, request_hash: str, now: dateti
     raise AppError("idempotency_key_in_progress", "Idempotency key is already processing", status_code=409)
 
 
-def complete_idempotent_operation(record: IdempotencyKey, body: dict[str, Any], *, status_code: int = 200) -> None:
+# CHG-536 IDEMSEAL536-001..003: the replayed response is stored encrypted with the APP key, bound to its scope and key
+# hash. Rows written before this change hold the response as plain JSON; they are still read until they expire (Q8 A).
+_SEALED = "nomosmart_sealed"
+
+
+def _replay_context(record: IdempotencyKey) -> str:
+    return f"idempotency:{record.scope}:{record.key}"
+
+
+def _sealed_replay(record: IdempotencyKey, body: dict[str, Any], settings: Settings | None) -> dict[str, Any]:
+    cipher = EnvelopeCipher((settings or get_settings()).encryption_key_bytes)
+    return {_SEALED: 1, "ciphertext": cipher.encrypt(json.dumps(body, separators=(",", ":")), context=_replay_context(record))}
+
+
+def _opened_replay(settings: Settings, record: IdempotencyKey) -> dict[str, Any]:
+    stored = record.response_summary
+    if isinstance(stored, dict) and set(stored) == {_SEALED, "ciphertext"}:
+        return json.loads(EnvelopeCipher(settings.encryption_key_bytes).decrypt(stored["ciphertext"], context=_replay_context(record)))
+    return stored  # written before CHG-536; expires with its record
+
+
+def complete_idempotent_operation(record: IdempotencyKey, body: dict[str, Any], *, status_code: int = 200,
+                                  settings: Settings | None = None) -> None:
     record.status = "completed"
     record.response_status = status_code
-    record.response_summary = body
+    record.response_summary = _sealed_replay(record, body, settings)
     record.completed_at = datetime.now(UTC)
 
 
-def fail_idempotent_operation(record: IdempotencyKey, error: AppError) -> None:
+def fail_idempotent_operation(record: IdempotencyKey, error: AppError, *, settings: Settings | None = None) -> None:
     record.status = "failed"
     record.response_status = error.status_code
-    record.response_summary = {"error": {"code": error.code, "message": error.message}}
+    record.response_summary = _sealed_replay(record, {"error": {"code": error.code, "message": error.message}}, settings)
     record.completed_at = datetime.now(UTC)
 
 

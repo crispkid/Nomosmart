@@ -26,7 +26,6 @@
     "deploy/docker/postgresql-init.sh",
     "deploy/docker/secret-env-entrypoint.sh",
     "deploy/helm/nomosmart/Chart.yaml",
-    "deploy/helm/nomosmart/NOTES.txt",
     "deploy/helm/nomosmart/cluster_preflight.py",
     "deploy/helm/nomosmart/files/install-repository-s3.sh",
     "deploy/helm/nomosmart/files/sql/B051__nomosmart_0_1_0.sql",
@@ -107,6 +106,8 @@
     "deploy/helm/nomosmart/files/sql/V072__project_embedding_rebuild_runs.sql",
     "deploy/helm/nomosmart/files/sql/V073__system_management_area_permissions.sql",
     "deploy/helm/nomosmart/files/sql/V074__project_role_templates.sql",
+    "deploy/helm/nomosmart/files/sql/V075__lookup_indexes.sql",
+    "deploy/helm/nomosmart/templates/NOTES.txt",
     "deploy/helm/nomosmart/templates/_auth-keyring.tpl",
     "deploy/helm/nomosmart/templates/_bootstrap-init.tpl",
     "deploy/helm/nomosmart/templates/_helpers.tpl",
@@ -297,6 +298,7 @@
     "sql/migrations/V071__tagging_models_and_project_prompts.sql",
     "sql/migrations/V072__project_embedding_rebuild_runs.sql",
     "sql/migrations/V073__system_management_area_permissions.sql",
-    "sql/migrations/V074__project_role_templates.sql"
+    "sql/migrations/V074__project_role_templates.sql",
+    "sql/migrations/V075__lookup_indexes.sql"
   ]
 }

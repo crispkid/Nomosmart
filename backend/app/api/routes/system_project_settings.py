@@ -7,12 +7,14 @@ failure never undoes another (D486-10). The project settings page keeps its own 
 from __future__ import annotations
 
 from datetime import UTC, datetime
+import logging
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
 from pydantic import BaseModel, Field, StringConstraints
 from sqlalchemy import delete, func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -29,6 +31,8 @@ from app.security.permissions import SYSTEM_PROJECT_SETTINGS, PermissionAction, 
 from app.security.project_roles import canonical_project_role
 from app.services.audit import add_audit
 from app.domain.project_role_templates import member_assignment, template_labels
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/system/project-settings", tags=["system"])
 AUDIT_SOURCE = "system_project_settings"
@@ -148,6 +152,11 @@ def batch_project_settings(payload: ProjectSettingsBatch, request: Request, cont
         except AppError as exc:
             session.rollback()
             results.append(ProjectSettingsResult(project_id=project_id, status="failed", error_code=exc.code))
+        except SQLAlchemyError as exc:
+            # CHG-535 PERMAPI535-001: a database conflict fails only this project; earlier projects stay committed.
+            session.rollback()
+            logger.warning("project settings batch item failed", extra={"project_id": str(project_id), "error_type": type(exc).__name__})
+            results.append(ProjectSettingsResult(project_id=project_id, status="failed", error_code="project_settings_write_failed"))
     return ProjectSettingsBatchResponse(results=results)
 
 

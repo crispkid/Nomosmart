@@ -181,6 +181,7 @@ export function MemberDialog({ apiFetch, mode, count, busy, onClose, onSubmit }:
   const [role, setRole] = useState<string>("viewer");
   const [templateId, setTemplateId] = useState("");
   const [searching, setSearching] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const adding = mode === "put_member";
   // CHG-514 PROLE514-003: a non-Owner member may get a custom role template instead of the built-in one.
   const readTemplates = useCallback((signal: AbortSignal) => listProjectRoleTemplates(apiFetch, { includeInactive: false, signal }), [apiFetch]);
@@ -188,9 +189,10 @@ export function MemberDialog({ apiFetch, mode, count, busy, onClose, onSubmit }:
   const customTemplates = (templates.data ?? []).filter(template => !template.builtin_key);
   async function find() {
     if (!query.trim()) return;
-    setSearching(true);
+    setSearching(true); setSearchError(null);
     try { setUsers((await listUsersPage(apiFetch, { q: query.trim(), limit: 20, isActive: true })).items); }
-    catch { setUsers([]); }
+    // CHG-535 AUTHFIX535-004: a refused or failed search says so instead of looking like "no one found".
+    catch (failure) { setUsers([]); setSearchError(operationalErrorMessage(failure, t, format, "projectSettingsUserSearchFailed")); }
     finally { setSearching(false); }
   }
   const title: TranslationKey = adding ? "projectSettingsPutMember" : "projectSettingsRemoveMember";
@@ -203,6 +205,7 @@ export function MemberDialog({ apiFetch, mode, count, busy, onClose, onSubmit }:
         <label className="field-stack"><span>{t("projectsSearchUsers")}</span><input type="search" value={query} disabled={busy} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); void find(); } }} placeholder={t("projectsSearchUsersPlaceholder")} /></label>
         <button className="action-button secondary" type="button" disabled={busy || searching || !query.trim()} onClick={() => void find()}>{t("projectSettingsFindUser")}</button>
       </div>
+      {searchError ? <FeedbackMessage tone="error">{searchError}</FeedbackMessage> : null}
       <label className="field-stack"><span>{t("projectSettingsUser")}</span>
         <DropdownSelect disabled={busy || !users.length} value={userId} onChange={event => setUserId(event.target.value)}>
           <option value="">{users.length ? t("projectSettingsChooseUser") : t("projectSettingsSearchFirst")}</option>
