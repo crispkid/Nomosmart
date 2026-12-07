@@ -1,4 +1,5 @@
 import type { TranslationKey } from "@/lib/i18n";
+import { notificationCopies } from "./notificationTypes.ts";
 
 type Translate = (key: TranslationKey) => string;
 
@@ -33,6 +34,7 @@ const labelGroups = {
     query_embedding: "reportPurposeQueryEmbedding",
     connection_test: "reportPurposeConnectionTest"
   },
+  alert_type: Object.fromEntries(Object.entries(notificationCopies).map(([type, [title]]) => [type, title])) as Record<string, TranslationKey>,
   source_channel: {
     chat_test: "reportSourceChatTest",
     public_api: "reportSourcePublicApi",
@@ -48,7 +50,8 @@ const unknownLabels: Record<LabelField, TranslationKey> = {
   scope: "reportUnknownScope",
   metric_key: "reportUnknownMetric",
   usage_purpose: "reportUnknownPurpose",
-  source_channel: "reportUnknownSource"
+  source_channel: "reportUnknownSource",
+  alert_type: "reportUnknownAlertType"
 };
 
 export const reportUsagePurposes = Object.keys(labelGroups.usage_purpose);

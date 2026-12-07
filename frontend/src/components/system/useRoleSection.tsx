@@ -289,7 +289,7 @@ export function createRoleActions(state: RoleState, deps: RoleDeps) {
             {!role.isSystem && canDeleteRoles ? <details className="system-role-menu">
               <summary aria-label={format("systemRoleMoreActions", { name: role.name })}><Ellipsis size={18} /></summary>
               <div role="menu">
-                <button className="destructive" onClick={(event) => openRoleDelete(role, event.currentTarget)} role="menuitem" type="button"><Trash2 size={15} />{t("systemDelete")}</button>
+                <button className="destructive" onClick={(event) => openRoleDelete(role, event.currentTarget)} role="menuitem" type="button"><Trash2 size={16} />{t("systemDelete")}</button>
               </div>
             </details> : null}
           </div>
@@ -299,22 +299,22 @@ export function createRoleActions(state: RoleState, deps: RoleDeps) {
 
         <dl className="system-role-facts">
           <div>
-            <dt><Link2 size={15} />{t("systemMappedLdapGroup")}</dt>
+            <dt><Link2 size={16} />{t("systemMappedLdapGroup")}</dt>
             <dd title={mappedGroupName}>{mappedGroupName}</dd>
           </div>
           <div>
-            <dt><UsersRound size={15} />{t("systemRoleMemberSources")}</dt>
+            <dt><UsersRound size={16} />{t("systemRoleMemberSources")}</dt>
             <dd><span>{format("systemRoleManualMembers", { count: role.manualMembers ?? t("systemReadCountUnknown") })}</span><span>{format("systemRoleLdapMembers", { count: role.ldapMembers ?? t("systemReadCountUnknown") })}</span>{role.breakGlassMembers ? <span>{format("systemRoleBreakGlassMembers", { count: role.breakGlassMembers ?? t("systemReadCountUnknown") })}</span> : null}</dd>
           </div>
         </dl>
 
         {role.members === null ? renderSectionReadNotice(`members:${role.id}`, t("systemRoleMembersUnknown"), false) ?? <FeedbackMessage tone="info" announce={false}>{t("systemRoleMembersUnknown")}</FeedbackMessage> : null}
-        {!isActive ? <div className="system-role-readonly-note"><LockKeyhole size={14} /><span>{t("systemRoleReadOnlyHelp")}</span></div> : null}
+        {!isActive ? <div className="system-role-readonly-note"><LockKeyhole size={16} /><span>{t("systemRoleReadOnlyHelp")}</span></div> : null}
 
         <footer className="system-card-actions">
-          <button className="icon-text-button" disabled={isActive && !canEditRoles} onClick={() => setModal({ type: "role", role })} type="button">{isActive ? <Pencil size={15} /> : <Eye size={15} />}{isActive ? t("systemEdit") : t("systemRoleDetails")}</button>
-          <button className="icon-text-button" onClick={() => { void openRoleUsers(role).catch((caught) => setSystemError(caught as ApiError | Error)); }} type="button"><UsersRound size={15} />{t("systemRoleUsers")}</button>
-          <button className="icon-text-button" disabled={!sectionReady("mappings") || !sectionReady("groups")} onClick={() => openRoleMapping(role)} type="button">{role.mappingGroupId ? <Unlink size={15} /> : <Link2 size={15} />}{mappingIsEditable ? (role.mappingGroupId ? t("systemChangeOrRemoveMapping") : t("systemSetMapping")) : t("systemViewMapping")}</button>
+          <button className="icon-text-button" disabled={isActive && !canEditRoles} onClick={() => setModal({ type: "role", role })} type="button">{isActive ? <Pencil size={16} /> : <Eye size={16} />}{isActive ? t("systemEdit") : t("systemRoleDetails")}</button>
+          <button className="icon-text-button" onClick={() => { void openRoleUsers(role).catch((caught) => setSystemError(caught as ApiError | Error)); }} type="button"><UsersRound size={16} />{t("systemRoleUsers")}</button>
+          <button className="icon-text-button" disabled={!sectionReady("mappings") || !sectionReady("groups")} onClick={() => openRoleMapping(role)} type="button">{role.mappingGroupId ? <Unlink size={16} /> : <Link2 size={16} />}{mappingIsEditable ? (role.mappingGroupId ? t("systemChangeOrRemoveMapping") : t("systemSetMapping")) : t("systemViewMapping")}</button>
         </footer>
 
         {isBusy ? <div className="system-role-card-loading" role="status"><LoaderCircle className="spin" size={18} /><span>{t("systemRoleUpdating")}</span></div> : null}
@@ -370,7 +370,7 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
     const matrixLocked = !canEditPermissions || selectedRoleReadOnly || selectedRoleFixed;
     return (
       <SettingsCard panel="permissions">
-      <SectionHeader action={<div className="system-save-state"><span>{permissionSaved ? <><Check size={15} />{t("systemSaved")}</> : t("systemUnsavedChanges")}</span><button className="action-button" disabled={matrixLocked || !sectionReady("roles") || !permissions[selectedRole]} onClick={savePermissions} title={!canEditPermissions ? t("systemPermissionsAdminOnly") : selectedRoleFixed ? t("systemAdminPermissionsFixed") : selectedRoleReadOnly ? t("systemRoleReadOnly") : undefined} type="button"><Save size={16} />{t("systemSavePermissions")}</button></div>} description={t("systemPermissionsDescription")} title={t("systemPermissions")} />
+      <SectionHeader action={<div className="system-save-state"><span>{permissionSaved ? <><Check size={16} />{t("systemSaved")}</> : t("systemUnsavedChanges")}</span><button className="action-button" disabled={matrixLocked || !sectionReady("roles") || !permissions[selectedRole]} onClick={savePermissions} title={!canEditPermissions ? t("systemPermissionsAdminOnly") : selectedRoleFixed ? t("systemAdminPermissionsFixed") : selectedRoleReadOnly ? t("systemRoleReadOnly") : undefined} type="button"><Save size={16} />{t("systemSavePermissions")}</button></div>} description={t("systemPermissionsDescription")} title={t("systemPermissions")} />
       <div className="system-toolbar"><label><Search size={16} /><input aria-label={t("systemSearchRoles")} maxLength={100} onChange={event => { setRoleQuery(event.target.value); setRolePage(1); }} value={roleQuery} /></label></div>
       {renderListPager("roles", rolePage, rolePageSize, roleTotal, () => setRolePage(page => page - 1), rolePage * rolePageSize < roleTotal ? () => setRolePage(page => page + 1) : null, size => { setRolePageSize(size); setRolePage(1); })}
       <div className="role-selector" aria-label={t("systemSelectRole")}>{filteredLocalRoles.map((role) => <button aria-pressed={selectedRole === role.id} className={`${selectedRole === role.id ? "active" : ""}${role.isActive === false ? " inactive" : ""}`} key={role.id} onClick={() => requestSettingsLeave(() => { setSelectedRole(role.id); setPermissionSaved(true); })} type="button"><span>{role.name}</span><small>{format("systemRoleSelectorSummary", { members: role.members ?? t("systemReadCountUnknown"), groups: role.groups ?? t("systemReadCountUnknown") })} · {role.isActive === false ? t("systemDisabled") : t("systemEnabled")}</small></button>)}</div>
@@ -388,7 +388,7 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
       <FeedbackForm inert={discardModal === modal} outcomeUnknown={modalBlocked} className="system-crud-form" onSubmit={(event) => { event.preventDefault(); void submitRole(new FormData(event.currentTarget)); }}>
       <label><span>{t("systemRoleName")}</span><input defaultValue={modal.role?.name ?? ""} disabled={modal.role?.isSystem || modal.role?.isActive === false} name="name" required /></label>
       <label><span>{t("systemDescription")}</span><textarea defaultValue={modal.role?.description ?? ""} disabled={modal.role?.isActive === false} name="description" rows={3} /></label>
-      {modal.role?.isSystem ? <div className="system-security-note"><LockKeyhole size={17} /><div><strong>{t("systemRoleProtection")}</strong><p>{t("systemRoleProtectionHelp")}</p></div></div> : null}
+      {modal.role?.isSystem ? <div className="system-security-note"><LockKeyhole size={18} /><div><strong>{t("systemRoleProtection")}</strong><p>{t("systemRoleProtectionHelp")}</p></div></div> : null}
       {modal.role?.isActive === false ? <FeedbackMessage tone="info"><div><strong>{t("systemRoleReadOnly")}</strong><p>{t("systemRoleReadOnlyHelp")}</p></div></FeedbackMessage> : null}
       <footer><button className="action-button secondary" onClick={closeModal} type="button">{modal.role?.isActive === false ? t("close") : t("cancel")}</button>{modal.role?.isActive === false ? null : <button className="action-button" disabled={submitting || (!modal.role && !canCreateRoles) || (Boolean(modal.role) && !canEditRoles)} type="submit"><Save size={16} />{t("save")}</button>}</footer>
     </FeedbackForm>
@@ -415,11 +415,11 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
         </div>
         {pendingAddUsers.length || pendingRemoveUsers.length ? <div className="role-user-draft-groups">
           <div>
-            <h3><Plus size={15} />{format("systemRoleUserPendingAddCount", { count: pendingAddUsers.length })}</h3>
+            <h3><Plus size={16} />{format("systemRoleUserPendingAddCount", { count: pendingAddUsers.length })}</h3>
             {pendingAddUsers.length ? <div className="role-user-chip-list">{pendingAddUsers.map((user) => <span key={user.id}>{userRowName(user)}</span>)}</div> : <p>{t("systemRoleUserNoPendingAdds")}</p>}
           </div>
           <div>
-            <h3><X size={15} />{format("systemRoleUserPendingRemoveCount", { count: pendingRemoveUsers.length })}</h3>
+            <h3><X size={16} />{format("systemRoleUserPendingRemoveCount", { count: pendingRemoveUsers.length })}</h3>
             {pendingRemoveUsers.length ? <div className="role-user-chip-list remove">{pendingRemoveUsers.map((user) => <span key={user.id}>{userRowName(user)}</span>)}</div> : <p>{t("systemRoleUserNoPendingRemoves")}</p>}
           </div>
         </div> : <p className="role-user-no-draft">{t("systemRoleUserNoDraftChanges")}</p>}
@@ -444,7 +444,7 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
           return <label className={rowClass} key={user.id}><input checked={checked} disabled={!canEditRoles || modal.role.isActive === false || submitting || isRetained} name="user_ids" onChange={(event) => toggleRoleUserDraft(user.id, event.target.checked)} type="checkbox" value={user.id} /><span><strong>{userRowName(user)}</strong><small>{roleUserIdentityLine(user)}</small></span><div className="role-user-source-badges">{statuses.map((status) => <StateBadge key={status.label} tone={status.tone}>{status.label}</StateBadge>)}</div></label>;
         })}
       </div> : <EmptyInlineState>{t("systemRoleUserNoSearchResults")}</EmptyInlineState>}
-      <div className="system-security-note"><ShieldCheck size={17} /><div><strong>{t("systemExternalSyncMembers")}</strong><p>{format("systemExternalSyncMembersRetained", { count: externalRoleUserIds.size, breakGlass: breakGlassRoleUserIds.size })}</p></div></div>
+      <div className="system-security-note"><ShieldCheck size={18} /><div><strong>{t("systemExternalSyncMembers")}</strong><p>{format("systemExternalSyncMembersRetained", { count: externalRoleUserIds.size, breakGlass: breakGlassRoleUserIds.size })}</p></div></div>
       {memberCandidateIds.length < memberTotal ? <button className="action-button secondary" disabled={!sectionReady("memberCandidates")} onClick={() => setMemberOffset(offset => offset + 20)} type="button">{t("adminLoadMore")}</button> : null}
       <footer><button className="action-button secondary" onClick={closeModal} type="button">{modal.role.isActive === false ? t("close") : t("cancel")}</button>{modal.role.isActive === false ? null : <button className="action-button" disabled={!canEditRoles || submitting} type="submit"><Save size={16} />{t("systemSaveUsers")}</button>}</footer>
     </FeedbackForm>
@@ -458,7 +458,7 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
       <p className="system-modal-help">{format("systemRoleMappingHelp", { role: modal.role.name })}</p>
       {modal.role.isActive === false ? <FeedbackMessage tone="info"><div><strong>{t("systemRoleReadOnly")}</strong><p>{t("systemRoleMappingReadOnlyHelp")}</p></div></FeedbackMessage> : null}
       <div className="system-mapping-editor"><label><span>{t("systemLdapGroup")}<small>{t("systemOneToOneMappingHelp")}</small></span><DropdownSelect autoFocus disabled={modal.role.isActive === false || !canEditRoles} onChange={(event) => setMappingGroupDraft(event.target.value)} value={mappingGroupDraft}><option value="">{t("systemNoMapping")}</option>{availableMappingGroups.map((group) => <option key={group.id} value={group.id}>{group.path || group.group_name} · {format("systemMemberCount", { count: group.member_count })}</option>)}</DropdownSelect></label></div>
-      <div className="system-security-note"><Info size={17} /><div><strong>{t("systemMappingImmediateTitle")}</strong><p>{t("systemMappingImmediateHelp")}</p></div></div>
+      <div className="system-security-note"><Info size={18} /><div><strong>{t("systemMappingImmediateTitle")}</strong><p>{t("systemMappingImmediateHelp")}</p></div></div>
       <footer><button className="action-button secondary" onClick={closeModal} type="button">{modal.role.isActive === false || !canEditRoles ? t("close") : t("cancel")}</button>{modal.role.isActive === false || !canEditRoles ? null : <button className="action-button" disabled={submitting} onClick={saveRoleMapping} type="button"><Save size={16} />{t("systemSaveMappings")}</button>}</footer>
     </div>
     );

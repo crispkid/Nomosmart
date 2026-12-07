@@ -68,13 +68,13 @@ export function PromptWorkbench({ apiFetch, modelType, draftScope, draft, modelI
   return <div className="prompt-workbench">
     {error ? <FeedbackMessage tone="error">{error}</FeedbackMessage> : null}
     <div className="prompt-workbench-actions">
-      <button className="action-button secondary" disabled={busy !== null} onClick={() => void runPreview()} type="button">{busy === "preview" ? <LoaderCircle className="spin" size={15} /> : <Eye size={15} />}{t("promptPreview")}</button>
+      <button className="action-button secondary" disabled={busy !== null} onClick={() => void runPreview()} type="button">{busy === "preview" ? <LoaderCircle className="spin" size={16} /> : <Eye size={16} />}{t("promptPreview")}</button>
     </div>
     {preview ? <section className="prompt-preview" aria-label={t("promptPreview")}>
       <p className="field-note">{format("promptPreviewSummary", { model: preview.model_name ?? t("promptPreviewNoModel"), count: preview.content_length })}</p>
       <ol>{preview.layers.map((layer) => <li key={`${layer.source}-${layer.order}`} className={layer.is_draft ? "prompt-preview-layer draft" : "prompt-preview-layer"}>
         <div className="prompt-preview-layer-head"><strong>{t(SOURCE_LABEL[layer.source] ?? "promptLayerGlobal")}</strong>
-          {!layer.editable ? <small><Lock aria-hidden="true" size={12} />{t("promptLayerFixed")}</small> : null}
+          {!layer.editable ? <small><Lock aria-hidden="true" size={16} />{t("promptLayerFixed")}</small> : null}
           {layer.is_draft ? <small>{t("promptLayerDraft")}</small> : null}</div>
         <pre>{layer.content}</pre>
       </li>)}</ol>
@@ -92,12 +92,12 @@ export function PromptWorkbench({ apiFetch, modelType, draftScope, draft, modelI
         <label className="field-stack"><span>{t("promptTrialAnswer")}</span><textarea maxLength={8000} rows={3} value={answer} onChange={(event) => setAnswer(event.target.value)} /></label>
         <label className="field-stack"><span>{t("promptTrialExpected")}</span><textarea maxLength={8000} rows={2} value={expected} onChange={(event) => setExpected(event.target.value)} /></label>
       </> : null}
-      <div className="prompt-workbench-actions"><button className="action-button" disabled={busy !== null || !trialReady} onClick={() => void runTrial()} type="button">{busy === "trial" ? <LoaderCircle className="spin" size={15} /> : <FlaskConical size={15} />}{t("promptTrialRun")}</button></div>
+      <div className="prompt-workbench-actions"><button className="action-button" disabled={busy !== null || !trialReady} onClick={() => void runTrial()} type="button">{busy === "trial" ? <LoaderCircle className="spin" size={16} /> : <FlaskConical size={16} />}{t("promptTrialRun")}</button></div>
       {trial ? <div className="prompt-trial-result" role="status">
         <small>{format("promptTrialModel", { model: trial.model_name })}</small>
         {trial.answer !== null ? <p>{trial.answer}</p> : null}
         {trial.citations.length ? <ol className="prompt-trial-citations">{trial.citations.map((citation, index) => <li key={`${citation.chunk_id}-${index}`}>[{index + 1}] {citation.title ?? citation.document_id}</li>)}</ol> : null}
-        {modelType === "Tagging" ? <p>{trial.tags.length ? trial.tags.join("、") : t("promptTrialNoTags")}</p> : null}
+        {modelType === "Tagging" ? <p>{trial.tags.length ? trial.tags.join(t("listSeparator")) : t("promptTrialNoTags")}</p> : null}
         {modelType === "Judge" ? <p>{format("promptTrialScore", { score: trial.score ?? "-" })} · {trial.reason}</p> : null}
       </div> : null}
     </section> : null}

@@ -289,7 +289,7 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
         </header>
 
         {actionError ? <div className="graph-layout-feedback"><FeedbackMessage title={actionError} tone="error" /></div> : null}
-        {graphLayout.state === "pending" ? <div className="graph-layout-feedback"><FeedbackMessage title={t("graphLayoutPending")} tone="info" /></div> : graphLayout.state === "error" ? <div className="graph-layout-feedback"><FeedbackMessage title={t("graphLayoutFailed")} tone="error" actions={<button className="action-button secondary" onClick={graphLayout.retry} type="button"><RotateCcw size={14} />{t("graphLayoutRetry")}</button>} /></div> : null}
+        {graphLayout.state === "pending" ? <div className="graph-layout-feedback"><FeedbackMessage title={t("graphLayoutPending")} tone="info" /></div> : graphLayout.state === "error" ? <div className="graph-layout-feedback"><FeedbackMessage title={t("graphLayoutFailed")} tone="error" actions={<button className="action-button secondary" onClick={graphLayout.retry} type="button"><RotateCcw size={16} />{t("graphLayoutRetry")}</button>} /></div> : null}
 
         <div aria-label={t("graphLegendLabel")} className="graph-explorer-legend" role="list">
           {(["project", "document", "chunk", "tag", "group"] as const).map((kind) => <span className="graph-legend-item" key={kind} role="listitem"><span aria-hidden="true" className={`graph-filter-swatch swatch-${kind}`}><GraphNodeIcon kind={kind} /></span>{t(nodeTypeKey(kind))}</span>)}
@@ -498,7 +498,7 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
             </div>
           ) : (
             <div className="graph-explorer-inspector-empty">
-              <Network aria-hidden="true" size={22} />
+              <Network aria-hidden="true" size={20} />
               <strong>{t("graphExplorerInspectorEmptyTitle")}</strong>
               <p>{t("graphDetailEmpty")}</p>
               <dl>

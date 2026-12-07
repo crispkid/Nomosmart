@@ -8,8 +8,10 @@ import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Modal } from "@/components/Modal";
-import { BarChart3, Check, CheckCircle2, ChevronDown, CircleUserRound, Clock3, Download, FileText, Image as ImageIcon, MessageSquareText, Network, Send, ShieldCheck, Table2, Tags, UsersRound } from "lucide-react";
-import { AppShell, StatusToneBadge, ToneBadge } from "@/components/AppShell";
+import { AlertTriangle, BarChart3, Check, CheckCircle2, ChevronDown, CircleUserRound, Clock3, Download, FileText, Image as ImageIcon, MessageSquareText, Network, Send, ShieldCheck, Table2, Tags, UsersRound } from "lucide-react";
+import { AppShell, StatusToneBadge, ToneBadge, statusLabel } from "@/components/AppShell";
+import { sourceTypeLabel } from "@/components/projectImport/importDocumentModel";
+import { pipelineStepLabel } from "@/lib/pipelineSteps";
 import { useProjectName } from "@/lib/useProjectName";
 import { useAuth } from "@/components/AuthProvider";
 import { ChatResponseEvidence } from "@/components/ChatResponseEvidence";
@@ -21,7 +23,9 @@ import { saveCsvFile } from "@/lib/download";
 import { useReadResource } from "@/lib/useReadResource";
 import { currentWorkingVersion, listDocumentVersions } from "@/lib/submissionVersion";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
-import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
+import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { submissionReadiness } from "@/lib/submissionReadiness";
+
 
 type Translate = (key: TranslationKey) => string;
 
@@ -85,7 +89,6 @@ export default function SubmitReviewPage() {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [expandedConversationIds, setExpandedConversationIds] = useState<Set<string>>(() => new Set());
   const chatTestHref = `/project/${params.id}/knowledge/${params.knowledgeId}/chat-test`;
-  const versionId = detail?.version.id;
   const reviewRoute = evidence?.review_route ?? null;
   const routeUnavailable = reviewRoute?.mode === "unavailable";
   const canSubmitReview = Boolean(evidence?.can_submit_review && evidence.next_stage_allowed && !routeUnavailable);
@@ -189,7 +192,10 @@ export default function SubmitReviewPage() {
       manager_not_eligible: "reviewRouteReasonManagerNotEligible", no_other_project_owner: "reviewRouteReasonNoOtherOwner" } as const)[reason as string];
     return key ? t(key) : t("submitReviewRouteUnavailable");
   }
-  const localizedBlockReasons = evidence?.block_reasons.map((reason) => operationalCodeMessage(reason, t, format, "submitReviewWaitingVersion")) ?? [];
+  // UIFIX541-002: loading, load failure, blocked and ready are separate states; each block reason has its own sentence.
+  const { state: readiness, title: readinessTitle, detail: readinessDetail } = submissionReadiness(evidence, Boolean(loadError), t, format);
+  // UIFIX541-003: statuses, steps and sources use their localized names, never API codes.
+  const documentSource = detail ? sourceTypeLabel({ sourceType: detail.document.source_type, serviceSource: detail.document.service_source ? { serviceType: detail.document.service_source.service_type.toUpperCase() } as never : undefined }, t, format) : "";
 
   return (
     <AppShell title={t("submitForReview")}
@@ -197,9 +203,9 @@ export default function SubmitReviewPage() {
       subtitle={t("submitReviewSummaryHelp")}
       browserTitle={resourcePageTitle(t("submitForReview"), authReady && !loadError && evidence !== null ? detail?.document.title : null, authReady && !loadError && evidence !== null ? detail?.version.version_label : null)}>
       <div className="submission-page">
-        <div className={`submission-readiness${evidence?.next_stage_allowed ? " ready" : ""}`} role="status">
-          {evidence?.next_stage_allowed ? <CheckCircle2 size={18} /> : <Clock3 size={18} />}
-          <span><strong>{evidence?.next_stage_allowed ? t("submitReviewReady") : t("notificationLoading")}</strong><small>{localizedBlockReasons.length ? localizedBlockReasons.join(", ") : versionId ? t("submitReviewVersionIdReady") : t("submitReviewWaitingVersion")}</small></span>
+        <div className={`submission-readiness ${readiness}${readiness === "ready" ? " ready" : ""}`} role="status" aria-busy={readiness === "loading"}>
+          {readiness === "ready" ? <CheckCircle2 size={18} /> : readiness === "loading" ? <Clock3 size={18} /> : <AlertTriangle size={18} />}
+          <span><strong>{readinessTitle}</strong>{readinessDetail ? <small>{readinessDetail}</small> : null}</span>
         </div>
         {loadError ? <FeedbackMessage tone="error">{localize(loadError)}</FeedbackMessage> : null}
 
@@ -209,12 +215,12 @@ export default function SubmitReviewPage() {
         <div className="submission-summary-grid">
           <section className="submission-section submission-document-section">
             <div className="submission-section-title"><FileText size={18} /><h3>{t("documentSummary")}</h3></div>
-            <div className="submission-document-identity"><span className="submission-file-icon"><FileText size={20} /></span><div><strong>{detail?.document.title ?? t("notificationLoading")}</strong><small>{detail?.document.source_type ?? ""}</small></div><StatusToneBadge status={detail?.document.status ?? "processing"} /></div>
+            <div className="submission-document-identity"><span className="submission-file-icon"><FileText size={20} /></span><div><strong>{detail?.document.title ?? t("notificationLoading")}</strong><small>{documentSource}</small></div><StatusToneBadge status={detail?.document.status ?? "processing"} /></div>
             <dl className="submission-detail-list">
-              <div><dt>{t("projectImportCurrentVersion")}</dt><dd><strong>{detail?.version.version_label ?? "-"}</strong> · {detail?.version.status ?? "-"}</dd></div>
+              <div><dt>{t("projectImportCurrentVersion")}</dt><dd><strong>{detail?.version.version_label ?? "-"}</strong> · {detail ? statusLabel(detail.version.status, t) : "-"}</dd></div>
               <div><dt>{t("submitReviewDocumentCode")}</dt><dd className="submission-mono">{detail?.document.document_code ?? "-"}</dd></div>
               <div><dt>{t("projectImportSortUpdatedAt")}</dt><dd>{formatDateTime(detail?.document.updated_at, locale)}</dd></div>
-              <div><dt>{t("labelStagingIndex")}</dt><dd className="submission-positive"><CheckCircle2 size={14} /> {detail?.pipeline?.status ?? t("pipelineNotStarted")}</dd></div>
+              <div><dt>{t("labelStagingIndex")}</dt><dd className="submission-positive"><CheckCircle2 size={16} /> {detail?.pipeline ? statusLabel(detail.pipeline.status, t) : t("pipelineNotStarted")}</dd></div>
             </dl>
             <small className="submission-section-note">{detail?.pipeline?.status === "submission_ready" ? t("submitReviewStagingReady") : t("submitReviewLiveBackendSummary")}</small>
           </section>
@@ -229,7 +235,7 @@ export default function SubmitReviewPage() {
               <span><BarChart3 size={16} /><strong>{chunkCounts.chart}</strong><small>{t("labelChart")}</small></span>
             </div>
             <dl className="submission-model-list station-summary-list"><div><dt>{t("evidenceReferenceCount")}</dt><dd>{evidence?.reference_summary?.total ?? 0}</dd></div><div><dt>{t("evidenceUnresolvedReferenceCount")}</dt><dd>{evidence?.reference_summary?.unresolved ?? 0}</dd></div><div><dt>{t("evidenceOverlapGroupCount")}</dt><dd>{evidence?.overlap_group_count ?? 0}</dd></div></dl>
-            <dl className="submission-model-list"><div><dt>{t("labelPipeline")}</dt><dd>{detail?.pipeline?.status ?? t("pipelineNotStarted")}</dd></div><div><dt>{t("pipelineCurrentStep")}</dt><dd>{detail?.pipeline?.current_step_name ?? "-"}</dd></div><div><dt>{t("submitReviewProgress")}</dt><dd>{detail?.pipeline?.progress_percent ?? 0}%</dd></div></dl>
+            <dl className="submission-model-list"><div><dt>{t("labelPipeline")}</dt><dd>{detail?.pipeline ? statusLabel(detail.pipeline.status, t) : t("pipelineNotStarted")}</dd></div><div><dt>{t("pipelineCurrentStep")}</dt><dd>{detail?.pipeline?.current_step_name ? pipelineStepLabel(detail.pipeline.current_step_name, t) : "-"}</dd></div><div><dt>{t("submitReviewProgress")}</dt><dd>{detail?.pipeline?.progress_percent ?? 0}%</dd></div></dl>
           </section>
 
           <section className="submission-section submission-graph-section">
@@ -248,7 +254,7 @@ export default function SubmitReviewPage() {
               <div className="submission-section-title"><MessageSquareText size={18} /><h3>{t("chatTestSummary")}</h3><ToneBadge tone="neutral" className="submission-count-badge">{format("submitReviewConversationGroups", { count: conversations.length })}</ToneBadge></div>
               <button className="action-button secondary" disabled={!chatRecords.length} onClick={downloadSubmissionChatRecords} type="button"><Download size={16} /> {t("downloadConversation")}</button>
             </div>
-            {!conversations.length ? <div className="chat-empty-state"><MessageSquareText size={22} /><span>{t("submitReviewNoChatEvidence")}</span></div> : null}
+            {!conversations.length ? <div className="chat-empty-state"><MessageSquareText size={20} /><span>{t("submitReviewNoChatEvidence")}</span></div> : null}
             <div className="submission-conversation-list">
               {conversations.map((conversation) => {
                 const expanded = expandedConversationIds.has(conversation.id);
@@ -256,11 +262,11 @@ export default function SubmitReviewPage() {
                 return (
                   <article className={`submission-conversation-group${expanded ? " expanded" : ""}`} key={conversation.id}>
                     <button aria-controls={`${conversation.id}-turns`} aria-expanded={expanded} className="submission-conversation-toggle" onClick={() => toggleConversation(conversation.id)} type="button">
-                      <span className="submission-conversation-main"><MessageSquareText size={17} /><span><strong>{conversation.title}</strong><small>{detail?.document.title ?? ""}</small></span></span>
-                      <span className="submission-conversation-summary"><span>{format("submitReviewTurnCount", { count: conversation.turns.length })}</span><span>{t("submitReviewEvaluationCorrect")} {evaluationCounts.correct}</span><span>{t("submitReviewEvaluationNeedsRevision")} {evaluationCounts.needs_revision}</span><span>{t("submitReviewEvaluationNotEvaluated")} {evaluationCounts.not_evaluated}</span><span><Clock3 size={12} /> {formatDateTime(conversation.updatedAt, locale)}</span></span>
-                      <ChevronDown className="submission-conversation-chevron" size={19} />
+                      <span className="submission-conversation-main"><MessageSquareText size={18} /><span><strong>{conversation.title}</strong><small>{detail?.document.title ?? ""}</small></span></span>
+                      <span className="submission-conversation-summary"><span>{format("submitReviewTurnCount", { count: conversation.turns.length })}</span><span>{t("submitReviewEvaluationCorrect")} {evaluationCounts.correct}</span><span>{t("submitReviewEvaluationNeedsRevision")} {evaluationCounts.needs_revision}</span><span>{t("submitReviewEvaluationNotEvaluated")} {evaluationCounts.not_evaluated}</span><span><Clock3 size={16} /> {formatDateTime(conversation.updatedAt, locale)}</span></span>
+                      <ChevronDown className="submission-conversation-chevron" size={18} />
                     </button>
-                    {expanded ? <div className="submission-chat-list" id={`${conversation.id}-turns`}>{conversation.turns.map((record, index) => <article key={record.id}><div className="submission-chat-question"><span>Q{index + 1}</span><strong>{record.question}</strong><span className={`review-evaluation ${record.evaluation}`}>{evaluationLabel(record.evaluation, t)}</span></div><ChatResponseEvidence answer={record.answer} answerContainerClassName="submission-chat-answer" answerFallback={t("submitReviewNoBackendAnswer")} answerLabel={t("submitReviewAnswer")} citations={record.citations} citationsContainerClassName="submission-chat-citations" citationsLabel={t("submitReviewCitations")} idPrefix={`submit-review-${record.id}`} noCitationsLabel={t("projectChatNoBackendCitation")} /><footer><span><Clock3 size={13} /> {t("submitReviewAsked")} {formatDateTime(record.asked_at, locale)} · {t("submitReviewAnswered")} {formatDateTime(record.answered_at, locale)}</span>{record.evaluation === "needs_revision" ? <p><strong>{t("submitReviewRevisionSuggestion")}：</strong>{record.revision_suggestion}</p> : <p>{record.evaluation === "not_evaluated" ? t("submitReviewPendingManualEvaluation") : t("submitReviewManualEvaluationCompleted")}</p>}</footer></article>)}</div> : null}
+                    {expanded ? <div className="submission-chat-list" id={`${conversation.id}-turns`}>{conversation.turns.map((record, index) => <article key={record.id}><div className="submission-chat-question"><span>Q{index + 1}</span><strong>{record.question}</strong><span className={`review-evaluation ${record.evaluation}`}>{evaluationLabel(record.evaluation, t)}</span></div><ChatResponseEvidence answer={record.answer} answerContainerClassName="submission-chat-answer" answerFallback={t("submitReviewNoBackendAnswer")} answerLabel={t("submitReviewAnswer")} citations={record.citations} citationsContainerClassName="submission-chat-citations" citationsLabel={t("submitReviewCitations")} idPrefix={`submit-review-${record.id}`} noCitationsLabel={t("projectChatNoBackendCitation")} /><footer><span><Clock3 size={16} /> {t("submitReviewAsked")} {formatDateTime(record.asked_at, locale)} · {t("submitReviewAnswered")} {formatDateTime(record.answered_at, locale)}</span>{record.evaluation === "needs_revision" ? <p><strong>{t("submitReviewRevisionSuggestion")}{t("labelColon")}</strong>{record.revision_suggestion}</p> : <p>{record.evaluation === "not_evaluated" ? t("submitReviewPendingManualEvaluation") : t("submitReviewManualEvaluationCompleted")}</p>}</footer></article>)}</div> : null}
                   </article>
                 );
               })}
@@ -272,15 +278,15 @@ export default function SubmitReviewPage() {
         <aside className="submission-sidebar">
         <section className="submission-workflow" aria-labelledby="submission-workflow-title">
           <div className="submission-section-title"><ShieldCheck size={18} /><h3 id="submission-workflow-title">{t("approvalFlow")}</h3></div>
-          <ol>{approvalSteps.map((step) => { const Icon = step.icon; return <li className={`workflow-step ${step.state}${step.state === "next" && routeUnavailable ? " blocked" : ""}`} key={step.label}><span className="workflow-step-icon">{step.state === "current" ? <Check size={15} /> : <Icon size={15} />}</span><div><small>{step.label}</small><strong>{step.person}</strong><span>{step.detail}</span></div></li>; })}</ol>
+          <ol>{approvalSteps.map((step) => { const Icon = step.icon; return <li className={`workflow-step ${step.state}${step.state === "next" && routeUnavailable ? " blocked" : ""}`} key={step.label}><span className="workflow-step-icon">{step.state === "current" ? <Check size={16} /> : <Icon size={16} />}</span><div><small>{step.label}</small><strong>{step.person}</strong><span>{step.detail}</span></div></li>; })}</ol>
           <p className="submission-route-note">{t("submitReviewRouteReadOnly")}</p>
         <footer className="submission-actions">
-          <p><ShieldCheck size={17} /><span>{t("submitReviewLockHelp")}</span></p>
+          <p><ShieldCheck size={18} /><span>{t("submitReviewLockHelp")}</span></p>
           {!evidence?.can_submit_review ? <FeedbackField>{t("submitReviewPermissionDenied")}</FeedbackField> : null}
-          {evidence && !evidence.next_stage_allowed ? <FeedbackField>{localizedBlockReasons.join(", ")}</FeedbackField> : null}
+          {readiness === "blocked" ? <FeedbackField>{readinessDetail}</FeedbackField> : null}
           {routeUnavailable ? <FeedbackField>{format("submitReviewRouteUnavailableHelp", { reason: reviewRouteReason(reviewRoute?.reason ?? null) })}</FeedbackField> : null}
           {submitError ? <FeedbackField>{localize(submitError)}</FeedbackField> : null}
-          <button className="action-button" disabled={submitting || !detail || !canSubmitReview} onClick={() => { void submitReview(); }} type="button"><Send size={17} /> {submitting ? t("submitReviewSubmitting") : t("submitReview")}</button>
+          <button className="action-button" disabled={submitting || !detail || !canSubmitReview} onClick={() => { void submitReview(); }} type="button"><Send size={18} /> {submitting ? t("submitReviewSubmitting") : t("submitReview")}</button>
         </footer>
         </section>
         </aside>
@@ -291,7 +297,7 @@ export default function SubmitReviewPage() {
         <Modal onEscape={() => router.push("/approve")} aria-labelledby="submission-success-title" className="modal-panel submission-success-modal">
             <div className="modal-header">
               <div className="submission-success-title">
-                <span><CheckCircle2 size={22} /></span>
+                <span><CheckCircle2 size={20} /></span>
                 <div>
                   <p className="eyebrow">{t("submitReviewSubmissionCompleted")}</p>
                   <h2 id="submission-success-title">{t("submittedNextStage")}</h2>
@@ -319,7 +325,7 @@ export default function SubmitReviewPage() {
                 <small>{formatDateTime(submissionResult.submitted_at, locale)}</small>
               </div>
             </dl>
-            <p className="submission-redirect-note"><Clock3 size={15} /> {t("submitReviewRedirectingToWorkspace")}</p>
+            <p className="submission-redirect-note"><Clock3 size={16} /> {t("submitReviewRedirectingToWorkspace")}</p>
             <div className="modal-actions"><button className="action-button" onClick={() => router.push("/approve")} type="button">{t("submitReviewGoToApprovalCenter")}</button></div>
           </Modal>
       ) : null}

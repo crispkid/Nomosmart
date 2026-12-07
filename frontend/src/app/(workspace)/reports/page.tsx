@@ -21,6 +21,7 @@ import { reportCountValue } from "@/lib/reportExport";
 import { formatReportCell } from "@/lib/reportFormatting";
 import { reportDisplayValue, reportProjectLabel, reportSourceChannels, reportUsagePurposes } from "@/lib/reportDisplay";
 import { buildReportFilename, normalizeReportCsvLocale, type CsvRow, type ReportTopic } from "@/lib/reportExport";
+import { MODEL_TYPE_OPTIONS } from "@/lib/modelTypes";
 
 type ReportTab = "overview" | "projects" | "references" | "documents" | "quality" | "models" | "alerts";
 type ReportFilters = {
@@ -276,7 +277,7 @@ export default function ReportsPage() {
         </div>
         <div className={`report-query-state${filtersDirty ? " dirty" : ""}`} aria-live="polite">
           <span>{filtersDirty ? t("reportFiltersPending") : t("reportFiltersApplied")}</span>
-          <small>{t("reportAppliedRange")}：{appliedFilters.dateFrom} – {appliedFilters.dateTo}</small>
+          <small>{t("reportAppliedRange")}{t("labelColon")}{appliedFilters.dateFrom} – {appliedFilters.dateTo}</small>
           <small className="report-applied-chip">{scopeLabel(appliedFilters.scope, t)}</small>
           <small className="report-applied-chip">{appliedProjectLabel}</small>
         </div>
@@ -286,7 +287,7 @@ export default function ReportsPage() {
         {reportTabs.map((tab) => <button aria-current={activeTab === tab.id ? "true" : undefined} className="ws-tab" key={tab.id} onClick={() => { void changeTab(tab.id); }} type="button">{t(tab.label)}</button>)}
       </nav>
 
-      {queryLoading ? <div className="report-query-loading" role="status"><LoaderCircle className="spin" size={22} /><div><strong>{t("reportQueryLoading")}</strong><span>{t("reportQueryLoadingHelp")}</span></div></div> : null}
+      {queryLoading ? <div className="report-query-loading" role="status"><LoaderCircle className="spin" size={20} /><div><strong>{t("reportQueryLoading")}</strong><span>{t("reportQueryLoadingHelp")}</span></div></div> : null}
 
       {activeTab === "models" ? <ModelFilterBar filters={draftFilters} loading={queryLoading} onChange={setDraftFilters} onQuery={applyQuery} /> : null}
 
@@ -444,7 +445,7 @@ function ReportPanel({ title, table, columns, badge }: { title: string; table: T
   const { localize, t } = useI18n();
   const response = table.response;
   return <Panel title={title} action={<div className="report-panel-actions">{badge ? <span className="report-scope-pill">{badge}</span> : null}<button aria-busy={table.exporting} className="action-button secondary report-export-button" disabled={table.exporting || table.loading} onClick={table.onExport} type="button">{table.exporting ? <LoaderCircle aria-hidden="true" className="spin" size={16} /> : <Download aria-hidden="true" size={16} />}<span>{table.exporting ? t("reportDownloading") : t("reportDownloadCsv")}</span></button></div>}>
-    {table.error ? <FeedbackMessage tone="error">{t("reportTableLoadFailed")}：{localize(table.error)}</FeedbackMessage> : null}
+    {table.error ? <FeedbackMessage tone="error">{t("reportTableLoadFailed")}{t("labelColon")}{localize(table.error)}</FeedbackMessage> : null}
     {table.loading ? <div className="report-table-loading" role="status"><LoaderCircle className="spin" size={20} /><span>{t("reportTableLoading")}</span></div> : null}
     {!table.loading && response?.rows.length ? <ReportTable rows={response.rows as CsvRow[]} columns={columns} /> : null}
     {!table.loading && !response?.rows.length && !table.error ? <ReportEmptyState /> : null}
@@ -463,7 +464,7 @@ function ModelFilterBar({ filters, loading, onChange, onQuery }: { filters: Repo
   const update = (key: keyof ReportFilters, value: string) => onChange({ ...filters, [key]: value });
   return (
     <section className="report-filter-bar report-model-filter-bar" aria-label={t("reportModelFilterLabel")}>
-      <label><span>{t("reportModelType")}</span><DropdownSelect onChange={(event) => update("modelType", event.target.value)} value={filters.modelType}><option value="">{t("reportFilterAll")}</option><option value="Chat">{t("labelChat")}</option><option value="Embedding">{t("reportModelTypeEmbedding")}</option><option value="OCR">{t("labelPdfRecognition")}</option><option value="Judge">{t("reportModelTypeJudge")}</option></DropdownSelect></label>
+      <label><span>{t("reportModelType")}</span><DropdownSelect onChange={(event) => update("modelType", event.target.value)} value={filters.modelType}><option value="">{t("reportFilterAll")}</option>{MODEL_TYPE_OPTIONS.map(([value, label]) => <option key={value} value={value}>{t(label)}</option>)}</DropdownSelect></label>
       <label><span>{t("reportUsagePurpose")}</span><DropdownSelect onChange={(event) => update("usagePurpose", event.target.value)} value={filters.usagePurpose}><option value="">{t("reportFilterAll")}</option>{reportUsagePurposes.map((value) => <option key={value} value={value}>{reportDisplayValue("usage_purpose", value, t)?.label}</option>)}</DropdownSelect></label>
       <label><span>{t("reportSourceChannel")}</span><DropdownSelect onChange={(event) => update("sourceChannel", event.target.value)} value={filters.sourceChannel}><option value="">{t("reportFilterAll")}</option>{reportSourceChannels.map((value) => <option key={value} value={value}>{reportDisplayValue("source_channel", value, t)?.label}</option>)}</DropdownSelect></label>
       <label><span>{t("reportUsageStatus")}</span><DropdownSelect onChange={(event) => update("usageStatus", event.target.value)} value={filters.usageStatus}><option value="">{t("reportFilterAll")}</option><option value="success">{t("reportUsageSuccess")}</option><option value="failed">{t("reportUsageFailed")}</option><option value="partial">{t("reportUsagePartial")}</option><option value="cancelled">{t("reportUsageCancelled")}</option></DropdownSelect></label>
@@ -480,7 +481,7 @@ function ReportEmptyState() {
 function ReportTable({ rows, columns }: { rows: CsvRow[]; columns: Array<[string, string]> }) {
   const { locale, t } = useI18n();
   return <DataTable wrapClassName="report-table-wrap" rows={rows} rowKey={(_, index) => index} columns={columns.map(([key, label]) => ({ key, header: label, className: reportIdentityClass(key), cell: (row: CsvRow) =>
-    (key === "ocr_pages" || key === "ocr_images" || key === "input_tokens" || key === "output_tokens" || key === "total_tokens" || key === "embedding_tokens") ? reportCountValue(row, key, { unknown: t("reportCountUnknown"), notApplicable: t("reportCountNotApplicable"), partial: t("reportCountPartial") }) : key === "level" ? <FeedbackSeverityBadge severity={String(row[key] ?? "info")} /> : (() => { const display = reportDisplayValue(key, row[key], t); return display ? <span className="report-coded-value"><span>{display.label}</span>{display.code ? <small>{display.code}</small> : null}</span> : formatReportCell(key, row[key], locale, t("reportCostNotProvided")); })() }))} />;
+    (key === "ocr_pages" || key === "ocr_images" || key === "input_tokens" || key === "output_tokens" || key === "total_tokens" || key === "embedding_tokens") ? reportCountValue(row, key, { unknown: t("reportCountUnknown"), notApplicable: t("reportCountNotApplicable"), partial: t("reportCountPartial") }) : key === "level" ? <FeedbackSeverityBadge severity={String(row[key] ?? "info")} /> : (() => { const display = reportDisplayValue(key, row[key], t); return display ? <span className="report-coded-value"><span>{display.label}</span>{display.code ? <small>{display.code}</small> : null}</span> : formatReportCell(key, row[key], locale, t("reportCostNotProvided"), typeof row.metric_key === "string" ? row.metric_key : null); })() }))} />;
 }
 
 function reportIdentityClass(key: string) {

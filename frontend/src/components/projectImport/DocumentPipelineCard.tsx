@@ -91,20 +91,20 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
             <span className="document-title-edit">
               <strong>{document.title}</strong>
               {document.isLive && canEditLifecycle && !referenceSource && document.documentStatus !== "deleted" && document.lockVersion !== undefined ? (
-                <button aria-label={format("documentRenameButtonLabel", { title: document.title })} className="icon-button" onClick={() => onRequestRename(document)} title={t("documentRenameTitle")} type="button"><Pencil size={14} /></button>
+                <button aria-label={format("documentRenameButtonLabel", { title: document.title })} className="icon-button" onClick={() => onRequestRename(document)} title={t("documentRenameTitle")} type="button"><Pencil size={16} /></button>
               ) : null}
             </span>
             <small>{displayedVersion} · {sourceTypeLabel(document, t, format)} · {t("projectImportOwner")} {document.owner} · {t("projectImportUpdated")} {displayDateTime(document.updatedAt, locale)}</small>
             <span className="document-version-roles">
-              {activeVersion ? <em className="version-role-active"><CheckCircle2 size={12} /> {t("statusActive")}：{activeVersion}</em> : null}
-              {workingVersion && workingVersion !== activeVersion ? <em className="version-role-working"><Clock3 size={12} /> {t("projectImportWorkingVersion")}：{workingVersion}</em> : null}
+              {activeVersion ? <em className="version-role-active"><CheckCircle2 size={16} /> {t("statusActive")}{t("labelColon")}{activeVersion}</em> : null}
+              {workingVersion && workingVersion !== activeVersion ? <em className="version-role-working"><Clock3 size={16} /> {t("projectImportWorkingVersion")}{t("labelColon")}{workingVersion}</em> : null}
             </span>
-            {document.supersededBy?.length ? <span className="superseded-note"><AlertTriangle size={13} /> {format("documentSupersededBy", { titles: joinDisplayList(document.supersededBy.map(item => locale === "en" ? `“${item.title}”` : `〈${item.title}〉`), locale) })}</span> : null}
-            {referenceSource ? <span className="reference-project-name"><Layers3 size={13} /> {t("projectImportReferenceSource")}：{referenceSource.projectName}</span> : null}
+            {document.supersededBy?.length ? <span className="superseded-note"><AlertTriangle size={16} /> {format("documentSupersededBy", { titles: joinDisplayList(document.supersededBy.map(item => locale === "en" ? `“${item.title}”` : `〈${item.title}〉`), locale) })}</span> : null}
+            {referenceSource ? <span className="reference-project-name"><Layers3 size={16} /> {t("projectImportReferenceSource")}{t("labelColon")}{referenceSource.projectName}</span> : null}
             {referenceSource?.pendingEventCount ? (
-              <span className="reference-update-note"><AlertTriangle size={13} /> {format("projectImportReferencePendingEvents", { count: referenceSource.pendingEventCount })}</span>
+              <span className="reference-update-note"><AlertTriangle size={16} /> {format("projectImportReferencePendingEvents", { count: referenceSource.pendingEventCount })}</span>
             ) : referenceSource && referenceSource.latestActiveVersion !== referenceSource.snapshotVersion ? (
-              <span className="reference-update-note"><AlertTriangle size={13} /> {format("projectImportReferenceUpdateNote", { version: referenceSource.latestActiveVersion })}</span>
+              <span className="reference-update-note"><AlertTriangle size={16} /> {format("projectImportReferenceUpdateNote", { version: referenceSource.latestActiveVersion })}</span>
             ) : null}
           </div>
         </div>
@@ -145,12 +145,12 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
         ) : <>
         <div className="pipeline-summary">
           <DocumentChunkCount state={terminalCounts.state(document)} count={document.chunks} canRetry={projectAccess === "granted"} onRetry={() => terminalCounts.retry(document)} />
-          <span>{t("pipelineCurrentStep")}：{localize(pipeline.currentStep)}</span>
+          <span>{t("pipelineCurrentStep")}{t("labelColon")}{localize(pipeline.currentStep)}</span>
           <FileProcessingStatus execution={pipeline.execution} queued={pipeline.status === "queued"}
             cleanupUnconfirmed={cleanupIsUnconfirmed(document)} />
           <CardPipelineElapsed pipeline={pipeline} enabled={elapsedEnabled} locale={locale} scope={projectId} />
-          {!pipeline.execution ? <span>{t("pipelineEta")}：{localize(pipeline.eta)}</span> : null}
-          {pipeline.waitingRole ? <span>{t("pipelineWaiting")}：{localize(pipeline.waitingRole)}</span> : null}
+          {!pipeline.execution ? <span>{t("pipelineEta")}{t("labelColon")}{localize(pipeline.eta)}</span> : null}
+          {pipeline.waitingRole ? <span>{t("pipelineWaiting")}{t("labelColon")}{localize(pipeline.waitingRole)}</span> : null}
           {pipeline.waitingStation ? <span className="station-waiting-note">{format("stationWaitingConfirm", { station: pipeline.waitingStation })}</span> : null}
         </div>
         <div className="progress-line document-progress">
@@ -163,7 +163,7 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
               && pipeline.progress === 100
               && document.documentStatus === "active"
               && displayedVersionStatus === "active" ? (
-                <span className="pipeline-active-state"><CheckCircle2 size={14} /> {t("statusActive")}</span>
+                <span className="pipeline-active-state"><CheckCircle2 size={16} /> {t("statusActive")}</span>
               ) : null}
           </div>
           <span>{pipeline.progress}%</span>
@@ -172,7 +172,7 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
           ) : pipeline.error ? (
             <FeedbackMessage tone={ocrFailureTone({ error_code: pipeline.steps?.find(step => step.status === "failed")?.errorCode })}> {localize(pipeline.error)}</FeedbackMessage>
           ) : (
-            <span className="ready-summary"><Clock3 size={15} /> {t(document.sourceType === FILE_UPLOAD_SOURCE && !fileObservationMode(document)
+            <span className="ready-summary"><Clock3 size={16} /> {t(document.sourceType === FILE_UPLOAD_SOURCE && !fileObservationMode(document)
               ? "projectImportPipelineLastConfirmed" : "projectImportPipelineLiveUpdating")}</span>
           )}
           {pipeline.status === "failed" ? (
@@ -181,7 +181,7 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
             </button>
           ) : null}
           {pipeline.status === "failed" && failedStep ? <small className="document-retry-count">{format("projectImportRetryAttempts", { count: formatCount(failedStep.retryCount, locale) })}</small> : null}
-          {reviewLocked ? <span className="ready-summary"><ShieldCheck size={15} /> {t("projectImportReviewExtractionLocked")}</span> : null}
+          {reviewLocked ? <span className="ready-summary"><ShieldCheck size={16} /> {t("projectImportReviewExtractionLocked")}</span> : null}
           {pipeline.waitingStation ? (
             <Link className="action-button" href={`/project/${projectId}/knowledge/${document.id}?station=${pipeline.waitingStation}`}>
               <ArrowRight size={16} /> {format("stationGoTo", { station: pipeline.waitingStation })}
@@ -239,9 +239,9 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
                   <strong>{format("projectImportPipelineStepProgress", { completed: formatCount(stepStats.completed, locale), total: formatCount(stepStats.total, locale) })}</strong>
                   <small>{format("projectImportPipelineStepOverall", { percent: stepStats.percent })}</small>
                 </div>
-                <span className="step-overview-pill completed"><CheckCircle2 size={13} /> {format("projectImportPipelineStepCompletedCount", { count: formatCount(stepStats.completed, locale) })}</span>
-                <span className="step-overview-pill active"><Clock3 size={13} /> {format("projectImportPipelineStepActiveCount", { count: formatCount(stepStats.active, locale) })}</span>
-                <span className={`step-overview-pill ${stepStats.failed ? "failed" : "neutral"}`}><AlertTriangle size={13} /> {format("projectImportPipelineStepFailedCount", { count: formatCount(stepStats.failed, locale) })}</span>
+                <span className="step-overview-pill completed"><CheckCircle2 size={16} /> {format("projectImportPipelineStepCompletedCount", { count: formatCount(stepStats.completed, locale) })}</span>
+                <span className="step-overview-pill active"><Clock3 size={16} /> {format("projectImportPipelineStepActiveCount", { count: formatCount(stepStats.active, locale) })}</span>
+                <span className={`step-overview-pill ${stepStats.failed ? "failed" : "neutral"}`}><AlertTriangle size={16} /> {format("projectImportPipelineStepFailedCount", { count: formatCount(stepStats.failed, locale) })}</span>
               </div>
             ) : null}
             <table className="feedback-step-table">
@@ -251,7 +251,7 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
                 return <tr key={step.name}>
                   <th scope="row"><span className="feedback-step-number">{index + 1}</span>{pipelineStepLabel(step.name, t)}</th>
                   <td><span className={`feedback-step-status feedback-${statusKind === "failed" ? "error" : statusKind === "completed" ? "success" : "info"}`}>
-                    {statusKind === "completed" ? <CheckCircle2 size={14} /> : statusKind === "failed" ? <AlertTriangle size={14} /> : <Clock3 size={14} />}{pipelineStepStatusLabel(step.status, t)}
+                    {statusKind === "completed" ? <CheckCircle2 size={16} /> : statusKind === "failed" ? <AlertTriangle size={16} /> : <Clock3 size={16} />}{pipelineStepStatusLabel(step.status, t)}
                   </span></td>
                   <td><div className="pipeline-step-progress" role="progressbar" aria-label={pipelineStepLabel(step.name, t)} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress}><span style={{ width: `${progress}%` }} /></div><small>{progress}% · {format("projectImportRetryCount", { count: formatCount(step.retryCount, locale) })}</small></td>
                   <td>{step.error ? <FeedbackField>{localize(step.error)}</FeedbackField> : null}{step.artifactRef ? <details className="pipeline-step-technical"><summary>{t("pipelineTechnicalDetails")}</summary><code className="pipeline-step-artifact">{step.artifactRef}</code></details> : null}</td>

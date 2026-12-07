@@ -165,8 +165,8 @@ export function ApprovalEvidenceViewer({
             <strong>{t("approvalEvidenceArticle")}</strong>
             <div className="document-reading-actions"><OriginalFileDownload metadata={originalFile} />
             <div className="document-view-toggle" aria-label={t("approvalEvidenceViewMode")} role="group">
-              <button aria-pressed={view === "original"} className={view === "original" ? "active" : ""} onClick={() => changeView("original")} type="button"><FileText size={15} /> {t("documentReadingView")}</button>
-              <button aria-pressed={view === "markdown"} className={view === "markdown" ? "active" : ""} onClick={() => changeView("markdown")} type="button"><Code2 size={15} /> {t("markdownView")}</button>
+              <button aria-pressed={view === "original"} className={view === "original" ? "active" : ""} onClick={() => changeView("original")} type="button"><FileText size={16} /> {t("documentReadingView")}</button>
+              <button aria-pressed={view === "markdown"} className={view === "markdown" ? "active" : ""} onClick={() => changeView("markdown")} type="button"><Code2 size={16} /> {t("markdownView")}</button>
             </div></div>
           </div>
           <div className={`article-viewer article-viewer-${view} approval-article-viewer`} ref={articleViewerRef}>

@@ -122,7 +122,7 @@ export default function LoginContent({ notice, loginChecked }: { notice: LoginNo
           </div>
           <button className="login-submit" disabled={busy} type="submit">{t(busy ? "authCheckingSession" : "protocolSignIn")}<ArrowRight aria-hidden size={18} /></button>
         </form> : config ? <div className="login-oidc-action"><a className="login-submit" href={`/api/auth/start?returnTo=${encodeURIComponent(returnTo)}`}>{t("protocolEnterpriseSignIn")}<ArrowRight aria-hidden size={18} /></a></div> : <p className="login-config-status" role="status">{t("authCheckingSession")}</p>}
-        <p className="login-trust-note"><LockKeyhole aria-hidden size={14} /><span>{t("protocolIdleHelp")}</span></p>
+        <p className="login-trust-note"><LockKeyhole aria-hidden size={16} /><span>{t("protocolIdleHelp")}</span></p>
         {notice === "logout_incomplete" ? <button className="action-button secondary login-logout-retry" type="button" onClick={() => { void logout(); }}>{t("logout")}</button> : null}
         <div className="login-secondary-entry">
           <button className="login-emergency-link" type="button" onClick={switchLoginEntry} disabled={busy}><KeyRound aria-hidden size={16} />{t(emergency ? "protocolBackToSignIn" : "protocolEmergencySignIn")}</button>

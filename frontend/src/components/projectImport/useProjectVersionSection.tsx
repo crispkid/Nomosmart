@@ -275,8 +275,8 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
                 <StatusBadge status={versionDocument.versionStatus} />
               </div>
               <div className="current-version-roles">
-                {versionDocument.versions.find((version) => version.status === "active") ? <span className="version-role-active"><CheckCircle2 size={14} /> {t("statusActive")}：{versionDocument.versions.find((version) => version.status === "active")?.label}</span> : null}
-                {versionDocument.versions.find((version) => isWorkingVersion(version.status)) ? <span className="version-role-working"><Clock3 size={14} /> {t("projectImportWorkingVersion")}：{versionDocument.versions.find((version) => isWorkingVersion(version.status))?.label}</span> : null}
+                {versionDocument.versions.find((version) => version.status === "active") ? <span className="version-role-active"><CheckCircle2 size={16} /> {t("statusActive")}{t("labelColon")}{versionDocument.versions.find((version) => version.status === "active")?.label}</span> : null}
+                {versionDocument.versions.find((version) => isWorkingVersion(version.status)) ? <span className="version-role-working"><Clock3 size={16} /> {t("projectImportWorkingVersion")}{t("labelColon")}{versionDocument.versions.find((version) => isWorkingVersion(version.status))?.label}</span> : null}
               </div>
             </div>
             {versionUpdateNotice ? <div className="reference-result compact"><CheckCircle2 size={18} /><span><strong>{localize(versionUpdateNotice)}</strong></span></div> : null}
@@ -284,9 +284,12 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
             {versionDocument.sourceType === FILE_UPLOAD_SOURCE ? (
               <div className="version-update-action">
                 <div><strong>{t("projectImportUpdateDocument")}</strong><small>{t("projectImportUpdateDocumentHelp")}</small></div>
+                {/* UIFIX541-021: the visible button is the only keyboard stop; the native picker stays out of the Tab order. */}
                 <input
                   ref={updateFileInputRef}
+                  aria-hidden="true"
                   className="sr-only"
+                  tabIndex={-1}
                   onChange={(event) => { void updateCurrentFileVersion(event.target.files?.[0]); }}
                   type="file"
                 />
@@ -297,13 +300,13 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
             ) : null}
             {isServiceDocument(versionDocument) ? <div className="version-sync-action"><div><FolderSync size={18} /><span><strong>{t("projectImportDataServiceSync")}</strong><small>{canSyncSource === false ? t("projectImportMissingSyncPermission") : t("projectImportDataServiceSyncHelp")}</small></span></div><button className="action-button secondary" disabled={canSyncSource === false || getSourceState(versionDocument) === "syncing"} onClick={() => { void syncNow(versionDocument, syncPolling.current?.signal); }} title={canSyncSource === false ? t("projectImportMissingSyncPermission") : undefined} type="button"><FolderSync size={16} /> {getSourceState(versionDocument) === "syncing" ? t("projectImportSyncingEllipsis") : t("syncNow")}</button></div> : null}
             {isServiceDocument(versionDocument) && getSourceState(versionDocument) === "sync_failed" && versionDocument.pipeline.error ? <FeedbackMessage tone="error"><strong>{localize(versionDocument.pipeline.error)}</strong></FeedbackMessage> : null}
-            {"serviceSource" in versionDocument && versionDocument.serviceSource ? <div className="service-refresh-detail"><span>{t("projectImportServiceSource")}：{versionDocument.serviceSource.serviceType}</span><span>{t("projectImportServiceLocation")}：{versionDocument.serviceSource.location}</span><span>{t("projectImportServiceSchedule")}：{versionDocument.serviceSource.scheduleMode === "cron" ? `${versionDocument.serviceSource.cronExpression} · ${versionDocument.serviceSource.timezone}` : t("projectImportOneTime")}</span></div> : null}
+            {"serviceSource" in versionDocument && versionDocument.serviceSource ? <div className="service-refresh-detail"><span>{t("projectImportServiceSource")}{t("labelColon")}{versionDocument.serviceSource.serviceType}</span><span>{t("projectImportServiceLocation")}{t("labelColon")}{versionDocument.serviceSource.location}</span><span>{t("projectImportServiceSchedule")}{t("labelColon")}{versionDocument.serviceSource.scheduleMode === "cron" ? `${versionDocument.serviceSource.cronExpression} · ${versionDocument.serviceSource.timezone}` : t("projectImportOneTime")}</span></div> : null}
             {versionDataSourceId ? (
               <>
                 <div className="version-list-heading">
                   <strong>{t("projectImportSyncHistory")}</strong>
                   <button className="text-link" disabled={syncRunLoading[versionDataSourceId]} onClick={() => { void refreshDataSourceSyncRuns(versionDataSourceId); }} type="button">
-                    <RotateCcw size={15} /> {syncRunLoading[versionDataSourceId] ? t("projectImportRefreshing") : t("projectImportRefresh")}
+                    <RotateCcw size={16} /> {syncRunLoading[versionDataSourceId] ? t("projectImportRefreshing") : t("projectImportRefresh")}
                   </button>
                 </div>
                 <div className="version-list">
@@ -323,7 +326,7 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
             ) : null}
             {versionReferenceSource ? (
               <div className="reference-source-detail">
-                <div className="reference-source-heading"><Layers3 size={17} /><span><strong>{t("projectImportReferenceSource")}</strong><small>{versionReferenceSource.hasAccess ? t("projectImportReferenceSourceAccessible") : t("projectImportReferenceSourceSnapshot")}</small></span></div>
+                <div className="reference-source-heading"><Layers3 size={18} /><span><strong>{t("projectImportReferenceSource")}</strong><small>{versionReferenceSource.hasAccess ? t("projectImportReferenceSourceAccessible") : t("projectImportReferenceSourceSnapshot")}</small></span></div>
                 <dl><div><dt>{t("projectImportReferenceProject")}</dt><dd>{versionReferenceSource.projectName}</dd></div><div><dt>{t("projectImportReferenceDocument")}</dt><dd>{versionReferenceSource.documentName}</dd></div><div><dt>{t("projectImportCurrentReferenceVersion")}</dt><dd>{versionReferenceSource.snapshotVersion}</dd></div><div><dt>{t("projectImportLatestActive")}</dt><dd>{versionReferenceSource.latestActiveVersion}</dd></div><div><dt>{t("projectImportReferenceEvents")}</dt><dd>{versionReferenceSource.pendingEventCount ?? 0}</dd></div></dl>
               </div>
             ) : null}

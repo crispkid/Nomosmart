@@ -117,7 +117,7 @@ export function ChatResponseEvidence({
               type="button"
             >
               <span aria-hidden="true" className="chat-citation-ordinal">[{ordinal}]</span>
-              <FileText aria-hidden="true" size={14} />
+              <FileText aria-hidden="true" size={16} />
               <span className="chat-citation-copy">
                 <strong>{titles[index]}</strong>
                 {sectionLabel ? <small className="chat-citation-section" title={sectionLabel}>{sectionLabel}</small> : null}

@@ -116,7 +116,7 @@ export default function KnowledgePage() {
     lastActiveStation.current = currentActiveStation;
   }, [currentActiveStation]);
   const chunkNumber = useMemo(() => new Map(displayChunks.map(chunk => [chunk.id, chunk.index])), [displayChunks]);
-  const overlapLabel = useCallback((chunkId: string) => (liveDetail?.overlapping_chunks?.[chunkId] ?? []).map(id => `#${chunkNumber.get(id) ?? "?"}`).join("、"), [chunkNumber, liveDetail?.overlapping_chunks]);
+  const overlapLabel = useCallback((chunkId: string) => (liveDetail?.overlapping_chunks?.[chunkId] ?? []).map(id => `#${chunkNumber.get(id) ?? "?"}`).join(t("listSeparator")), [chunkNumber, liveDetail?.overlapping_chunks, t]);
   const documentTags = visibleTagDetails(liveDetail?.document_tags ?? []);
   const markdownSourceText = liveDetail?.markdown_text ?? null;
   const physicalPagesUnknown = liveDetail?.pipeline?.steps.some(step => step.input_mode === "native_pdf" && step.page_map_status === "unknown") ?? false;
@@ -432,7 +432,7 @@ export default function KnowledgePage() {
                     </span>
                     {mode === "select" ? null : <span className="chunk-card-actions">
                       <small className="chunk-technical-id">{chunk.id}</small>
-                      {liveDetail?.document.capabilities?.can_edit_chunks ? <button type="button" className="chunk-delete-button" aria-label={t("contentEditChunkAction")} disabled={!liveDetail.content_edit_mode || liveDetail.content_edit_mode === "readonly"} onClick={event => { event.stopPropagation(); setContentEditor({ chunkId: chunk.id, versionId: liveDetail!.version.id }); }} onKeyDown={event => event.stopPropagation()}><Edit3 size={17} /></button> : null}
+                      {liveDetail?.document.capabilities?.can_edit_chunks ? <button type="button" className="chunk-delete-button" aria-label={t("contentEditChunkAction")} disabled={!liveDetail.content_edit_mode || liveDetail.content_edit_mode === "readonly"} onClick={event => { event.stopPropagation(); setContentEditor({ chunkId: chunk.id, versionId: liveDetail!.version.id }); }} onKeyDown={event => event.stopPropagation()}><Edit3 size={18} /></button> : null}
                       <button
                         aria-label={format("knowledgeDetailDeleteChunkAria", { number: chunk.index })}
                         className="chunk-delete-button"
@@ -441,14 +441,14 @@ export default function KnowledgePage() {
                         onKeyDown={(event) => event.stopPropagation()}
                         title={t("knowledgeDetailDeleteChunk")}
                         type="button"
-                      ><Trash2 size={17} /></button>
+                      ><Trash2 size={18} /></button>
                     </span>}
                   </span>
                 </div>
                 <div className="chunk-content-shell">
                   <ChunkPreview chunk={chunk} />
                 </div>
-                {liveDetail?.overlapping_chunks?.[chunk.id]?.length ? <small className="chunk-overlap-label"><AlertTriangle size={13} /> {format("overlapCardLabel", { list: overlapLabel(chunk.id) })}</small> : null}
+                {liveDetail?.overlapping_chunks?.[chunk.id]?.length ? <small className="chunk-overlap-label"><AlertTriangle size={16} /> {format("overlapCardLabel", { list: overlapLabel(chunk.id) })}</small> : null}
                 {mode === "full" && tagMutationLocked && !mutationLocked ? <small className="field-note">{t("knowledgeDetailPublishedTagsReadonly")}</small> : null}
                 {mode === "full" ? <TagEditor
                   busy={tagBusyKey?.startsWith(`chunk:${chunk.id}:`) ?? false}
@@ -559,7 +559,7 @@ export default function KnowledgePage() {
       <MessageSquareText size={16} /> {t(liveDetail?.chat_access?.mode === "published" ? "knowledgePublishedChat" : "chatTest")} <ArrowRight size={16} />
     </Link> : liveDetail?.chat_access?.mode === "history_only" ? <Link className="action-button secondary" href={`/project/${params.id}/knowledge/${params.knowledgeId}/chat-test`}>
       <History size={16} /> {t("knowledgeChatHistoryOnly")}
-    </Link> : liveDetail && !knowledgeGateBlocked ? <span className="next-stage-disabled" title={t(nextStageBlockedKey)}><Lock size={15} /> {t("chatTest")}</span> : null}
+    </Link> : liveDetail && !knowledgeGateBlocked ? <span className="next-stage-disabled" title={t(nextStageBlockedKey)}><Lock size={16} /> {t("chatTest")}</span> : null}
     {revisionRequired ? <StationRevisionButton busy={stationBusy} onCreate={createRevision} t={t} /> : null}
   </div>;
   const leftPaneLabel = stationMode && viewStation === 3 ? t("knowledgeDetailChunkResults") : t("contentEditDocumentPanelTitle");
@@ -567,7 +567,7 @@ export default function KnowledgePage() {
 
   return (
     <AppShell title={documentTitle} breadcrumb={breadcrumb} browserTitle={resourcePageTitle(t("knowledgeDetailTitle"), !loadError && !loading ? liveDetail?.document.title : null, !loadError && !loading ? liveDetail?.version.version_label : null)}
-      titleTrailing={liveDetail?.document.capabilities?.can_manage_lifecycle && liveDetail.document.source_type !== "project_reference" ? <button aria-label={format("documentRenameButtonLabel", { title: liveDetail.document.title })} className="ws-icon-button document-rename-button" onClick={() => setRenameOpen(true)} title={t("documentRenameTitle")} type="button"><Pencil size={15} /></button> : null}
+      titleTrailing={liveDetail?.document.capabilities?.can_manage_lifecycle && liveDetail.document.source_type !== "project_reference" ? <button aria-label={format("documentRenameButtonLabel", { title: liveDetail.document.title })} className="ws-icon-button document-rename-button" onClick={() => setRenameOpen(true)} title={t("documentRenameTitle")} type="button"><Pencil size={16} /></button> : null}
       subtitle={<span className="document-header-meta">
         <span className="document-version-label">{t("knowledgeDetailDocumentVersion")} {liveDetail?.version.version_label ?? "-"}</span>
         {liveDetail?.pipeline?.status ? <StatusToneBadge status={liveDetail.pipeline.status} /> : <span>{t("knowledgeDetailNoPipeline")}</span>}
@@ -576,8 +576,8 @@ export default function KnowledgePage() {
       actions={headerActions}>
       {liveDetail?.document.superseded_by?.length ? <div className="document-header-notice tone-amber" role="status">
         <AlertTriangle aria-hidden="true" size={16} />
-        <span>{format("documentSupersededBy", { titles: liveDetail.document.superseded_by.map(item => `〈${item.title}〉`).join("、") })}</span>
-        <Link className="text-link" href={`/project/${params.id}/knowledge/${liveDetail.document.superseded_by[0].document_id}`}>{t("documentSupersededOpen")} <ArrowRight size={15} /></Link>
+        <span>{format("documentSupersededBy", { titles: liveDetail.document.superseded_by.map(item => `〈${item.title}〉`).join(t("listSeparator")) })}</span>
+        <Link className="text-link" href={`/project/${params.id}/knowledge/${liveDetail.document.superseded_by[0].document_id}`}>{t("documentSupersededOpen")} <ArrowRight size={16} /></Link>
       </div> : null}
       {stationMode && liveDetail ? <div className="station-header">
         <StationStepper detail={liveDetail} onView={(station) => { setPickedStation(station); setStationError(null); if (station < 3 && documentView === "tags") setDocumentView("original"); }} t={t} viewStation={viewStation} />
@@ -612,7 +612,7 @@ export default function KnowledgePage() {
                 onClick={() => changeDocumentView("original")}
                 type="button"
               >
-                <FileText size={15} /> {t("documentReadingView")}
+                <FileText size={16} /> {t("documentReadingView")}
               </button>
               <button
                 aria-pressed={documentView === "markdown"}
@@ -620,7 +620,7 @@ export default function KnowledgePage() {
                 onClick={() => changeDocumentView("markdown")}
                 type="button"
               >
-                <Code2 size={15} /> {t("markdownView")}
+                <Code2 size={16} /> {t("markdownView")}
               </button>
               {stationMode && viewStation < 3 ? null : <button
                 aria-pressed={documentView === "tags"}
@@ -632,7 +632,7 @@ export default function KnowledgePage() {
                 }}
                 type="button"
               >
-                <Tags size={15} /> {t("knowledgeDetailTagTab")}
+                <Tags size={16} /> {t("knowledgeDetailTagTab")}
               </button>}
             </div>
               </div></div>
@@ -684,12 +684,12 @@ export default function KnowledgePage() {
                 role="menuitem"
                 type="button"
               >
-                {manualChunkBusy ? <Loader2 className="spin" size={15} /> : <Edit3 size={15} />} {t("manualChunkMenuAction")}
+                {manualChunkBusy ? <Loader2 className="spin" size={16} /> : <Edit3 size={16} />} {t("manualChunkMenuAction")}
               </button>
             </div>
           ) : null}
           {manualChunkError ? <FeedbackField>{t("knowledgeDetailManualChunkFailed")}</FeedbackField> : null}
-          {manualOverlapIds.length ? <FeedbackMessage tone="warning">{format("manualChunkOverlapNotice", { list: manualOverlapIds.map(id => `#${chunkNumber.get(id) ?? "?"}`).join("、") })}</FeedbackMessage> : null}
+          {manualOverlapIds.length ? <FeedbackMessage tone="warning">{format("manualChunkOverlapNotice", { list: manualOverlapIds.map(id => `#${chunkNumber.get(id) ?? "?"}`).join(t("listSeparator")) })}</FeedbackMessage> : null}
           {liveDetail?.manual_edit_enabled && documentView !== "tags" ? <small className="field-note">{t("manualChunkMenuHint")}</small> : null}
           {sourceLocationError ? <FeedbackMessage tone="error">{t("sourceLocationError")}</FeedbackMessage> : null}
         </Panel>}

@@ -37,7 +37,7 @@ export function ModelChangeImpact({ items, loading, error, acknowledged, onAckno
   consent?: RebuildConsentState; onConsent?: (value: RebuildConsentState) => void;
 }) {
   const { t, format } = useI18n();
-  if (loading) return <p className="field-note"><LoaderCircle aria-hidden="true" className="spin" size={15} /> {t("modelImpactLoading")}</p>;
+  if (loading) return <p className="field-note"><LoaderCircle aria-hidden="true" className="spin" size={16} /> {t("modelImpactLoading")}</p>;
   if (error) return <FeedbackMessage tone="error">{error}</FeedbackMessage>;
   const codes = impactCodes(items);
   const processing = items.reduce((sum, item) => sum + item.processing_document_count, 0);

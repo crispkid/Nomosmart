@@ -19,7 +19,7 @@ export function ProjectChatServingStatus({ servingExpanded, servingReadinessLabe
     <section className={`project-serving-status readiness-${servingStatus?.readiness ?? "loading"}`} aria-label={t("projectChatServingStatus")}>
       <button aria-expanded={servingExpanded} className="project-serving-toggle" onClick={() => setServingExpanded((current) => !current)} type="button">
         <span><strong>{servingReadinessLabel}</strong><small>{format("projectChatServingSummary", { active: servingStatus?.active_document_count ?? 0, index: servingStatus?.ready_index_count ?? 0, graph: servingStatus?.graph_ready_count ?? 0 })}</small></span>
-        {servingExpanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
+        {servingExpanded ? <ChevronDown size={16} /> : <ChevronRight size={16} />}
       </button>
       {servingExpanded ? (
         <div className="project-serving-documents">

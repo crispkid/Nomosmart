@@ -59,9 +59,9 @@ export function KnowledgeSourceDropZone({ active, canReference = true, dragDepth
         <strong>{t("projectImportDropTitle")}</strong>
         <small>{t("projectImportDropHelp")}</small>
         <div className="drop-actions">
-          <button className="action-button" onClick={(event) => { event.stopPropagation(); onOpenUpload(); }} type="button"><FilePlus2 size={17} /> {t("projectImportChooseFiles")}</button>
-          <button className="action-button secondary" onClick={(event) => { event.stopPropagation(); onOpenDataService(); }} type="button"><Database size={17} /> {t("projectImportDataService")}</button>
-          {canReference ? <button className="action-button secondary" title={t("projectImportReferenceOtherProject")} onClick={(event) => { event.stopPropagation(); onOpenReference(); }} type="button"><Layers3 size={17} /> {t("projectImportReferenceOtherProject")}</button> : null}
+          <button className="action-button" onClick={(event) => { event.stopPropagation(); onOpenUpload(); }} type="button"><FilePlus2 size={18} /> {t("projectImportChooseFiles")}</button>
+          <button className="action-button secondary" onClick={(event) => { event.stopPropagation(); onOpenDataService(); }} type="button"><Database size={18} /> {t("projectImportDataService")}</button>
+          {canReference ? <button className="action-button secondary" title={t("projectImportReferenceOtherProject")} onClick={(event) => { event.stopPropagation(); onOpenReference(); }} type="button"><Layers3 size={18} /> {t("projectImportReferenceOtherProject")}</button> : null}
         </div>
       </div>
     </Panel>

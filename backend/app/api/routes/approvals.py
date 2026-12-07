@@ -585,8 +585,8 @@ def get_approval_task(approval_task_id: UUID, context: IdentityContext = Depends
         and session.get(ProjectOwner, (task.project_id, context.user_id)) is not None
     )
     return ApprovalTaskDetail(
-        task=task,
-        request=request,
+        task=_approval_task_response(session, task),  # UIFIX541-007: project and submitter names, never ID prefixes
+        request=_approval_request_response(session, request),
         document=document_summary,
         version=_version_summary(version),
         latest_version_id=latest_version_id,

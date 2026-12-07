@@ -36,11 +36,11 @@ export function ProjectPromptSettings({ apiFetch, project, t, format }: {
     <div className="panel-header"><div><h2 id="project-prompt-settings-title">{t("projectPromptsTitle")}</h2><p>{t(canEdit ? "projectPromptsOwnerHelp" : "projectPromptsReadOnlyHelp")}</p></div></div>
     <div className="ws-tabs" role="tablist" aria-label={t("projectPromptsTitle")}>
       {(["Chat", "Tagging"] as const).map((type) => <button aria-selected={tab === type} className="ws-tab" key={type} onClick={() => { setTab(type); setNotice(""); }} role="tab" type="button">
-        {type === "Chat" ? <MessageSquareText aria-hidden="true" size={15} /> : <Tags aria-hidden="true" size={15} />}{t(type === "Chat" ? "projectPromptsChatTab" : "projectPromptsTaggingTab")}</button>)}
+        {type === "Chat" ? <MessageSquareText aria-hidden="true" size={16} /> : <Tags aria-hidden="true" size={16} />}{t(type === "Chat" ? "projectPromptsChatTab" : "projectPromptsTaggingTab")}</button>)}
     </div>
     {prompts.status === "error" ? <FeedbackMessage tone="error">{operationalErrorMessage(prompts.error, t, format, "apiGenericError")}</FeedbackMessage> : null}
     {prompts.status === "ready" || prompts.data ? <ProjectPromptEditor key={`${tab}:${prompt?.current_version_id ?? "none"}`} apiFetch={apiFetch} canEdit={canEdit} format={format}
-      modelType={tab} notice={notice} onChanged={() => prompts.reload()} onNotice={setNotice} project={project} prompt={prompt} t={t} /> : <p className="field-note"><LoaderCircle className="spin" size={15} /> {t("loadingData")}</p>}
+      modelType={tab} notice={notice} onChanged={() => prompts.reload()} onNotice={setNotice} project={project} prompt={prompt} t={t} /> : <p className="field-note"><LoaderCircle className="spin" size={16} /> {t("loadingData")}</p>}
   </section>;
 }
 
@@ -72,9 +72,9 @@ export function ProjectPromptEditor({ apiFetch, canEdit, format, modelType, noti
       <textarea maxLength={MAX_LENGTH} readOnly={!canEdit || busy} rows={8} value={draft} onChange={(event) => edit(event.target.value)} placeholder={t(modelType === "Chat" ? "projectPromptsChatPlaceholder" : "projectPromptsTaggingPlaceholder")} />
       <small>{format("systemPromptLength", { count: draft.length, max: MAX_LENGTH })}</small></label>
     {canEdit ? <div className="project-settings-actions">
-      <button className="action-button secondary" disabled={busy || !prompt || prompt.is_active || !baseline.trim()} onClick={() => void act(() => activateProjectPrompt(apiFetch, project.id, modelType, prompt?.current_version_id), "systemPromptActivated")} type="button"><Check size={15} />{t("systemEnable")}</button>
-      <button className="action-button secondary" disabled={busy || !prompt?.is_active} onClick={() => void act(() => deactivateProjectPrompt(apiFetch, project.id, modelType), "systemPromptDeactivated")} type="button"><X size={15} />{t("systemDisable")}</button>
-      <button className="action-button" disabled={busy || blank || draft === baseline} onClick={() => void act(() => saveProjectPrompt(apiFetch, project.id, modelType, { content: draft, is_active: prompt ? prompt.is_active : true }), "systemPromptSaved")} type="button">{busy ? <LoaderCircle className="spin" size={15} /> : <Save size={15} />}{t("systemPromptSaveVersion")}</button>
+      <button className="action-button secondary" disabled={busy || !prompt || prompt.is_active || !baseline.trim()} onClick={() => void act(() => activateProjectPrompt(apiFetch, project.id, modelType, prompt?.current_version_id), "systemPromptActivated")} type="button"><Check size={16} />{t("systemEnable")}</button>
+      <button className="action-button secondary" disabled={busy || !prompt?.is_active} onClick={() => void act(() => deactivateProjectPrompt(apiFetch, project.id, modelType), "systemPromptDeactivated")} type="button"><X size={16} />{t("systemDisable")}</button>
+      <button className="action-button" disabled={busy || blank || draft === baseline} onClick={() => void act(() => saveProjectPrompt(apiFetch, project.id, modelType, { content: draft, is_active: prompt ? prompt.is_active : true }), "systemPromptSaved")} type="button">{busy ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{t("systemPromptSaveVersion")}</button>
     </div> : null}
     {prompt?.versions.length ? <details className="project-prompt-versions"><summary>{t("systemPromptVersionHistory")}</summary>
       <ul>{prompt.versions.map((version) => <li key={version.id}><button className="text-link" disabled={!canEdit} onClick={() => edit(version.content)} type="button">{format("systemVersionValue", { version: version.version_number })}</button> · {formatDateMinute(version.created_at, locale)} · {t(version.is_active ? "systemEnabled" : "systemDisabled")}</li>)}</ul>

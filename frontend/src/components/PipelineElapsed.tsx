@@ -8,6 +8,6 @@ export function PipelineElapsed({ pipeline, now, enabled, locale }: {
   const elapsed = pipelineElapsed(pipeline, now, enabled);
   const unknown = elapsed.kind === "unknown";
   return <span title={unknown ? t("pipelineElapsedUnavailable", locale) : undefined}>
-    {t("pipelineElapsed", locale)}：{unknown ? "—" : formatTranslation("pipelineElapsedDuration", elapsedUnits(elapsed.seconds), locale)}
+    {t("pipelineElapsed", locale)}{t("labelColon", locale)}{unknown ? "—" : formatTranslation("pipelineElapsedDuration", elapsedUnits(elapsed.seconds), locale)}
   </span>;
 }

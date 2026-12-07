@@ -88,10 +88,10 @@ export function ProjectSettingsAdminPanel() {
     {archivedView ? <p className="field-note">{t("projectSettingsArchivedReadOnly")}</p> : null}
     {canChange ? <div className="project-settings-bulk" aria-live="polite">
       <strong>{format("projectSettingsSelected", { count: selected.length })}</strong>
-      <button className="action-button secondary" type="button" disabled={!selected.length || busy} onClick={() => setDialog("models")}><Cpu size={15} />{t("projectSettingsSetModels")}</button>
-      <button className="action-button secondary" type="button" disabled={!selected.length || busy} onClick={() => setDialog("put_member")}><UserPlus size={15} />{t("projectSettingsPutMember")}</button>
-      <button className="action-button secondary" type="button" disabled={!selected.length || busy} onClick={() => setDialog("remove_member")}><UserMinus size={15} />{t("projectSettingsRemoveMember")}</button>
-      <button className="action-button secondary" type="button" disabled={!selected.length || busy || !page.data?.rerank_available} onClick={() => void run({ action: "set_rerank", project_ids: selected, rerank_enabled: true })}><ListFilter size={15} />{t("projectSettingsRerankOn")}</button>
+      <button className="action-button secondary" type="button" disabled={!selected.length || busy} onClick={() => setDialog("models")}><Cpu size={16} />{t("projectSettingsSetModels")}</button>
+      <button className="action-button secondary" type="button" disabled={!selected.length || busy} onClick={() => setDialog("put_member")}><UserPlus size={16} />{t("projectSettingsPutMember")}</button>
+      <button className="action-button secondary" type="button" disabled={!selected.length || busy} onClick={() => setDialog("remove_member")}><UserMinus size={16} />{t("projectSettingsRemoveMember")}</button>
+      <button className="action-button secondary" type="button" disabled={!selected.length || busy || !page.data?.rerank_available} onClick={() => void run({ action: "set_rerank", project_ids: selected, rerank_enabled: true })}><ListFilter size={16} />{t("projectSettingsRerankOn")}</button>
       <button className="action-button secondary" type="button" disabled={!selected.length || busy} onClick={() => void run({ action: "set_rerank", project_ids: selected, rerank_enabled: false })}>{t("projectSettingsRerankOff")}</button>
     </div> : null}
     {error ? <FeedbackMessage tone="error">{error}</FeedbackMessage> : null}
@@ -103,12 +103,12 @@ export function ProjectSettingsAdminPanel() {
         cell: (row: ProjectSettingsItem) => <input type="checkbox" aria-label={format("projectSettingsSelectProject", { name: row.name })} checked={selected.includes(row.id)} onChange={event => setSelected(current => event.target.checked ? [...current, row.id] : current.filter(id => id !== row.id))} /> }] : []),
       { key: "name", header: t("projectSettingsProject"), rowHeader: true, cell: row => <strong>{row.name}</strong> },
       { key: "chat", header: t("labelChat"), cell: row => modelName(row.llm_model) },
-      { key: "embedding", header: "Embedding", cell: row => modelName(row.embedding_model) },
+      { key: "embedding", header: t("reportModelTypeEmbedding"), cell: row => modelName(row.embedding_model) },
       { key: "ocr", header: t("labelPdfRecognition"), cell: row => modelName(row.ocr_model) },
       { key: "tagging", header: t("labelTagging"), cell: row => row.tagging_model?.name ?? <span className="field-note">{t("projectSettingsTaggingDefault")}</span> },
       { key: "owners", header: t("projectSettingsOwners"), cell: row => <>{formatList(row.owners.map(owner => owner.display_name), locale) || "-"}<small>{format("projectSettingsMemberCount", { count: row.member_count })}</small></> },
       { key: "rerank", header: t("projectSettingsRerank"), className: "approval-administration-nowrap", cell: row => <StateBadge tone={row.rerank_enabled ? "green" : "gray"}>{t(row.rerank_enabled ? "projectRerankOn" : "projectRerankOff")}</StateBadge> },
-      { key: "members", headerLabel: t("systemActionsColumn"), className: "approval-administration-nowrap", cell: row => <button className="action-button secondary" type="button" onClick={() => void openDetail(row)}><UsersRound size={15} />{t("projectSettingsMembers")}</button> },
+      { key: "members", headerLabel: t("systemActionsColumn"), className: "approval-administration-nowrap", cell: row => <button className="action-button secondary" type="button" onClick={() => void openDetail(row)}><UsersRound size={16} />{t("projectSettingsMembers")}</button> },
     ]} /> : null}
     {page.data && page.data.total > PAGE_SIZE ? <div className="project-settings-pagination">
       <button className="icon-button" type="button" aria-label={t("systemPreviousPage")} disabled={offset === 0} onClick={() => { setOffset(Math.max(0, offset - PAGE_SIZE)); setSelected([]); }}><ChevronLeft size={16} /></button>
@@ -128,7 +128,7 @@ export function ProjectSettingsResults({ results, names, onClose }: { results: P
   const updated = results.filter(row => row.status === "updated").length;
   return <FeedbackMessage tone={failed.length ? "warning" : "success"} title={format("projectSettingsResultSummary", { updated, unchanged: results.length - updated - failed.length, failed: failed.length })}
     actions={<button className="action-button secondary" type="button" onClick={onClose}>{t("close")}</button>}>
-    {failed.length ? <ul className="project-settings-failures">{failed.map(row => <li key={row.project_id}><strong>{names.get(row.project_id) ?? row.project_id}</strong>：{row.error_code && REASONS[row.error_code] ? t(REASONS[row.error_code]) : format("projectSettingsReasonOther", { code: row.error_code ?? "-" })}</li>)}</ul> : null}
+    {failed.length ? <ul className="project-settings-failures">{failed.map(row => <li key={row.project_id}><strong>{names.get(row.project_id) ?? row.project_id}</strong>{t("labelColon")}{row.error_code && REASONS[row.error_code] ? t(REASONS[row.error_code]) : format("projectSettingsReasonOther", { code: row.error_code ?? "-" })}</li>)}</ul> : null}
   </FeedbackMessage>;
 }
 
