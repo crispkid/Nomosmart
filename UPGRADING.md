@@ -45,6 +45,7 @@ a newer format. Recover with retained snapshots and compatible versions.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.2 | 075 | `-676671939` | V075 |
 | 0.6.1 | 074 | `211231438` | none |
 | 0.6.0 | 074 | `211231438` | V071–V074 |
 | 0.5.2 | 070 | `135363118` | none |
@@ -67,11 +68,62 @@ and the migration path; use the contract shipped in that version's package.
 
 ### Upgrading to 0.6.2 (from 0.6.1)
 
+- One migration, V075, adds lookup indexes and removes a duplicate index. Set `MIGRATION_REQUIRED_VERSION` to
+  `075` and `MIGRATION_REQUIRED_CHECKSUM` to `-676671939` (the Compose template and Helm values in the package
+  already carry them). V075 builds each index with `CREATE INDEX CONCURRENTLY`: writes continue while it runs, and
+  on a large database the migration takes longer. If it is interrupted, running it again replaces the unfinished
+  indexes.
+- **Deployments that run Flyway themselves** must pass `-postgresql.transactional.lock=false`; otherwise the
+  migration waits forever. The Compose migration service and the Helm migration Job already pass it.
+- **Rollback.** After V075 has run, going back to 0.6.1 means restoring the database copy taken before the upgrade
+  together with the 0.6.1 images and configuration. Take that copy before upgrading.
 - **Emergency account name.** Compose, the application default and the installation package now use one
   emergency account name, `nomosmart-emergency` (Compose used `emergency-admin` before). A Compose deployment
   that relied on the old default and wants to keep it sets `AUTH_EMERGENCY_USERNAME=emergency-admin` in
   `deploy/docker/nomosmart.env`. The installation handoff no longer prints a temporary emergency password; the
   emergency account is still activated only through the deployment CLI.
+- **Settings without effect.** `AUTH_INGRESS_ATTEMPTS_PER_MINUTE`, `OIDC_JWKS_URL` and `OIDC_AUDIENCE` are no
+  longer read. You can delete them from `nomosmart.env` and from Helm values overrides; leaving them in place does
+  no harm. Sign-in limits now count attempts per account name, up to `AUTH_LOGIN_ATTEMPTS_PER_MINUTE`.
+- **Helm values without effect.** `*.persistence.retain`, `postgresql.external.port`,
+  `frontend.env.NEXT_PUBLIC_APP_ORIGIN`, `frontend.env.FRONTEND_APP_ORIGIN`, `postgresql.operator.deploymentName`,
+  `postgresql.cluster.minSyncReplicas`, `postgresql.cluster.maxSyncReplicas`, `bootstrap.breakGlassPasswordKey`,
+  `opensearch.cluster.shardReplicas`, `auth.serviceUsername` and `auth.servicePasswordSecretKey` of OpenSearch and
+  Neo4j, and `ingress.adminAnnotations` were removed from the chart. Values files that still set them keep
+  working; you can delete them. The Frontend origin always comes from `global.publicOrigin`.
+- **No embedding in other sites.** NomoSmart pages can no longer be shown inside another site's frame (`iframe`).
+  Link to NomoSmart instead.
+- **Bundled PostgreSQL in Helm.** Without the CloudNativePG operator, the application and the migration Job now
+  verify the database server certificate (`sslmode=verify-full`). A certificate you supply in
+  `postgresql.tls.secretName` must name the Service host `<fullname>-postgresql`; check it before upgrading.
+- **Images.** The Backend image no longer contains `curl` and the Frontend image no longer contains the `openssl`
+  command. Change custom probes or scripts that call them inside the containers, for example use `python3` in the
+  Backend container.
+- **Probes.** The Helm Backend readiness probe now uses `GET /api/v1/ready/serving`, which leaves out the Worker
+  heartbeat, so the API keeps serving while a Worker is stuck. `GET /api/v1/ready` is unchanged and still includes
+  the Worker. The Worker probe in Compose and Helm reads a heartbeat file
+  (`python3 -m app.worker_heartbeat --max-age 60`); the Helm Worker mounts an `emptyDir` at `/tmp` for it.
+- **Helm.** With HPA on, the Backend and Frontend Deployments no longer set `replicas`. With
+  `persistence.enabled=false`, OpenSearch and Neo4j use `emptyDir` and create no PVC. Installing directly with Helm
+  names the deployment record `<release>-<appVersion>` instead of `<release>-<revision>`; installer deployments are
+  unchanged. `neo4j.heap.initialSize` and `neo4j.heap.maxSize` default to 512m; keep them within the Neo4j memory
+  limit.
+- **Knowledge graph constraints.** `bootstrap ensure` creates unique constraints and indexes for knowledge graph
+  nodes. If a node type already has duplicate ids, it creates a plain index instead and lists up to 20 duplicate
+  ids in the `graph_schema` output on stderr. Resolve those nodes; the next `bootstrap ensure` then creates the
+  unique constraint. A failure in this step does not stop the deployment.
+- **People search.** Searching people in System Management needs People view, or both view and edit of the
+  Identity or Project settings area. Roles with People view keep searching as before; roles with view and edit of
+  Identity or Project settings can now also search when they link identities or add project members.
+- **API.** `GET /api/v1/ready/serving` is new. The validation run list returns an empty `items` for each run; read
+  questions from `/items`. Reading another member's validation run through the project routes answers 404 instead
+  of 403 unless the caller is the project Owner. Internal citations add `document_title`, notifications add
+  `document_title` and `version_label`, and `GET /api/v1/users` and `GET /api/v1/approvals/my-submissions` accept
+  the optional `directory_source_id` and `latest_only`. External API responses are unchanged.
+- Replay records for `Idempotency-Key` written before the upgrade keep replaying until they expire (24 hours by
+  default). Existing data, sessions and API keys stay usable.
+- Verify the package with `--purpose signed-release`, update the image tags to 0.6.2 and restart Frontend, Backend,
+  Worker and Beat.
 
 ### Upgrading to 0.6.1 (from 0.6.0)
 
