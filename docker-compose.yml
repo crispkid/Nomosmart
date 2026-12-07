@@ -383,6 +383,7 @@ services:
       - -baselineOnMigrate=false
       - -locations=filesystem:/flyway/sql
       - -validateMigrationNaming=true
+      - -postgresql.transactional.lock=false  # CHG-536 D536-08: lets CREATE INDEX CONCURRENTLY finish
       - migrate
     volumes:
       - ./deploy/docker/compose-secret-entrypoint.sh:/opt/nomosmart/compose-secret-entrypoint.sh:ro

@@ -53,6 +53,7 @@ spec:
             - "-baselineOnMigrate=false"
             - "-locations=filesystem:/flyway/sql"
             - "-validateMigrationNaming=true"
+            - "-postgresql.transactional.lock=false"  # CHG-536 D536-08: lets CREATE INDEX CONCURRENTLY finish
             - "migrate"
           env:
             - name: FLYWAY_USER
