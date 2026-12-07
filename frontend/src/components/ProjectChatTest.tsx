@@ -1,6 +1,7 @@
 "use client";
 
 import { scrollChatToEnd } from "@/lib/scrollChatToEnd";
+import { saveBlobAs, saveCsvFile } from "@/lib/download";
 import { Modal } from "@/components/Modal";
 
 
@@ -20,7 +21,7 @@ import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate } from "@/lib/validationRunPolling";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
 
-import { conversationFromHistory, downloadCsv, isUuid, keepsValidationRunOnUpload, newConversationId, parseValidationQuestionsCsv, retrievalErrorMessage, sameScopeIds, validationItemMessage, validationItemsByInput, type ChatDocument, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
+import { conversationFromHistory, isUuid, keepsValidationRunOnUpload, newConversationId, parseValidationQuestionsCsv, retrievalErrorMessage, sameScopeIds, validationItemMessage, validationItemsByInput, type ChatDocument, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
 import { ProjectChatBatchUploadDialog } from "./projectChat/ProjectChatBatchUploadDialog";
 import { ProjectChatDocumentScope } from "./projectChat/ProjectChatDocumentScope";
 import { ProjectChatEntryPair } from "./projectChat/ProjectChatEntryPair";
@@ -487,7 +488,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   function downloadQuestionTemplate() {
     const template = "\uFEFFquestion,expected_answer,expected_keywords,selected_document_ids,category,priority,conversation_key,turn\n"
       + `"${t("projectChatTemplateQuestion")}","${t("projectChatTemplateExpectedAnswer")}","${t("projectChatTemplateKeywords")}","${scopeIds.join(";")}","${t("projectChatTemplateCategory")}","${t("projectChatTemplatePriority")}","",""\n`;
-    downloadCsv(template, "nomosmart-project-chat-test-template.csv");
+    saveCsvFile(template, "nomosmart-project-chat-test-template.csv");
   }
 
   async function confirmBatchUpload() {
@@ -572,12 +573,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     try {
       const blob = await downloadProjectChatConversationCsv(apiFetch, params.id, activeConversation.id, { scope_mode: "published" });
       if (!scopeEpoch.current.isCurrent(scope) || !selectionEpoch.current.isCurrent(selection)) return;
-      const url = URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `nomosmart-project-chat-${activeConversation.id}.csv`;
-      anchor.click();
-      window.setTimeout(() => URL.revokeObjectURL(url), 0);
+      saveBlobAs(blob, `nomosmart-project-chat-${activeConversation.id}.csv`);
     } catch (error) {
       if (!scopeEpoch.current.isCurrent(scope) || !selectionEpoch.current.isCurrent(selection) || discardRevokedScope(error)) return;
       setHistoryError(retrievalErrorMessage(error, t, format));

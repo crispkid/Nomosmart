@@ -64,22 +64,7 @@ def embed_chunks(
                               project_id=project.id, document_id=version.document_id, version_id=version.id)
         raise
     profile = _profile_for_vectors(session, model, version, vectors, chunks=chunks)
-    for chunk, vector, retrieval_text in zip(chunks, vectors, texts, strict=True):
-        checksum = hashlib.sha256(json.dumps(vector, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
-        strategy = chunk.chunk_strategy if isinstance(chunk.chunk_strategy, dict) else {}
-        normalizer_version = str(strategy["normalizer_version"])
-        tokenizer_version = str(strategy["tokenizer_version"])
-        chunk.embedding_content_hash = embedding_content_hash(
-            retrieval_text=retrieval_text,
-            embedding_model=str(model.id),
-            embedding_model_version=model_name(model),
-            embedding_dimension=profile.vector_dimension,
-            normalizer_version=normalizer_version,
-            tokenizer_version=tokenizer_version,
-        )
-        chunk.embedding_model_id = model.id
-        chunk.embedding_vector_ref = f"embedding://profiles/{profile.id}/versions/{version.id}/chunks/{chunk.id}#{checksum}"
-        chunk.token_count = exact_counter.count(retrieval_text) if exact_counter else estimated_tokens(retrieval_text)
+    _bind_chunk_vectors(model, profile, version.id, chunks, vectors, texts, counter=exact_counter)
     version.embedding_model_id = model.id
     version.embedding_profile_id = profile.id
     build = _persist_embedding_build(session, model, profile, version, chunks, texts, vectors, content_fingerprint, usage)
@@ -149,15 +134,7 @@ def _embed_reconciliation_chunks(session, project, version, model, chunks, texts
             or [chunk.id for chunk in _active_chunks(session, version_id)] != chunk_ids):
             raise AppError(UNKNOWN_CODE, "Embedding scope changed before result persistence", status_code=409)
         profile = _profile_for_vectors(session, model, current, vectors, chunks=chunks)
-        for chunk, vector, text in zip(chunks, vectors, texts, strict=True):
-            strategy = chunk.chunk_strategy
-            checksum = hashlib.sha256(json.dumps(vector, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
-            chunk.embedding_model_id = model.id
-            chunk.embedding_content_hash = embedding_content_hash(retrieval_text=text, embedding_model=str(model.id),
-                embedding_model_version=model_name(model), embedding_dimension=profile.vector_dimension,
-                normalizer_version=str(strategy["normalizer_version"]), tokenizer_version=str(strategy["tokenizer_version"]))
-            chunk.embedding_vector_ref = f"embedding://profiles/{profile.id}/versions/{current.id}/chunks/{chunk.id}#{checksum}"
-            chunk.token_count = counter.count(text) if counter else estimated_tokens(text)
+        _bind_chunk_vectors(model, profile, current.id, chunks, vectors, texts, counter=counter)
         current.embedding_model_id, current.embedding_profile_id = model.id, profile.id
         build = _persist_embedding_build(session, model, profile, current, chunks, texts, vectors, fingerprint, usage)
         if not finish_embedding_attempt(session, version_id, attempt, "completed", build_id=build.id):
@@ -210,19 +187,35 @@ def embed_content_chunks(
         record_build_requests(session, model, requests, **scope, base_usage=reuse_usage, independent=durable_usage)
     vectors = [new_vectors[index] if index in new_vectors else reusable[key] for index, key in enumerate(keys)]
     profile = _profile_for_vectors(session, model, version, vectors, chunks=chunks)
-    for chunk, value, retrieval in zip(chunks, vectors, texts, strict=True):
-        if exact_counter:
-            chunk.token_count = exact_counter.count(retrieval)
-        strategy = chunk.chunk_strategy or {}
-        chunk.embedding_content_hash = embedding_content_hash(retrieval_text=retrieval, embedding_model=str(model.id),
-            embedding_model_version=model_name(model), embedding_dimension=profile.vector_dimension,
-            normalizer_version=str(strategy["normalizer_version"]), tokenizer_version=str(strategy["tokenizer_version"]))
-        checksum = hashlib.sha256(json.dumps(value, separators=(",", ":")).encode()).hexdigest()
-        chunk.embedding_vector_ref = f"embedding://profiles/{profile.id}/versions/{version.id}/chunks/{chunk.id}#{checksum}"
-        chunk.embedding_model_id = model.id
+    _bind_chunk_vectors(model, profile, version.id, chunks, vectors, texts, counter=exact_counter, estimate_missing=False)
     version.embedding_model_id, version.embedding_profile_id = model.id, profile.id
     build = _persist_embedding_build(session, model, profile, version, chunks, texts, vectors, fingerprint, usage)
     return EmbeddingBatch(model=model, profile=profile, vectors=vectors, usage=usage, build=build)
+
+
+def embedding_vector_ref(profile_id, version_id, chunk_id, checksum: str) -> str:
+    return f"embedding://profiles/{profile_id}/versions/{version_id}/chunks/{chunk_id}#{checksum}"
+
+
+def _bind_chunk_vectors(model: AIModel, profile: EmbeddingProfile, version_id, chunks: list[Chunk], vectors: list[list[float]],
+                        texts: list[str], *, counter=None, estimate_missing: bool = True) -> None:
+    """Point each chunk at its vector: content hash, model, vector reference and token count.
+
+    Without an exact ``counter`` the token count is estimated, or left as it is when ``estimate_missing`` is False.
+    The checksum is the SHA-256 of the compact JSON vector (numbers only, so ASCII escaping does not change it).
+    """
+    for chunk, vector, text in zip(chunks, vectors, texts, strict=True):
+        strategy = chunk.chunk_strategy if isinstance(chunk.chunk_strategy, dict) else {}
+        checksum = hashlib.sha256(json.dumps(vector, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+        chunk.embedding_content_hash = embedding_content_hash(retrieval_text=text, embedding_model=str(model.id),
+            embedding_model_version=model_name(model), embedding_dimension=profile.vector_dimension,
+            normalizer_version=str(strategy["normalizer_version"]), tokenizer_version=str(strategy["tokenizer_version"]))
+        chunk.embedding_model_id = model.id
+        chunk.embedding_vector_ref = embedding_vector_ref(profile.id, version_id, chunk.id, checksum)
+        if counter:
+            chunk.token_count = counter.count(text)
+        elif estimate_missing:
+            chunk.token_count = estimated_tokens(text)
 
 
 def embedding_reuse_key(model: AIModel, chunk: Chunk, retrieval: str, profile: EmbeddingProfile | None) -> str:

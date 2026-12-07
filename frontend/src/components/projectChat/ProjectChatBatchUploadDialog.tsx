@@ -6,6 +6,7 @@ import { CheckCircle2, FileDown, FileText, Upload, Wrench, X } from "lucide-reac
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { ValidationRunResponse } from "@/lib/api";
 import { scenarioPreview } from "@/lib/validationScenarios";
+import { statusLabel } from "@/components/AppShell";
 import { useI18n } from "@/lib/i18nClient";
 import type { CsvValidationQuestion } from "./projectChatModel";
 
@@ -40,7 +41,7 @@ export function ProjectChatBatchUploadDialog({ activeValidationRun, batchComplet
           <button aria-label={t("close")} className="icon-button" onClick={() => setUploadOpen(false)} type="button"><X size={18} /></button>
         </div>
     
-        {activeValidationRun ? <div className="batch-file-status"><Wrench size={17} /><span><strong>{format("documentChatValidationRun", { id: activeValidationRun.status })}</strong><small>{format("projectChatValidationRunProgress", { completed: activeValidationRun.completed_count + activeValidationRun.failed_count, total: activeValidationRun.total_count })}</small>{activeValidationRun.scenario_summary ? <small>{format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}</small> : null}</span></div> : null}
+        {activeValidationRun ? <div className="batch-file-status"><Wrench size={17} /><span><strong>{format("documentChatValidationRun", { status: statusLabel(activeValidationRun.status, t) })}</strong><small>{format("projectChatValidationRunProgress", { completed: activeValidationRun.completed_count + activeValidationRun.failed_count, total: activeValidationRun.total_count })}</small>{activeValidationRun.scenario_summary ? <small>{format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}</small> : null}</span></div> : null}
         {validationFinished ? (
           <div className="batch-upload-complete"><CheckCircle2 size={24} /><div><strong>{t("batchCompleted")}</strong><span>{format("projectChatBatchCompletedHelp", { count: batchCompletedCount ?? uploadQuestions.length })}</span></div></div>
         ) : (

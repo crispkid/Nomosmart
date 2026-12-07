@@ -1,10 +1,9 @@
 // CHG-436 MTVAL436-001/002/007/010: multi-turn scenarios in CSV validation (shared by both chat test pages).
 
-export type ScenarioFields = { conversation_key?: string | null; turn?: number | null; selected_document_ids?: string[] | null };
+type ScenarioFields = { conversation_key?: string | null; turn?: number | null; selected_document_ids?: string[] | null };
 type Formatter = (key: "validationScenarioPairRequired" | "validationScenarioTurnInvalid" | "validationScenarioDuplicateTurn" | "validationScenarioTurnsNotConsecutive" | "validationScenarioTooManyTurns" | "validationScenarioScopeDiffers", values: Record<string, string | number>) => string;
 
-export const SCENARIO_MAX_TURNS = 20;
-export const SCENARIO_COLUMNS = ["conversation_key", "turn"] as const;
+const SCENARIO_MAX_TURNS = 20;
 
 /** Read conversation_key and turn from one CSV data row; `rowNumber` is the 1-based data row. */
 export function scenarioFields(headers: string[], row: string[], rowNumber: number, format: Formatter): Pick<ScenarioFields, "conversation_key" | "turn"> {

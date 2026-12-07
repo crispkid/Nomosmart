@@ -4,6 +4,7 @@ import { useState } from "react";
 import { DataTable } from "@/components/DataTable";
 import { ChevronRight, RefreshCw, Save, Search } from "lucide-react";
 import { DropdownSelect } from "@/components/DropdownSelect";
+import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { FeedbackForm } from "@/components/FeedbackForm";
 import { SettingsCard } from "../SettingsCard";
 import { identitySourceLabel } from "@/lib/identitySource";
@@ -72,15 +73,17 @@ export function createUserActions(state: UserState, deps: UserDeps) {
 export type UserActions = ReturnType<typeof createUserActions>;
 
 /** User view: JSX moved verbatim from SystemManagementWorkspace (OPT424-038). */
-export function createUserView(state: UserState, actions: UserActions, deps: Pick<WorkspaceViewDeps, "canEditUsers" | "closeModal" | "discardModal" | "filteredUsers" | "format" | "locale" | "localizedStatus" | "modal" | "modalBlocked" | "renderListPager" | "runIdentitySync" | "sectionReads" | "sectionReady" | "setModal" | "submitting" | "t" | "userRowName">) {
+export function createUserView(state: UserState, actions: UserActions, deps: Pick<WorkspaceViewDeps, "canEditUsers" | "canSyncIdentity" | "closeModal" | "discardModal" | "filteredUsers" | "format" | "locale" | "localizedStatus" | "modal" | "modalBlocked" | "renderListPager" | "runIdentitySync" | "sectionReads" | "sectionReady" | "setModal" | "submitting" | "t" | "userRowName" | "identitySyncNotice" | "identitySyncing">) {
   const { liveUsers, userTotal, userPage, setUserPage, userPageSize, setUserPageSize, userQuery, setUserQuery, userSourceFilter, setUserSourceFilter } = state;
   const { submitUser, toggleUser } = actions;
 
   function renderUserPanel() {
-    const { canEditUsers, filteredUsers, format, locale, localizedStatus, renderListPager, runIdentitySync, sectionReads, sectionReady, setModal, t, userRowName } = deps;
+    const { canEditUsers, canSyncIdentity, filteredUsers, format, identitySyncNotice, identitySyncing, locale, localizedStatus, renderListPager, runIdentitySync, sectionReads, sectionReady, setModal, t, userRowName } = deps;
     return (
       <SettingsCard panel="users">
-      <SectionHeader action={<button className="action-button secondary" disabled={!canEditUsers} onClick={runIdentitySync} type="button"><RefreshCw size={16} />{t("systemSyncNow")}</button>} description={t("systemUserManagementDescription")} title={t("systemUserManagementTitle")} />
+      {/* CHG-538 UIFIX538-003: the directory sync follows the identity edit permission (as the backend) and reports its outcome. */}
+      <SectionHeader action={canSyncIdentity ? <button className="action-button secondary" disabled={identitySyncing} onClick={() => { void runIdentitySync(); }} type="button"><RefreshCw className={identitySyncing ? "spin" : undefined} size={16} />{t("systemSyncNow")}</button> : null} description={t("systemUserManagementDescription")} title={t("systemUserManagementTitle")} />
+      {identitySyncNotice ? <FeedbackMessage tone={identitySyncNotice.tone}>{identitySyncNotice.text}</FeedbackMessage> : null}
       <div className="system-toolbar"><label><Search size={16} /><input aria-label={t("systemSearchUsers")} maxLength={100} onChange={(event) => { setUserQuery(event.target.value); setUserPage(1); }} placeholder={t("systemSearchUsersPlaceholder")} value={userQuery} /></label><DropdownSelect aria-label={t("systemFilterIdentitySource")} onChange={(event) => { setUserSourceFilter(event.target.value); setUserPage(1); }} value={userSourceFilter}><option value="all">{t("systemAllIdentitySources")}</option>{Array.from(new Set(["ldap", "ad", "local", ...liveUsers.map(user => user.source), ...(userSourceFilter === "all" ? [] : [userSourceFilter])])).map((source) => <option key={source} value={source}>{identitySourceLabel(source, t)}</option>)}</DropdownSelect><span>{format("systemUserCount", { filtered: sectionReads.users?.received ? formatCount(filteredUsers.length, locale) : t("systemReadCountUnknown"), total: sectionReads.users?.received ? formatCount(userTotal, locale) : t("systemReadCountUnknown") })}</span></div>
       {filteredUsers.length ? <DataTable rows={filteredUsers} rowKey={user => user.id} columns={[
         { key: "user", header: t("systemUser"), cell: user => <><strong>{userRowName(user)}</strong><small>{user.email}</small></> },

@@ -9,6 +9,7 @@ import { useFeedback } from "./FeedbackProvider";
 import { FeedbackMessage, feedbackIcons } from "./FeedbackMessage";
 import { getNotificationUnreadCount, listNotificationPage, markAllNotificationsRead, markNotificationRead, resolveNotification, type NotificationResponse } from "@/lib/api";
 import { useReadResource } from "@/lib/useReadResource";
+import { formatDateTime } from "@/lib/dateFormat";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 
@@ -133,12 +134,12 @@ function ScopedNotificationCenter() {
       {error ? <FeedbackMessage actions={<button type="button" className="text-link" disabled={busy || loading || tab === "recent"} onClick={() => { if (tab !== "recent") void load(tab); }}>{t("retry")}</button>}>{operationalErrorMessage(error, t, format)}</FeedbackMessage> : null}
       <div id={`${panelId}-items`} role="tabpanel" tabIndex={0} aria-labelledby={`${panelId}-tab-${tab}`} className="feedback-notification-list" aria-busy={loading}>
         {loading ? <p className="notification-state" role="status"><Loader2 size={16} className="spin" />{t("notificationLoading")}</p> : null}
-        {tab === "recent" ? recent.map(item => <article className="feedback-notification-row" key={JSON.stringify([item.scope, item.id])}><FeedbackMessage announce={false} tone={item.tone} title={format(item.title, item.params ?? {})}>{item.reason ? format(item.reason, item.params ?? {}) : null}</FeedbackMessage><time>{new Date(item.createdAt).toLocaleString(locale)}</time></article>) : items.map(item => {
+        {tab === "recent" ? recent.map(item => <article className="feedback-notification-row" key={JSON.stringify([item.scope, item.id])}><FeedbackMessage announce={false} tone={item.tone} title={format(item.title, item.params ?? {})}>{item.reason ? format(item.reason, item.params ?? {}) : null}</FeedbackMessage><time>{formatDateTime(new Date(item.createdAt).toISOString(), locale)}</time></article>) : items.map(item => {
           const keys = copies[item.notification_type], tone = item.severity === "critical" || item.severity === "error" ? "error" : item.severity === "warning" ? "warning" : "info", Icon = feedbackIcons[tone];
           const version = typeof item.action_payload.document_version_id === "string" && /^[0-9a-f-]{36}$/i.test(item.action_payload.document_version_id) ? item.action_payload.document_version_id.slice(0, 8) : "—";
           return <article data-notification-id={item.id} className={`feedback-notification-row feedback-${tone}${item.is_read ? "" : " unread"}`} key={item.id}>
             <span className="feedback-notification-icon" aria-hidden="true"><Icon size={16} /></span><div className="feedback-notification-copy"><strong>{item.severity === "critical" ? `${t("feedbackCritical")} · ` : ""}{keys ? t(keys[0]) : t("notificationGenericTitle")}</strong><p>{keys ? format(keys[1], { version }) : t("notificationGenericMessage")}</p>
-              <div className="feedback-notification-meta"><time dateTime={item.created_at}>{new Date(item.created_at).toLocaleString(locale)}</time><span>{t(item.is_read ? "notificationRead" : "notificationUnreadState")}</span><span>{t(item.resolved_at ? "notificationResolved" : "notificationPending")}</span></div>
+              <div className="feedback-notification-meta"><time dateTime={item.created_at}>{formatDateTime(item.created_at, locale)}</time><span>{t(item.is_read ? "notificationRead" : "notificationUnreadState")}</span><span>{t(item.resolved_at ? "notificationResolved" : "notificationPending")}</span></div>
               <div className="feedback-notification-actions"><Link href={destination(item)} onClick={() => setOpen(false)}><ExternalLink size={14} />{t("notificationOpen")}</Link>{!item.is_read ? <button disabled={busy} type="button" onClick={() => void command(item)}>{t("notificationMarkRead")}</button> : null}{!item.resolved_at && item.can_resolve_manual === true ? <button disabled={busy} type="button" onClick={() => void command(item, true)}>{t("notificationResolve")}</button> : null}</div>
               {!item.resolved_at && item.can_resolve_manual !== true ? <small>{t("notificationBusinessActionRequired")}</small> : null}
             </div>

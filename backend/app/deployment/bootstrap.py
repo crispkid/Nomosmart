@@ -12,7 +12,6 @@ import time
 from dataclasses import asdict, dataclass
 from typing import Callable, Literal
 
-import httpx
 from neo4j.exceptions import AuthError
 from pydantic import Field, SecretStr, model_validator
 from sqlalchemy import create_engine, select, text
@@ -21,6 +20,7 @@ from app.core.config import Settings, create_neo4j_driver
 from app.core.errors import AppError
 from app.core.readiness_diagnostics import ReadinessDiagnostics, run_check
 from app.deployment.migration_gate import MigrationGateError, migration_connection, migration_target_detail
+from app.integrations import opensearch_client
 from app.integrations.health import PROBE_TIMEOUT_SECONDS, DependencyStatus, probe_engine
 from app.integrations.redis_ha import redis_client
 from app.integrations.s3_storage import S3ObjectStorage
@@ -302,11 +302,10 @@ def _s3_check(settings: Settings, *, ensure: bool, timeout: float = 15) -> Boots
 
 def _opensearch_check(settings: Settings) -> BootstrapCheck:
     try:
-        response = httpx.get(
+        response = opensearch_client.client(settings).get(
             f"{settings.opensearch_url.rstrip('/')}/_cluster/health",
-            auth=(settings.opensearch_username.get_secret_value(), settings.opensearch_password.get_secret_value()),
+            auth=opensearch_client.service_auth(settings),
             timeout=5,
-            verify=settings.opensearch_httpx_verify,
         )
         response.raise_for_status()
         payload = response.json()
@@ -340,20 +339,20 @@ def _ensure_opensearch_service_identity(settings: DeploymentBootstrapSettings) -
         "tenant_permissions": [],
     }
     try:
-        with httpx.Client(timeout=10, verify=settings.opensearch_httpx_verify) as client:
-            for path, payload in (
-                (f"/_plugins/_security/api/roles/{role}", role_payload),
-                (
-                    f"/_plugins/_security/api/internalusers/{username}",
-                    {"password": password, "backend_roles": [role], "attributes": {}},
-                ),
-                (
-                    f"/_plugins/_security/api/rolesmapping/{role}",
-                    {"backend_roles": [role], "hosts": [], "users": [username]},
-                ),
-            ):
-                response = client.put(f"{base_url}{path}", auth=admin_auth, json=payload)
-                response.raise_for_status()
+        client = opensearch_client.client(settings)
+        for path, payload in (
+            (f"/_plugins/_security/api/roles/{role}", role_payload),
+            (
+                f"/_plugins/_security/api/internalusers/{username}",
+                {"password": password, "backend_roles": [role], "attributes": {}},
+            ),
+            (
+                f"/_plugins/_security/api/rolesmapping/{role}",
+                {"backend_roles": [role], "hosts": [], "users": [username]},
+            ),
+        ):
+            response = client.put(f"{base_url}{path}", auth=admin_auth, json=payload, timeout=10)
+            response.raise_for_status()
     except Exception as exc:
         raise BootstrapFailure("opensearch_service_identity_failed") from exc
     return BootstrapCheck("opensearch_identity", "service_identity_ready")
@@ -495,7 +494,7 @@ def finalize_deployment(settings: DeploymentBootstrapSettings) -> list[Bootstrap
 def _protocol_authentication_check(settings: Settings, *, ensure: bool = False) -> BootstrapCheck:
     from app.deployment.protocol_status import configuration_status
     from app.db.session import get_session_factory
-    from app.security.auth_configuration import ProtocolConfiguration, current_setting
+    from app.security.auth_configuration import ProtocolConfiguration
     try:
         try:
             mode = configuration_status(settings)
@@ -517,7 +516,7 @@ def _protocol_authentication_check(settings: Settings, *, ensure: bool = False) 
 
 def _protocol_onboarding_check(settings: Settings) -> BootstrapCheck:
     from app.db.session import get_session_factory
-    from app.db.models import AuditLog, IdentitySetting
+    from app.db.models import AuditLog
     try:
         with get_session_factory()() as session:
             done = session.scalar(select(AuditLog.id).where(AuditLog.action == "auth.onboarding.completed", AuditLog.result == "success"))

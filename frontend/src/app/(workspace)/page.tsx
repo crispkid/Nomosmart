@@ -7,7 +7,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { ArrowRight, CheckCircle2, Clock3, FolderOpen, Inbox, RotateCcw } from "lucide-react";
 import { useAuth } from "@/components/AuthProvider";
 import { AppShell, Panel, StatCard, StatusBadge } from "@/components/AppShell";
-import { getApprovalSummary, getReportSummary, listPendingApprovals } from "@/lib/api";
+import { getReportSummary, listPendingApprovals } from "@/lib/api";
+import { readApprovalSummary } from "@/lib/approvalSummaryRead";
 import { localCalendarDayKey, readHomeProjectMetrics } from "@/lib/homeMetrics";
 import { useI18n } from "@/lib/i18nClient";
 import { projectColorClass } from "@/lib/projectColor";
@@ -27,7 +28,7 @@ export default function HomePage() {
   // The report summary needs the Reports menu permission; without it the report tiles are not shown
   // and the summary is not requested (CHG-495 M07).
   const canReadReports = can("Menu", "Reports", "view");
-  const readSummary = useCallback(() => getApprovalSummary(apiFetch), [apiFetch]);
+  const readSummary = useCallback((signal: AbortSignal) => readApprovalSummary(apiFetch, signal), [apiFetch]);
   const readApprovals = useCallback(() => listPendingApprovals(apiFetch), [apiFetch]);
   const readReturned = useCallback((signal: AbortSignal) => readOpenReturnedSubmissions(apiFetch, returnedLimit, signal), [apiFetch]);
   const readReport = useCallback(() => getReportSummary(apiFetch, { topic: "system_overview" }), [apiFetch]);

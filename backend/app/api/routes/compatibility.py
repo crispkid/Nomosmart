@@ -6,13 +6,14 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Header, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project, require_project_owner as _require_project_owner, resolve_project_model as _resolve_model
 from app.api.schemas import EmbeddingRebuildConsent, PipelineExecutionSummary
 from app.domain.document_execution import execution_projection
-from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
+from app.core.cursor import cursor_filter_hash
+from app.core.keyset import time_id_page
 from app.core.errors import AppError
 from app.db.models import (
     AIModel,
@@ -235,32 +236,18 @@ def list_pipeline_runs(
     statement = select(PipelineRun).where(PipelineRun.project_id.in_(visible))
     if status:
         statement = statement.where(PipelineRun.status == status)
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace="pipeline-runs", value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current pipeline filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["created_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                PipelineRun.created_at < cursor_time,
-                (PipelineRun.created_at == cursor_time) & (PipelineRun.id < cursor_id),
-            )
-        )
-    rows = list(session.scalars(statement.order_by(PipelineRun.created_at.desc(), PipelineRun.id.desc()).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="pipeline-runs",
-            payload={"filter": filter_hash, "created_at": last.created_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="pipeline-runs",
+        cursor=cursor,
+        limit=limit,
+        time_column=PipelineRun.created_at,
+        id_column=PipelineRun.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current pipeline filters',
+    )
     return PipelineRunPage(items=[_pipeline_response(row) for row in rows], next_cursor=next_cursor, has_more=has_more)
 
 
@@ -379,32 +366,18 @@ def list_graph_sync_jobs(
     statement = select(GraphSyncJob).where(GraphSyncJob.project_id.in_(visible))
     if status:
         statement = statement.where(GraphSyncJob.status == status)
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace="graph-sync-jobs", value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current graph sync filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["created_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                GraphSyncJob.created_at < cursor_time,
-                (GraphSyncJob.created_at == cursor_time) & (GraphSyncJob.id < cursor_id),
-            )
-        )
-    rows = list(session.scalars(statement.order_by(GraphSyncJob.created_at.desc(), GraphSyncJob.id.desc()).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="graph-sync-jobs",
-            payload={"filter": filter_hash, "created_at": last.created_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="graph-sync-jobs",
+        cursor=cursor,
+        limit=limit,
+        time_column=GraphSyncJob.created_at,
+        id_column=GraphSyncJob.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current graph sync filters',
+    )
     return GraphSyncJobPage(
         items=[GraphSyncJobResponse.model_validate(row, from_attributes=True) for row in rows],
         next_cursor=next_cursor,
@@ -442,32 +415,18 @@ def list_audit_logs(
         statement = statement.where(AuditLog.result == result)
     if actor_user_id:
         statement = statement.where(AuditLog.actor_user_id == actor_user_id)
-    if cursor:
-        payload = decode_cursor(request.app.state.settings, namespace="audit-logs", value=cursor)
-        if payload.get("filter") != filter_hash:
-            raise AppError("cursor_scope_mismatch", "Cursor does not match the current audit filters", status_code=422)
-        try:
-            cursor_time = datetime.fromisoformat(str(payload["created_at"]))
-            cursor_id = UUID(str(payload["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                AuditLog.created_at < cursor_time,
-                (AuditLog.created_at == cursor_time) & (AuditLog.id < cursor_id),
-            )
-        )
-    rows = list(session.scalars(statement.order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(limit + 1)))
-    has_more = len(rows) > limit
-    rows = rows[:limit]
-    next_cursor = None
-    if has_more and rows:
-        last = rows[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="audit-logs",
-            payload={"filter": filter_hash, "created_at": last.created_at.isoformat(), "id": str(last.id)},
-        )
+    rows, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="audit-logs",
+        cursor=cursor,
+        limit=limit,
+        time_column=AuditLog.created_at,
+        id_column=AuditLog.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the current audit filters',
+    )
     return AuditLogPage(
         items=[
             AuditLogResponse(

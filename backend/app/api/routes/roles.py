@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.schemas import PermissionMatrixResponse, PermissionMatrixUpdate, PermissionValue, RoleCreate, RoleExternalGroupMappingResponse, RoleExternalGroupMappingUpdate, RoleResponse, RoleUpdate, RoleUserResponse, RoleUsersResponse, RoleUsersUpdate
 from app.core.errors import AppError
+from app.core.sql_like import contains_pattern
 from app.db.models import ExternalGroup, ExternalGroupRoleMapping, Role, RolePermission, RoleUser, User
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
@@ -63,8 +64,8 @@ def list_roles(
     require_system_permission(context.grants, SYSTEM_PEOPLE, PermissionAction.VIEW)
     statement = select(Role).where(Role.deleted_at.is_(None))
     if q and q.strip():
-        value = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        statement = statement.where(or_(Role.name.ilike(f"%{value}%", escape="\\"), Role.description.ilike(f"%{value}%", escape="\\")))
+        pattern = contains_pattern(q.strip())
+        statement = statement.where(or_(Role.name.ilike(pattern, escape="\\"), Role.description.ilike(pattern, escape="\\")))
     if is_active is not None:
         statement = statement.where(Role.is_active.is_(is_active))
     response.headers["X-Total-Count"] = str(session.scalar(select(func.count()).select_from(statement.subquery())) or 0)

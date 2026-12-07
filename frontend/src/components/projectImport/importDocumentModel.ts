@@ -5,13 +5,40 @@ import { ocrFailureKey } from "@/lib/ocrPresentation";
 import { type CreatedKnowledgeDocument, type SourceState } from "@/components/KnowledgeSourceModals";
 import { pipelineTimeFields } from "@/lib/pipelineElapsed";
 import { type ApiError, type DataSourceCreateResponse, type DataSyncRunResponse, type DocumentSummary, type PipelineRunDetail } from "@/lib/api";
-import { formatShortDateTime } from "@/lib/dateFormat";
+import { formatDateMinute, formatShortDateTime } from "@/lib/dateFormat";
+import { formatList } from "@/lib/listFormat";
 import { type TranslationKey } from "@/lib/i18nClient";
 import { pipelineStepLabel } from "@/lib/pipelineSteps";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { extractionOutcome, versionPipelineState, type ExtractionOutcome } from "@/lib/reviewPresentation";
 
 export type Translate = (key: TranslationKey) => string;
+export type Format = (key: TranslationKey, params: Record<string, string | number>) => string;
+
+/**
+ * TEXT538-002 (E49): `sourceType` holds a code — `file_upload`, `service`, `reference` or the Backend's own
+ * source type — never display text; `sourceTypeLabel` gives the localized label.
+ */
+export const FILE_UPLOAD_SOURCE = "file_upload";
+const SERVICE_SOURCE = "service";
+const REFERENCE_SOURCE = "reference";
+
+export function sourceTypeLabel(document: Pick<DocumentItem, "sourceType" | "serviceSource">, t: Translate, format: Format) {
+  if (document.sourceType === FILE_UPLOAD_SOURCE) return t("projectImportSourceFileUpload");
+  if (document.sourceType === SERVICE_SOURCE) return format("projectImportSourceService", { type: document.serviceSource?.serviceType ?? "" });
+  if (document.sourceType === REFERENCE_SOURCE) return t("projectImportReferenceOtherProject");
+  return document.sourceType;
+}
+
+/** TEXT538-001 (E48): API timestamps (UTC ISO) are shown in the user's time zone and locale, with the date. */
+export function displayDateTime(value: string | null | undefined, locale: "en" | "zh") {
+  return value && /^\d{4}-\d{2}-\d{2}T/.test(value) ? formatDateMinute(value, locale, value) : value ?? "";
+}
+
+/** TEXT538-002 (E49): names listed in running text use the locale's separator. */
+export function joinDisplayList(items: readonly string[], locale: "en" | "zh") {
+  return formatList(items, locale);
+}
 
 export function normalizeVersion(version: string) {
   const match = version.match(/^v?(\d+)(?:\.(\d+))?$/i);
@@ -280,7 +307,7 @@ export function liveDocumentFromSummary(document: DocumentSummary, t: Translate,
     latestActiveVersion: document.reference_source.latest_active_version ?? document.reference_source.snapshot_version,
     hasAccess: document.reference_source.has_access,
     status: document.reference_source.status,
-    detectedAt: document.reference_source.detected_at ? document.reference_source.detected_at.slice(0, 16).replace("T", " ") : "",
+    detectedAt: document.reference_source.detected_at ?? "",
     pendingEventCount: document.reference_source.pending_event_count
   } : undefined;
   return {
@@ -297,7 +324,7 @@ export function liveDocumentFromSummary(document: DocumentSummary, t: Translate,
     extractionSuccessful: outcome === "complete",
     extractionOutcome: outcome,
     hasActiveVersion,
-    sourceType: serviceSource ? `${serviceSource.serviceType} service` : referenceSource ? t("projectImportReferenceOtherProject") : document.source_type === "file_upload" ? "File upload" : document.source_type,
+    sourceType: serviceSource ? SERVICE_SOURCE : referenceSource ? REFERENCE_SOURCE : document.source_type,
     sourceState: serviceSource && !hasFormalPipelineState ? "ready_for_extraction" : hasFormalPipelineState ? "pipeline" : "ready_for_extraction",
     dataSourceId: document.service_source?.data_source_id,
     serviceSource,
@@ -306,12 +333,66 @@ export function liveDocumentFromSummary(document: DocumentSummary, t: Translate,
     chunks: version?.active_chunk_count ?? null,
     chunkCountRunId: version?.status === "submission_ready" && pipeline?.status === "submission_ready"
       && typeof version.active_chunk_count === "number" ? pipeline.id ?? undefined : undefined,
-    updatedAt: document.updated_at.slice(0, 16).replace("T", " "),
+    updatedAt: document.updated_at,
     impactedProjects: [],
-    versions: versionRows.map((item) => ({ id: item.id, label: item.version_label, status: item.status, createdAt: item.created_at.slice(0, 16).replace("T", " "), author: item.created_by_name || t("documentMetadataUnknown"), lockVersion: item.lock_version })),
+    versions: versionRows.map((item) => ({ id: item.id, label: item.version_label, status: item.status, createdAt: item.created_at, author: item.created_by_name || t("documentMetadataUnknown"), lockVersion: item.lock_version })),
     pipeline: pipeline || detail
       ? { id: pipelineId, ...pipelineTimeFields(detail ?? pipeline ?? undefined), execution: detail?.execution ?? pipeline?.execution, status: pipelineStatus, progress: pipelineStatus === "published_active" ? 100 : pipelineProgress, currentStep: pipelineCurrentStep ? pipelineStepLabel(pipelineCurrentStep, t) : publishStageCurrentStep(pipelineStatus, t), waitingRole: publishStageWaitingRole(pipelineStatus, t), waitingStation: version?.status === "awaiting_confirmation" ? stationOfStep(detail?.current_step_name ?? pipeline?.current_step_name) : null, elapsed: "", eta: pipelineEtaForStatus(pipelineStatus, t), error: pipelineError, steps: pipelineSteps(detail, t) }
       : { status: "running", progress: 0, currentStep: t("projectImportWaitingManualExtraction"), waitingRole: "", elapsed: "", eta: "", error: "" }
+  };
+}
+
+// IMPORTPERF538-001 (F3): run statuses whose steps no longer change. Their step details load when the
+// user opens the step list; running, failed or unknown runs are read with the list as before.
+const SETTLED_PIPELINE_STATUSES = new Set(["completed", "submission_ready", "waiting_action", "cancelled", "review_rejected", "skipped"]);
+const SETTLED_EXECUTION_PHASES = new Set(["completed", "failed", "cancelled", "recovery_required"]);
+
+export function needsPipelineDetailUpfront(document: DocumentSummary) {
+  const pipeline = document.latest_pipeline;
+  if (!pipeline?.id || !document.latest_version?.id) return false;
+  if (pipeline.execution && !SETTLED_EXECUTION_PHASES.has(pipeline.execution.phase)) return true;
+  return !SETTLED_PIPELINE_STATUSES.has(pipeline.status);
+}
+
+/** A document whose run has steps that were not loaded with the list (see `needsPipelineDetailUpfront`). */
+export function pipelineStepsDeferred(document: DocumentItem) {
+  return Boolean(document.isLive && document.latestVersionId && document.pipeline.id && getSourceState(document) === "pipeline"
+    && document.pipeline.steps === undefined);
+}
+
+/**
+ * Adds the step list of a run read on demand. Only the steps and what they decide (extraction outcome,
+ * execution) change; the card's status, progress and texts stay as listed. Another run or version is ignored.
+ */
+export function withPipelineSteps(document: DocumentItem, detail: PipelineRunDetail, projectId: string, t: Translate): DocumentItem {
+  if (detail.project_id !== projectId || detail.document_id !== document.id
+    || detail.document_version_id !== document.latestVersionId || detail.id !== document.pipeline.id) return document;
+  const steps = pipelineSteps(detail, t);
+  const outcome = extractionOutcome({ versionStatus: document.versionStatus, pipelineStatus: detail.status,
+    currentStep: detail.current_step_name, steps });
+  return { ...document, extractionSuccessful: outcome === "complete", extractionOutcome: outcome,
+    pipeline: { ...document.pipeline, execution: detail.execution ?? document.pipeline.execution, steps } };
+}
+
+/**
+ * IMPORTPERF538-001 (O11): after a language switch the listed documents are re-worded in place (no new
+ * read). `localizeKnown` maps a known message of either language to the active one, or returns null.
+ */
+export function relocalizeDocument(document: DocumentItem, localizeKnown: (message: string) => string | null): DocumentItem {
+  const relocalize = (value: string) => value ? localizeKnown(value) ?? value : value;
+  const pipeline = document.pipeline;
+  return {
+    ...document,
+    owner: relocalize(document.owner),
+    versions: document.versions.map((version) => ({ ...version, author: relocalize(version.author) })),
+    pipeline: {
+      ...pipeline,
+      currentStep: relocalize(pipeline.currentStep),
+      eta: relocalize(pipeline.eta),
+      waitingRole: relocalize(pipeline.waitingRole),
+      error: relocalize(pipeline.error),
+      steps: pipeline.steps?.map((step) => step.error ? { ...step, error: relocalize(step.error) } : step),
+    },
   };
 }
 
@@ -322,7 +403,7 @@ export function serviceDocumentFromResponse(response: DataSourceCreateResponse, 
   return {
     ...document,
     dataSourceId: response.data_source.id,
-    sourceType: `${serviceType} service`,
+    sourceType: SERVICE_SOURCE,
     sourceState: response.sync_run.status === "queued" ? "syncing" : response.sync_run.status === "failed" ? "sync_failed" : "ready_for_extraction",
     serviceSource: {
       serviceType,
@@ -349,7 +430,7 @@ export function getSourceState(document: DocumentItem): SourceState {
 }
 
 export function isServiceDocument(document: DocumentItem) {
-  return Boolean(document.dataSourceId || document.serviceSource || document.sourceType.toLowerCase().includes("service"));
+  return Boolean(document.dataSourceId || document.serviceSource || document.sourceType === SERVICE_SOURCE || document.sourceType.toLowerCase().includes("service"));
 }
 
 export function formatSyncDate(value: string | null | undefined, locale: "en" | "zh") {
@@ -383,12 +464,12 @@ export function documentStatusLabel(status: string, t: Translate) {
 }
 
 /** Project import document list search and sort (OPT424-038). */
-export function filterAndSortDocuments(allDocuments: DocumentItem[], documentQuery: string, sortBy: string) {
+export function filterAndSortDocuments(allDocuments: DocumentItem[], documentQuery: string, sortBy: string, sourceLabel: (document: DocumentItem) => string = (document) => document.sourceType) {
     const query = documentQuery.trim().toLowerCase();
     const filtered = allDocuments.filter((document) => {
       const haystack = [
         document.title,
-        document.sourceType,
+        sourceLabel(document),
         document.owner,
         document.documentStatus,
         document.versionStatus,
@@ -402,6 +483,7 @@ export function filterAndSortDocuments(allDocuments: DocumentItem[], documentQue
       if (sortBy === "name") return a.title.localeCompare(b.title, "zh-Hant");
       if (sortBy === "status") return a.documentStatus.localeCompare(b.documentStatus, "zh-Hant");
       if (sortBy === "progress") return b.pipeline.progress - a.pipeline.progress;
-      return b.updatedAt.localeCompare(a.updatedAt);
+      const newer = Date.parse(b.updatedAt), older = Date.parse(a.updatedAt);
+      return Number.isNaN(newer) || Number.isNaN(older) ? b.updatedAt.localeCompare(a.updatedAt) : newer - older;
     });
 }

@@ -26,7 +26,8 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.db.models import AIModel, AIModelUsageEvent, Chunk, ChunkTag, Document, DocumentVersion, DocumentVersionTag, EmbeddingProfile, OutboxEvent, PipelineRun, PipelineRunStep, Project, Tag
 from app.domain.ai_provider import AIProviderResult, generate_knowledge_tags
-from app.domain.document_layout import build_document_layout, renderable_source_anchors
+from app.domain.document_layout import RenderableAnchorIndex, build_document_layout
+from app.integrations import opensearch_client
 from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_retry, retry_policy_for
 from app.domain.embeddings import (
     _embedding_auth_headers,
@@ -41,7 +42,7 @@ from app.domain.embeddings import (
     resolve_index_retrieval_text,
 )
 from app.domain.model_usage import record_model_usage, record_model_usage_events
-from app.domain.markdown_structure import MarkdownStructureParser, mark_repeated_boilerplate, repeated_page_boilerplate
+from app.domain.markdown_structure import DocumentStructure, MarkdownStructureParser, mark_repeated_boilerplate, repeated_page_boilerplate
 from app.domain.uploads import require_extractable_source, is_http_data_strategy
 from app.domain.ocr_native import NativePDFOCRAdapter
 from app.domain.retrieval_text import NORMALIZER_VERSION, RetrievalTextNormalizer, provisional_retrieval_hash
@@ -235,14 +236,12 @@ class LiveOpenSearchStagingIndexAdapter:
             raise AppError("opensearch_staging_not_configured", "OpenSearch staging live write is not configured", status_code=503)
         index = self.index_override or staging_index_name(self.settings.opensearch_index_prefix, project_id, version_id)
         base = self.settings.opensearch_url.rstrip("/")
-        context = self.settings.opensearch_ssl_context
-        self._request("DELETE", f"{base}/{index}", b"", context=context, content_type="application/json", allow_missing=True)
+        self.request("DELETE", f"{base}/{index}", allow_missing=True)
 
     def _write_live(self, index: str, project: Project, document: Document, version: DocumentVersion, chunks: list[Chunk], vectors: list[list[float]], profile: EmbeddingProfile) -> None:
         _validate_staging_inputs(chunks, vectors, profile)
         base = self.settings.opensearch_url.rstrip("/")
-        context = self.settings.opensearch_ssl_context
-        self._ensure_index(base, index, profile, context)
+        self._ensure_index(base, index, profile)
         entries: list[tuple[str, str]] = []
         document_ids: list[str] = []
         for chunk, vector in zip(chunks, vectors, strict=True):
@@ -251,44 +250,33 @@ class LiveOpenSearchStagingIndexAdapter:
             entries.append((json.dumps({"index": {"_index": index, "_id": doc_id}}, ensure_ascii=False),
                             json.dumps(_staging_chunk_document(project, document, version, chunk, vector, profile), ensure_ascii=False)))
         for body, batch_ids in bulk_batches(entries, document_ids):
-            payload = self._request("POST", f"{base}/_bulk?refresh=wait_for", body, context=context,
-                                    content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
+            payload = self.request("POST", f"{base}/_bulk?refresh=wait_for", body,
+                                   content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
             validate_staging_bulk_result(payload, index=index, document_ids=batch_ids)
 
-    def _request(self, method: str, url: str, body: bytes, *, context: ssl.SSLContext | None, content_type: str,
-                 allow_missing: bool = False, read_json: bool = False, timeout: float = 5) -> object:
-        request = urllib.request.Request(url, data=body, method=method, headers={"content-type": content_type})
-        username = self.settings.opensearch_username.get_secret_value()
-        password = self.settings.opensearch_password.get_secret_value()
-        if username or password:
-            token = b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
-            request.add_header("authorization", f"Basic {token}")
-        try:
-            with urllib.request.urlopen(request, timeout=timeout, context=context) as response:  # noqa: S310 - Development endpoint is operator configured
-                if response.status >= 400:
-                    raise AppError("opensearch_staging_write_failed", "OpenSearch staging write failed", status_code=502)
-                if read_json:
-                    try:
-                        return json.loads(response.read().decode("utf-8"))
-                    except (ValueError, UnicodeError) as exc:
-                        raise AppError("opensearch_staging_write_failed", "OpenSearch staging write failed", status_code=502) from exc
-        except urllib.error.HTTPError as exc:
-            if allow_missing and exc.code == 404:
-                return
-            raise AppError("opensearch_staging_write_failed", "OpenSearch staging write failed", status_code=502) from exc
-        except OSError as exc:
-            raise AppError("opensearch_staging_unavailable", "OpenSearch staging endpoint is unavailable", status_code=503) from exc
+    def request(self, method: str, url: str, body: bytes = b"", *, content_type: str = "application/json",
+                allow_missing: bool = False, read_json: bool = False, timeout: float = 5) -> object:
+        """One staging request through the shared OpenSearch client, with the staging error codes."""
+        return opensearch_client.request(self.settings, method, url, body, errors=opensearch_client.STAGING_ERRORS,
+                                         content_type=content_type, allow_missing=allow_missing, read_json=read_json,
+                                         timeout=timeout)
 
-    def _ensure_index(self, base: str, index: str, profile: EmbeddingProfile, context: ssl.SSLContext | None) -> None:
+    def _request(self, method: str, url: str, body: bytes, *, context: ssl.SSLContext | None = None, content_type: str,
+                 allow_missing: bool = False, read_json: bool = False, timeout: float = 5) -> object:
+        """Former entry point kept for its test callers; `context` is ignored (the shared client owns TLS)."""
+        return self.request(method, url, body, content_type=content_type, allow_missing=allow_missing,
+                            read_json=read_json, timeout=timeout)
+
+    def _ensure_index(self, base: str, index: str, profile: EmbeddingProfile) -> None:
         mapping = _vector_index_mapping(profile)
         if self.ownership is not None:
             from app.domain.index_residue import OWNER_META
             mapping["mappings"]["_meta"] = {OWNER_META: self.ownership}
         try:
-            self._request("PUT", f"{base}/{index}", json.dumps(mapping).encode("utf-8"), context=context, content_type="application/json")
+            self.request("PUT", f"{base}/{index}", json.dumps(mapping).encode("utf-8"))
         except AppError:
-            self._request("PUT", f"{base}/{index}/_mapping", json.dumps(mapping["mappings"]).encode("utf-8"), context=context, content_type="application/json")
-        self._verify_vector_mapping(base, index, profile, context)
+            self.request("PUT", f"{base}/{index}/_mapping", json.dumps(mapping["mappings"]).encode("utf-8"))
+        self._verify_vector_mapping(base, index, profile)
 
     def verify_existing_chunks(self, *, project: Project, document: Document, version: DocumentVersion,
                                chunks: list[Chunk], vectors: list[list[float]], profile: EmbeddingProfile) -> None:
@@ -311,13 +299,12 @@ class LiveOpenSearchStagingIndexAdapter:
         _validate_staging_inputs(chunks, vectors, profile)
         base = self.settings.opensearch_url.rstrip("/")
         index = self.index_override or bound_staging_index(self.settings.opensearch_index_prefix, project.id, version)
-        context = self.settings.opensearch_ssl_context
-        self._verify_vector_mapping(base, index, profile, context)
+        self._verify_vector_mapping(base, index, profile)
 
         def read(path: str, payload: dict) -> dict:
-            request = self._request_with_auth("POST", f"{base}/{index}/{path}", json.dumps(payload).encode(), context=context, content_type="application/json")
             try:
-                with urllib.request.urlopen(request, timeout=5, context=context) as response:
+                with opensearch_client.open_request(self.settings, "POST", f"{base}/{index}/{path}",
+                                                    json.dumps(payload).encode(), timeout=5) as response:
                     result = json.loads(response.read().decode("utf-8"))
                 if not isinstance(result, dict):
                     raise ValueError("invalid_index_evidence")
@@ -355,10 +342,9 @@ class LiveOpenSearchStagingIndexAdapter:
                               "content" if {"retrieval_text", "embedding_content_hash"}.intersection(mismatched) else "identity")
                     raise StagingEvidenceError(reason, "Staging content or vector identity is inconsistent")
 
-    def _verify_vector_mapping(self, base: str, index: str, profile: EmbeddingProfile, context: ssl.SSLContext | None) -> None:
-        request = self._request_with_auth("GET", f"{base}/{index}/_mapping", b"", context=context, content_type="application/json")
+    def _verify_vector_mapping(self, base: str, index: str, profile: EmbeddingProfile) -> None:
         try:
-            with urllib.request.urlopen(request, timeout=5, context=context) as response:  # noqa: S310 - Development endpoint is operator configured
+            with opensearch_client.open_request(self.settings, "GET", f"{base}/{index}/_mapping", timeout=5) as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except (OSError, ValueError) as exc:
             reason = "transport" if isinstance(exc, OSError) else "invalid_response"
@@ -1240,12 +1226,16 @@ def _create_structure_chunks(
     version: DocumentVersion,
     markdown_source: str,
     *, replace_existing: bool = True, persist_status: str = "active", identity_namespace: UUID | None = None,
+    parsed: DocumentStructure | None = None,
 ) -> list[Chunk]:
+    """`parsed`: the caller's own parse of `markdown_source` without page ranges, reused when the version has none."""
     processing_started = perf_counter()
-    parser = MarkdownStructureParser()
     config = _structure_chunking_config(settings, version)
     page_ranges = _valid_page_ranges((version.chunk_strategy or {}).get("page_ranges"), markdown_source)
-    structure = _apply_header_footer_policy(parser.parse(markdown_source, page_ranges=page_ranges), page_ranges=page_ranges, config=config)
+    parser = MarkdownStructureParser()
+    if parsed is None or page_ranges or parsed.raw_markdown != markdown_source:
+        parsed = parser.parse(markdown_source, page_ranges=page_ranges)
+    structure = _apply_header_footer_policy(parsed, page_ranges=page_ranges, config=config)
     if not structure.nodes:
         raise AppError("markdown_structure_empty", "Canonical Markdown does not contain retrievable content", status_code=422)
     from app.domain.embedding_capacity import resolve_input_contract, chunking_error, CHUNKING_ERROR_CODES
@@ -1277,6 +1267,7 @@ def _create_structure_chunks(
         structure_metadata = {**structure_metadata, "warnings": warnings, "warning_count": len(warnings)}
     now = datetime.now(UTC)
     chunks: list[Chunk] = []
+    anchor_index = RenderableAnchorIndex(structure)
     for draft in drafts:
         retrieval_text = normalizer.normalize(draft, document_title=document.title)
         if not retrieval_text:
@@ -1294,8 +1285,7 @@ def _create_structure_chunks(
             "next_chunk_id": str(draft.next_chunk_id) if draft.next_chunk_id else None,
             "embedding_input_contract": contract.snapshot(),
         }
-        source_anchor_ranges = renderable_source_anchors(
-            structure,
+        source_anchor_ranges = anchor_index.anchors(
             start_offset=draft.start_offset,
             end_offset=draft.end_offset,
         )

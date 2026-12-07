@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
-from sqlalchemy import delete, func, or_, select, update
+from sqlalchemy import and_, delete, func, or_, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -61,11 +61,11 @@ def completed_version_clause():
 
 
 def archive_impact(session: Session, project: Project) -> dict[str, int | str | UUID]:
-    completed = list(session.scalars(select(DocumentVersion).where(DocumentVersion.project_id == project.id, *completed_version_clause())))
+    # ARCHIVE538-001: only the target project's versions are loaded; completed versions only by document id.
+    completed = list(session.scalars(select(DocumentVersion.document_id).where(DocumentVersion.project_id == project.id, *completed_version_clause())))
     unfinished = _unfinished_versions(session, project.id)
     unfinished_ids = [version.id for version in unfinished]
-    retained = _retained_versions(session, unfinished)
-    completed_document_ids = {version.document_id for version in completed}
+    completed_document_ids = set(completed)
     unfinished_document_ids = {version.document_id for version in unfinished}
     return {
         "project_id": project.id,
@@ -76,7 +76,7 @@ def archive_impact(session: Session, project: Project) -> dict[str, int | str | 
         "unfinished_version_count": len(unfinished),
         "unfinished_document_count": len(unfinished_document_ids),
         "deleted_document_count": len(unfinished_document_ids - completed_document_ids),
-        "unfinished_file_count": len(_object_references(session, unfinished) - _object_references(session, retained)),
+        "unfinished_file_count": len(_unfinished_object_targets(session, unfinished)),
         "unfinished_pipeline_count": len(_unfinished_pipeline_ids(session, project.id, unfinished_ids)),
         "unfinished_sync_count": len(_unfinished_sync_ids(session, project.id, unfinished_ids)),
         "unfinished_validation_count": len(_unfinished_validation_ids(session, project.id, unfinished_ids)),
@@ -251,12 +251,11 @@ def execute_project_archive_cleanup(session: Session, *, settings: Settings, run
     session.commit()
 
     unfinished_versions = _unfinished_versions(session, project.id)
-    retained_versions = _retained_versions(session, unfinished_versions)
     try:
         _assert_archive_cleanup_safe(session, project.id, unfinished_versions, cleanup_run_id=run_id)
-        deleted_s3 = _delete_unfinished_s3_objects(settings, session, unfinished_versions, retained_versions)
+        deleted_s3 = _delete_unfinished_s3_objects(settings, session, unfinished_versions)
         _renew_archive_lease(session, run_id, token)
-        deleted_search = _delete_unfinished_search_artifacts(settings, unfinished_versions, retained_versions)
+        deleted_search = _delete_unfinished_search_artifacts(settings, unfinished_versions, session=session)
         _renew_archive_lease(session, run_id, token)
         deleted_graph = _delete_unfinished_graph_artifacts(settings, unfinished_versions)
         _renew_archive_lease(session, run_id, token)
@@ -318,14 +317,6 @@ def recover_stale_project_archive_runs(session: Session) -> int:
     return len(stale_runs)
 
 
-def _retained_versions(session: Session, unfinished_versions: list[DocumentVersion]) -> list[DocumentVersion]:
-    unfinished_ids = [version.id for version in unfinished_versions]
-    query = select(DocumentVersion)
-    if unfinished_ids:
-        query = query.where(DocumentVersion.id.not_in(unfinished_ids))
-    return list(session.scalars(query))
-
-
 def _unfinished_versions(session: Session, project_id: UUID) -> list[DocumentVersion]:
     return list(session.scalars(select(DocumentVersion).where(DocumentVersion.project_id == project_id, or_(DocumentVersion.published_at.is_(None), DocumentVersion.status.not_in(COMPLETED_VERSION_STATUSES)))))
 
@@ -374,11 +365,88 @@ def _s3_uri(uri: str | None) -> tuple[str, str] | None:
     return (parsed.netloc, key) if parsed.netloc and key else None
 
 
-def _delete_unfinished_s3_objects(settings: Settings, session: Session, unfinished: list[DocumentVersion], retained: list[DocumentVersion]) -> int:
-    targets = _object_references(session, unfinished) - _object_references(session, retained)
+_REFERENCE_BATCH = 500
+
+
+def _uri_may_name(column, keys: list[str]):
+    """SQL pre-filter: a URI that _s3_uri() parses to (bucket, key) starts with s3:// and contains the key text."""
+    return and_(column.like("s3://%"), or_(*(func.strpos(column, key) > 0 for key in keys)))
+
+
+def _retained_object_references(session: Session, unfinished_ids: list[UUID], candidates: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """Which candidate objects any other version (any project) still references, by the same rules as _object_references.
+
+    ARCHIVE538-001: instead of loading every other version in the system, each source is queried only for rows that can
+    name a candidate; URI rows are confirmed with _s3_uri() so the result is the same as before.
+    """
+    if not candidates or not unfinished_ids:
+        return set()
+    found: set[tuple[str, str]] = set()
+
+    def keep(pair) -> None:
+        if pair in candidates:
+            found.add(pair)
+
+    def keep_uris(*uris) -> None:
+        for uri in uris:
+            keep(_s3_uri(uri))
+
+    ordered = sorted(candidates)
+    for start in range(0, len(ordered), _REFERENCE_BATCH):
+        pairs = ordered[start:start + _REFERENCE_BATCH]
+        keys = sorted({key for _, key in pairs})
+        uri_columns = (DocumentVersion.original_snapshot_uri, DocumentVersion.markdown_artifact_uri, DocumentVersion.extraction_artifact_uri)
+        for bucket, key, *uris in session.execute(
+            select(DocumentVersion.storage_bucket, DocumentVersion.storage_key, *uri_columns).where(
+                DocumentVersion.id.not_in(unfinished_ids),
+                or_(tuple_(DocumentVersion.storage_bucket, DocumentVersion.storage_key).in_(pairs),
+                    *(_uri_may_name(column, keys) for column in uri_columns)))):
+            if bucket and key:
+                keep((bucket, key))
+            keep_uris(*uris)
+        for row in session.execute(
+            select(FileScanRun.quarantine_bucket, FileScanRun.quarantine_key, FileScanRun.accepted_bucket, FileScanRun.accepted_key).where(
+                FileScanRun.document_version_id.is_not(None), FileScanRun.document_version_id.not_in(unfinished_ids),
+                or_(tuple_(FileScanRun.quarantine_bucket, FileScanRun.quarantine_key).in_(pairs),
+                    tuple_(FileScanRun.accepted_bucket, FileScanRun.accepted_key).in_(pairs)))):
+            if row.quarantine_bucket and row.quarantine_key:
+                keep((row.quarantine_bucket, row.quarantine_key))
+            if row.accepted_bucket and row.accepted_key:
+                keep((row.accepted_bucket, row.accepted_key))
+        for input_ref, output_ref in session.execute(
+            select(PipelineRunStep.input_artifact_ref, PipelineRunStep.output_artifact_ref)
+            .join(PipelineRun, PipelineRun.id == PipelineRunStep.run_id)
+            .where(PipelineRun.document_version_id.is_not(None), PipelineRun.document_version_id.not_in(unfinished_ids),
+                   or_(_uri_may_name(PipelineRunStep.input_artifact_ref, keys), _uri_may_name(PipelineRunStep.output_artifact_ref, keys)))):
+            keep_uris(input_ref, output_ref)
+        for response_uri, output_uri in session.execute(
+            select(OCRDocumentReceipt.response_artifact_uri, OCRDocumentReceipt.output_artifact_uri).where(
+                OCRDocumentReceipt.document_version_id.is_not(None), OCRDocumentReceipt.document_version_id.not_in(unfinished_ids),
+                OCRDocumentReceipt.content_removed_at.is_(None),
+                or_(_uri_may_name(OCRDocumentReceipt.response_artifact_uri, keys), _uri_may_name(OCRDocumentReceipt.output_artifact_uri, keys)))):
+            keep_uris(response_uri, output_uri)
+    return found
+
+
+def _unfinished_object_targets(session: Session, unfinished: list[DocumentVersion], retained: list[DocumentVersion] | None = None) -> set[tuple[str, str]]:
+    """Objects of the unfinished versions that no other version references. `retained` names the other versions
+    explicitly; by default every version outside `unfinished` counts, looked up per candidate object."""
+    candidates = _object_references(session, unfinished)
+    if retained is not None:
+        return candidates - _object_references(session, retained)
+    return candidates - _retained_object_references(session, [version.id for version in unfinished], candidates)
+
+
+def _delete_unfinished_s3_objects(settings: Settings, session: Session, unfinished: list[DocumentVersion], retained: list[DocumentVersion] | None = None) -> int:
+    targets = _unfinished_object_targets(session, unfinished, retained)
     storage = S3ObjectStorage(settings)
+    by_bucket: dict[str, list[str]] = {}
     for bucket, key in sorted(targets):
-        storage.delete_object(bucket=bucket, key=key)
+        by_bucket.setdefault(bucket, []).append(key)
+    # S3CLIENT538-001: DeleteObjects in batches of at most 1000 keys; any failed key fails the cleanup as before.
+    for bucket, keys in by_bucket.items():
+        storage.delete_objects(bucket=bucket, keys=keys)
+    for bucket, key in sorted(targets):
         try:
             storage.object_status(bucket=bucket, key=key)
         except AppError as exc:
@@ -389,9 +457,20 @@ def _delete_unfinished_s3_objects(settings: Settings, session: Session, unfinish
     return len(targets)
 
 
-def _delete_unfinished_search_artifacts(settings: Settings, unfinished: list[DocumentVersion], retained: list[DocumentVersion]) -> int:
-    retained_uris = {version.extraction_artifact_uri for version in retained if version.extraction_artifact_uri}
-    targets = [version for version in unfinished if version.extraction_artifact_uri and version.extraction_artifact_uri.startswith("opensearch://") and version.extraction_artifact_uri not in retained_uris]
+def _delete_unfinished_search_artifacts(settings: Settings, unfinished: list[DocumentVersion], retained: list[DocumentVersion] | None = None,
+                                        *, session: Session | None = None) -> int:
+    candidates = [version for version in unfinished if version.extraction_artifact_uri and version.extraction_artifact_uri.startswith("opensearch://")]
+    if retained is not None:
+        retained_uris = {version.extraction_artifact_uri for version in retained if version.extraction_artifact_uri}
+    elif session is None:
+        raise TypeError("session is required when retained versions are not given")
+    elif candidates:
+        retained_uris = set(session.scalars(select(DocumentVersion.extraction_artifact_uri).where(
+            DocumentVersion.id.not_in([version.id for version in unfinished]),
+            DocumentVersion.extraction_artifact_uri.in_({version.extraction_artifact_uri for version in candidates}))))
+    else:
+        retained_uris = set()
+    targets = [version for version in candidates if version.extraction_artifact_uri not in retained_uris]
     adapter = LiveOpenSearchPublishedAdapter(settings)
     for version in targets:
         adapter.delete_staging_documents(version=version)

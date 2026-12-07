@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
-from sqlalchemy import Text, cast, or_, select, text
+from sqlalchemy import Text, and_, cast, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
@@ -160,7 +160,11 @@ def delete_candidate_chunk(session: Session, version: DocumentVersion, chunk: Ch
     _require(session.scalar(select(ActiveVersionManifest.id).where(
         ActiveVersionManifest.embedding_build_id.in_({row.id for row in builds})).limit(1)) is None)
 
-    chats = _locked(session, ChatRecord, _mentions(ChatRecord.reference_docs, [chunk.id]))
+    # CHUNKDEL538-001: the JSON-text scans of the history tables start from the version's project (indexed
+    # project columns), so they read that project's rows instead of every row in the system.
+    project_runs = select(ValidationRun.id).where(ValidationRun.project_id == version.project_id)
+    chats = _locked(session, ChatRecord, and_(ChatRecord.project_id == version.project_id,
+                                               _mentions(ChatRecord.reference_docs, [chunk.id])))
     for row in chats:
         _require(_same_scope(row, version) and row.scope_mode == "document_staging"
                  and _only_version(row.selected_document_version_ids, version)
@@ -169,8 +173,8 @@ def delete_candidate_chunk(session: Session, version: DocumentVersion, chunk: Ch
     chat_ids = {row.id for row in chats}
     followers = [row for row in _locked(session, ChatRecord, ChatRecord.previous_response_id.in_(chat_ids)) if row.id not in chat_ids]
     _require(all(_same_scope(row, version) and row.scope_mode == "document_staging" for row in followers))
-    items = _locked(session, ValidationRunItem, or_(
-        _mentions(ValidationRunItem.reference_docs, [chunk.id]), ValidationRunItem.chat_record_id.in_(chat_ids)))
+    items = _locked(session, ValidationRunItem, and_(ValidationRunItem.run_id.in_(project_runs), or_(
+        _mentions(ValidationRunItem.reference_docs, [chunk.id]), ValidationRunItem.chat_record_id.in_(chat_ids))))
     item_ids = {row.id for row in items}
     children = _locked(session, ValidationRunItem, ValidationRunItem.parent_item_id.in_(item_ids))
     runs = _locked(session, ValidationRun, ValidationRun.id.in_({row.run_id for row in items + children}))
@@ -218,8 +222,10 @@ def delete_candidate_chunk(session: Session, version: DocumentVersion, chunk: Ch
     deleted_ids = {chunk.id, *chat_ids, *item_ids, *(row.id for row in vectors)}
     _require(session.scalar(select(ApprovalEvidenceManifest.id).where(or_(
         ApprovalEvidenceManifest.document_version_id == version.id,
-        _mentions(ApprovalEvidenceManifest.manifest, deleted_ids | {row.id for row in builds}))).limit(1)) is None)
-    _require(session.scalar(select(PublicApiRequestLog.id).where(or_(
+        and_(ApprovalEvidenceManifest.project_id == version.project_id,
+             _mentions(ApprovalEvidenceManifest.manifest, deleted_ids | {row.id for row in builds})))).limit(1)) is None)
+    _require(session.scalar(select(PublicApiRequestLog.id).where(
+        PublicApiRequestLog.project_id == version.project_id, or_(
         _mentions(PublicApiRequestLog.citations, [chunk.id]),
         _mentions(PublicApiRequestLog.selected_document_version_ids, [version.id]),
         _mentions(PublicApiRequestLog.metadata_, deleted_ids))).limit(1)) is None)

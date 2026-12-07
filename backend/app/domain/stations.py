@@ -241,7 +241,7 @@ def create_station_revision(session, *, project, document, source: DocumentVersi
     """STAGE442-010: a rejected version stays locked; a new revision starts at station 1 with its content. Re-chunking
     at station 2 takes tags, references and vectors of unchanged chunks from the rejected version."""
     from app.db.models import DocumentContentState, DocumentVersionTag, PipelineRunStep
-    from app.domain.document_content_updates import _new_revision, current_content, text_digest
+    from app.domain.document_content_updates import _new_revision, current_content
     from app.domain.extraction_pipeline import AUTO_EXTRACTION_STEPS, _artifact_ref, _step_message
     if source.status not in REVISION_SOURCE_STATUSES:
         raise AppError("station_revision_unavailable", "This version cannot start a station revision", status_code=409)

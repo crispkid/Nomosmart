@@ -4,13 +4,14 @@ import { Check } from "lucide-react";
 import { DataTable } from "@/components/DataTable";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { OperationsStatusResponse } from "@/lib/api";
+import { formatDateMinute } from "@/lib/dateFormat";
 import { useI18n } from "@/lib/i18nClient";
 import { SettingsCard } from "../SettingsCard";
 import { EmptyInlineState, ServiceName, StateBadge, metricPairs, operationStatusLabel, serviceFriendlyName, statusTone } from "./SystemUi";
 
 /** Runtime, dependency, provider and recent-error status cards (OPT424-038). */
 export function SystemStatusPanel({ status, ready }: { status: OperationsStatusResponse | null; ready: boolean }) {
-  const { t, format } = useI18n();
+  const { t, format, locale } = useI18n();
   // CHG-425 FIX425-009: explain how to recover when the CLI-initialized policy is missing or invalid.
   const policy = status?.dependencies.find((component) => component.name === "file_processing_policy");
   const policyNotReady = policy !== undefined && policy.status !== "healthy";
@@ -21,7 +22,7 @@ export function SystemStatusPanel({ status, ready }: { status: OperationsStatusR
         status.worker,
         status.queue,
         status.retrieval
-      ].map((component) => <article className="system-status-card" key={component.name}><header><div><h3>{serviceFriendlyName(component.name, t) ?? component.name}</h3><small>{component.name} · {component.detail_code}</small></div><StateBadge tone={statusTone(component.status)}>{operationStatusLabel(component.status, t)}</StateBadge></header><dl>{metricPairs(component.metrics).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value)}</dd></div>)}</dl><small>{format("systemCheckedAt", { time: component.checked_at.slice(0, 16).replace("T", " ") })}</small></article>)}
+      ].map((component) => <article className="system-status-card" key={component.name}><header><div><h3>{serviceFriendlyName(component.name, t) ?? component.name}</h3><small>{component.name} · {component.detail_code}</small></div><StateBadge tone={statusTone(component.status)}>{operationStatusLabel(component.status, t)}</StateBadge></header><dl>{metricPairs(component.metrics).map(([key, value]) => <div key={key}><dt>{key}</dt><dd>{String(value)}</dd></div>)}</dl><small>{format("systemCheckedAt", { time: formatDateMinute(component.checked_at, locale) })}</small></article>)}
       </div>
       </SettingsCard><div className="system-status-columns">
       <SettingsCard panel="dependencies" title={t("systemDependencies")}>
@@ -29,7 +30,7 @@ export function SystemStatusPanel({ status, ready }: { status: OperationsStatusR
           { key: "component", header: t("systemComponent"), cell: component => <ServiceName name={component.name} /> },
           { key: "status", header: t("systemStatusColumn"), cell: component => <StateBadge tone={statusTone(component.status)}>{operationStatusLabel(component.status, t)}</StateBadge> },
           { key: "detail", header: t("systemDetail"), cell: component => component.detail_code },
-          { key: "checked", header: t("systemChecked"), cell: component => component.checked_at.slice(0, 16).replace("T", " ") },
+          { key: "checked", header: t("systemChecked"), cell: component => formatDateMinute(component.checked_at, locale) },
         ]} />
         {policyNotReady ? <FeedbackMessage announce={false} title={t(policy.detail_code === "file_processing_policy_missing" ? "systemFileProcessingPolicyMissingTitle" : "systemFileProcessingPolicyInvalidTitle")} tone="warning">{t("systemFileProcessingPolicyGuidance")}</FeedbackMessage> : null}
       </SettingsCard>
@@ -48,7 +49,7 @@ export function SystemStatusPanel({ status, ready }: { status: OperationsStatusR
         { key: "action", header: t("systemAction"), cell: error => error.action },
         { key: "result", header: t("systemResult"), cell: error => <StateBadge tone={statusTone(error.result === "success" ? "healthy" : "degraded")}>{operationStatusLabel(error.result, t)}</StateBadge> },
         { key: "code", header: t("systemCode"), cell: error => error.detail_code },
-        { key: "time", header: t("systemTime"), cell: error => error.created_at.slice(0, 16).replace("T", " ") },
+        { key: "time", header: t("systemTime"), cell: error => formatDateMinute(error.created_at, locale) },
       ]} /> : <div className="empty-inline-state"><Check size={18} />{t("systemNoRecentErrors")}</div>}
       </SettingsCard>
     </> : ready ? <EmptyInlineState>{t("systemStatusUnavailable")}</EmptyInlineState> : null

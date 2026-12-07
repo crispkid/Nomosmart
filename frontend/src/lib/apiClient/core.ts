@@ -69,6 +69,13 @@ export async function apiJson<T>(apiFetch: ApiFetch, path: string, init: Request
   catch (error) { if (mutation) { reportFailure(true); throw new MutationOutcomeUnknown(); } throw error; }
 }
 
+/** GET a binary or file response (artifacts, CSV exports); a failed response throws the parsed {@link ApiError}. */
+export async function apiBlob(apiFetch: ApiFetch, path: string, init: RequestInit = {}): Promise<Blob> {
+  const response = await apiFetch(`${apiBaseUrl()}${path}`, { cache: "no-store", ...init });
+  if (!response.ok) throw await apiResponseError(response);
+  return response.blob();
+}
+
 export async function apiResponseError(response: Response): Promise<ApiError> {
   const body = await response.json().catch(() => ({})) as { code?: string; message?: string; details?: unknown; request_id?: string };
   const error = new Error(body.message || `API request failed with ${response.status}`) as ApiError;

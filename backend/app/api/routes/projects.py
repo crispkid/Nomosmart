@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.api.schemas import ProjectEmbeddingRebuildStatus, ProjectModelChangeImpactRequest, ProjectModelChangeImpactResponse, ProjectStatusCounts, ProjectArchiveImpactResponse, ProjectArchiveRequest, ProjectCreate, ProjectMemberCandidate, ProjectMemberCandidatePage, ProjectMemberResponse, ProjectMemberUpdate, ProjectResponse, ProjectRetrievalSettingsResponse, ProjectRetrievalSettingsUpdate, ProjectUpdate
 from app.domain.retrieval_tuning import system_rerank_available
 from app.core.errors import AppError
+from app.core.sql_like import contains_pattern
 from app.db.models import AIModel, Document, DocumentVersion, Project, ProjectArchiveRun, ProjectMember, ProjectOwner, User, ProjectRoleTemplate
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
@@ -64,10 +65,6 @@ def _reject_repeated_singletons(request: Request, names: tuple[str, ...]) -> Non
         )
 
 
-def _escape_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
 def _require_project_archive_authority(session: Session, project_id: UUID, context: IdentityContext) -> tuple[Project, bool]:
     require_menu_permission(list(context.grants), MENU_KNOWLEDGE_PROJECTS, PermissionAction.VIEW)
     if project_id not in context.visible_project_ids:
@@ -115,7 +112,7 @@ def list_projects(
     conditions = [Project.id.in_(context.visible_project_ids), Project.status == status]
     normalized_query = q.strip() if q else ""
     if normalized_query:
-        pattern = f"%{_escape_like(normalized_query)}%"
+        pattern = contains_pattern(normalized_query)
         conditions.append(
             or_(
                 Project.name.ilike(pattern, escape="\\"),

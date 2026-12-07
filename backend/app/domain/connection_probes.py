@@ -31,7 +31,6 @@ class ConnectionProbeResult:
 
 def probe_ai_model(settings: Settings, model: AIModel) -> ConnectionProbeResult:
     started = time.monotonic()
-    provider = model.provider.strip().lower()
     if model.model_type == "OCR":
         from app.domain.ocr_capabilities import require_native_capabilities
         require_native_capabilities(model)
@@ -143,7 +142,7 @@ def probe_data_source_candidate(settings: Settings, payload: DataSourceConnectio
 
 
 def probe_stored_data_connection(settings: Settings, connection: DataConnection) -> ConnectionProbeResult:
-    from app.domain.data_sync import _decrypted_credential, _http_headers, _s3_connection_storage
+    from app.domain.data_sync import _http_headers, _s3_connection_storage
 
     started = time.monotonic()
     metadata = connection.connection_metadata or {}

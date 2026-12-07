@@ -14,6 +14,7 @@ import type { TranslationKey } from "@/lib/i18nClient";
 import type { useOperationGuard } from "../useOperationGuard";
 import type { ModelRow, PromptRow, SystemReadState } from "./modalState";
 import type { WorkspaceViewDeps } from "./viewDeps";
+import { formatDateMinute } from "@/lib/dateFormat";
 
 type OperationGuard = ReturnType<typeof useOperationGuard>;
 
@@ -23,6 +24,7 @@ type PromptDeps = {
   t: (key: TranslationKey) => string;
   format: (key: TranslationKey, params: Record<string, string | number>) => string;
   localize: (message: string) => string;
+  locale: "en" | "zh";
   errorMessage: (error: ApiError | Error | null) => string;
   canEditModels: boolean;
   liveModels: ModelRow[];
@@ -208,7 +210,7 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
   }
 
   function renderPromptEditor(prompt: PromptRow) {
-    const { apiFetch, format, liveModels, promptBlocked, t } = deps;
+    const { apiFetch, format, liveModels, locale, promptBlocked, t } = deps;
     // CHG-510 PRMT510-002 (D510-03): System Management reads project prompts; only the Project Owner changes them.
     const projectScoped = prompt.prompt_scope === "project";
     const canEditModels = deps.canEditModels && !projectScoped;
@@ -228,7 +230,7 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
           { key: "version", header: t("systemVersion"), cell: version => <button className="system-version-load-button" onClick={() => loadPromptVersionDraft(version)} type="button">{format("systemVersionValue", { version: version.version_number })}</button> },
           { key: "length", header: t("systemLength"), cell: version => version.content.length },
           { key: "status", header: t("systemStatusColumn"), cell: version => <StateBadge tone={version.is_active ? "green" : "gray"}>{version.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge> },
-          { key: "time", header: t("systemTime"), cell: version => version.created_at.slice(0, 16).replace("T", " ") },
+          { key: "time", header: t("systemTime"), cell: version => formatDateMinute(version.created_at, locale) },
           { key: "action", header: t("systemAction"), cell: version => <button className="icon-text-button" disabled={projectScoped} onClick={() => loadPromptVersionDraft(version)} type="button">{t("systemPromptLoadVersionDraft")}</button> },
         ]} />
         {!projectScoped ? <PromptWorkbench apiFetch={apiFetch} canTrial={deps.canEditModels} draft={promptDraft} draftScope={prompt.prompt_scope === "model" ? "model" : "global"} format={format} modelId={prompt.model_id} modelType={prompt.model_type} t={t} /> : null}

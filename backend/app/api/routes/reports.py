@@ -716,17 +716,13 @@ def _count_finished_imports(session: Session, project_ids: set[UUID] | None, dat
 
 
 def _topic_rows(session: Session, topic: str, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None, limit: int) -> list[dict]:
+    """Rows of one PROJECT_ROW_TOPICS topic for the given projects (the other topics page through `_grouped_topic`)."""
     builders: dict[str, Callable[[Session, set[UUID] | None, datetime | None, datetime | None, int], list[dict]]] = {
-        "system_overview": _system_overview_rows,
         "project_ranking": _project_ranking_rows,
-        "project_reference_ranking": _project_reference_rows,
-        "document_reference_ranking": _document_reference_rows,
         "owner_project_summary": _owner_project_rows,
         "document_pipeline_metrics": _pipeline_rows,
         "rag_quality_metrics": _rag_quality_rows,
         "validation_run_metrics": _validation_rows,
-        "model_usage_metrics": _model_usage_rows,
-        "alert_metrics": _alert_rows,
     }
     return builders[topic](session, project_ids, date_from, date_to, limit)
 
@@ -785,36 +781,41 @@ def _topic_page(
             rank_offset=offset,
         )
         return rows, _scope_project_count(session, project_ids)
+    statement, mapper = _grouped_topic(
+        session,
+        topic,
+        project_ids,
+        date_from,
+        date_to,
+        model_filters,
+        unsupported_message="Report topic does not have a bounded query adapter",
+    )
+    total = _group_count(session, statement)
+    rows = mapper(list(session.execute(statement.offset(offset).limit(limit))), offset + 1)
+    return rows, total
+
+
+def _grouped_topic(
+    session: Session,
+    topic: str,
+    project_ids: set[UUID] | None,
+    date_from: datetime | None,
+    date_to: datetime | None,
+    model_filters: ReportModelFilters,
+    *,
+    unsupported_message: str,
+):
+    """The grouped statement of a topic and the mapper from (rows, first rank) to report rows."""
     if topic == "project_reference_ranking":
-        statement = _project_reference_group_statement(
-            project_ids,
-            date_from,
-            date_to,
+        statement = _project_reference_group_statement(project_ids, date_from, date_to)
+        return statement, lambda rows, first_rank: _project_reference_mappings(
+            session, rows, date_from, date_to, first_rank=first_rank
         )
-        total = _group_count(session, statement)
-        rows = _project_reference_mappings(
-            session,
-            list(session.execute(statement.offset(offset).limit(limit))),
-            date_from,
-            date_to,
-            first_rank=offset + 1,
-        )
-        return rows, total
     if topic == "document_reference_ranking":
-        statement = _document_reference_group_statement(
-            project_ids,
-            date_from,
-            date_to,
+        statement = _document_reference_group_statement(project_ids, date_from, date_to)
+        return statement, lambda rows, first_rank: _document_reference_mappings(
+            session, rows, date_from, date_to, first_rank=first_rank
         )
-        total = _group_count(session, statement)
-        rows = _document_reference_mappings(
-            session,
-            list(session.execute(statement.offset(offset).limit(limit))),
-            date_from,
-            date_to,
-            first_rank=offset + 1,
-        )
-        return rows, total
     if topic == "model_usage_metrics":
         statement = _model_usage_statement(
             project_ids,
@@ -825,20 +826,13 @@ def _topic_page(
             source_channel=model_filters.source_channel,
             usage_status=model_filters.usage_status,
         )
-        total = _group_count(session, statement)
-        rows = [
-            _model_usage_mapping(row)
-            for row in session.execute(statement.offset(offset).limit(limit))
-        ]
-        return rows, total
+        return statement, lambda rows, _first_rank: [_model_usage_mapping(row) for row in rows]
     if topic == "alert_metrics":
         statement = _alert_group_statement(project_ids, date_from, date_to)
-        total = _group_count(session, statement)
-        rows = _alert_mappings(session, list(session.execute(statement.offset(offset).limit(limit))))
-        return rows, total
+        return statement, lambda rows, _first_rank: _alert_mappings(session, rows)
     raise AppError(
         "report_topic_unsupported",
-        "Report topic does not have a bounded query adapter",
+        unsupported_message,
         status_code=422,
     )
 
@@ -894,52 +888,15 @@ def _iter_topic_batches(
         finally:
             result.close()
         return
-    if topic == "project_reference_ranking":
-        statement = _project_reference_group_statement(
-            project_ids,
-            date_from,
-            date_to,
-        )
-        mapper = lambda rows, first_rank: _project_reference_mappings(
-            session,
-            rows,
-            date_from,
-            date_to,
-            first_rank=first_rank,
-        )
-    elif topic == "document_reference_ranking":
-        statement = _document_reference_group_statement(
-            project_ids,
-            date_from,
-            date_to,
-        )
-        mapper = lambda rows, first_rank: _document_reference_mappings(
-            session,
-            rows,
-            date_from,
-            date_to,
-            first_rank=first_rank,
-        )
-    elif topic == "model_usage_metrics":
-        statement = _model_usage_statement(
-            project_ids,
-            date_from,
-            date_to,
-            model_type=model_filters.model_type,
-            usage_purpose=model_filters.usage_purpose,
-            source_channel=model_filters.source_channel,
-            usage_status=model_filters.usage_status,
-        )
-        mapper = lambda rows, _first_rank: [_model_usage_mapping(row) for row in rows]
-    elif topic == "alert_metrics":
-        statement = _alert_group_statement(project_ids, date_from, date_to)
-        mapper = lambda rows, _first_rank: _alert_mappings(session, rows)
-    else:
-        raise AppError(
-            "report_topic_unsupported",
-            "Report topic does not have a bounded export adapter",
-            status_code=422,
-        )
+    statement, mapper = _grouped_topic(
+        session,
+        topic,
+        project_ids,
+        date_from,
+        date_to,
+        model_filters,
+        unsupported_message="Report topic does not have a bounded export adapter",
+    )
     result = session.execute(
         statement.execution_options(
             stream_results=True,
@@ -1327,10 +1284,6 @@ def _projects(session: Session, project_ids: set[UUID] | None, limit: int | None
     return list(session.scalars(statement))
 
 
-def _count_chats(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None) -> int:
-    return _count_project_dated(session, ChatRecord, ChatRecord.created_at, project_ids, date_from, date_to)
-
-
 def _count_validation_runs(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None) -> int:
     return _count_project_dated(session, ValidationRun, ValidationRun.created_at, project_ids, date_from, date_to)
 
@@ -1476,58 +1429,6 @@ def _project_ranking_rows(session: Session, project_ids: set[UUID] | None, date_
             }
         )
     rows.sort(key=lambda item: (item["qa_count"], item["validation_runs"], item["pipeline_runs"]), reverse=True)
-    return [dict({"rank": index + 1}, **row) for index, row in enumerate(rows[:limit])]
-
-
-def _project_reference_rows(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None, limit: int) -> list[dict]:
-    references = _references(session, project_ids, date_from, date_to)
-    grouped: dict[UUID, list[DocumentReference]] = {}
-    for reference in references:
-        grouped.setdefault(reference.source_project_id, []).append(reference)
-    rows = []
-    for source_project_id, items in grouped.items():
-        scoped = {source_project_id}
-        pending = _count_reference_events(session, scoped, date_from, date_to)
-        rows.append(
-            {
-                "source_project_id": source_project_id,
-                "source_project": items[0].source_project_name_snapshot,
-                "reference_count": len(items),
-                "target_project_count": len({item.target_project_id for item in items}),
-                "referenced_document_count": len({item.source_document_id for item in items}),
-                "new_references_30d": len(items),
-                "pending_source_events": pending,
-                "quality_score": max(0, 100 - pending * 5),
-            }
-        )
-    rows.sort(key=lambda item: item["reference_count"], reverse=True)
-    return [dict({"rank": index + 1}, **row) for index, row in enumerate(rows[:limit])]
-
-
-def _document_reference_rows(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None, limit: int) -> list[dict]:
-    references = _references(session, project_ids, date_from, date_to)
-    grouped: dict[UUID, list[DocumentReference]] = {}
-    for reference in references:
-        grouped.setdefault(reference.source_document_id, []).append(reference)
-    rows = []
-    for source_document_id, items in grouped.items():
-        latest_version = session.get(DocumentVersion, items[0].source_version_id)
-        rows.append(
-            {
-                "source_document_id": source_document_id,
-                "document_name": items[0].source_document_name_snapshot,
-                "source_project_id": items[0].source_project_id,
-                "source_project": items[0].source_project_name_snapshot,
-                "reference_count": len(items),
-                "target_project_count": len({item.target_project_id for item in items}),
-                "active_version": latest_version.version_label if latest_version else None,
-                "last_source_update": _iso(latest_version.updated_at if latest_version else None),
-                "pending_sync_count": _count_reference_events(session, {items[0].source_project_id}, date_from, date_to),
-                "qa_hit_count": _count_chats(session, {items[0].source_project_id}, date_from, date_to),
-                "human_correct_rate": _human_correct_rate(session, {items[0].source_project_id}, date_from, date_to),
-            }
-        )
-    rows.sort(key=lambda item: item["reference_count"], reverse=True)
     return [dict({"rank": index + 1}, **row) for index, row in enumerate(rows[:limit])]
 
 
@@ -2037,31 +1938,6 @@ def _model_usage_mapping(row) -> dict:
     }
 
 
-def _alert_rows(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None, limit: int) -> list[dict]:
-    notifications = list(session.scalars(_project_date_filters(select(Notification), Notification, Notification.created_at, project_ids, date_from, date_to)))
-    grouped: dict[tuple[str, UUID | None], list[Notification]] = {}
-    for notification in notifications:
-        if notification.resolved_at is None:
-            grouped.setdefault((notification.notification_type, notification.project_id), []).append(notification)
-    rows = []
-    project_names = {project.id: project.name for project in _projects(session, project_ids)}
-    for (alert_type, pid), items in grouped.items():
-        rows.append({"level": _alert_level(items), "alert_type": alert_type, "project_id": pid, "project_name": project_names.get(pid, "全系統" if pid is None else ""), "count": len(items), "oldest_at": _iso(min(item.created_at for item in items))})
-    rows.sort(key=lambda item: item["count"], reverse=True)
-    return rows[:limit]
-
-
-def _references(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None) -> list[DocumentReference]:
-    query = select(DocumentReference).where(DocumentReference.status == "active")
-    if project_ids is not None:
-        query = query.where((DocumentReference.source_project_id.in_(project_ids)) | (DocumentReference.target_project_id.in_(project_ids)))
-    if date_from:
-        query = query.where(DocumentReference.created_at >= date_from)
-    if date_to:
-        query = query.where(DocumentReference.created_at <= date_to)
-    return list(session.scalars(query))
-
-
 def _project_date_filters(query, model, date_column, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None):
     if project_ids is not None and hasattr(model, "project_id"):
         query = query.where(model.project_id.in_(project_ids))
@@ -2088,44 +1964,6 @@ def _grouped_human_correct_rates(session: Session, project_ids: set[UUID], date_
         func.sum(case((ChatRecord.evaluation == "correct", 1), else_=0)),
     ).where(ChatRecord.project_id.in_(project_ids), *_date_conditions(ChatRecord.created_at, date_from, date_to)).group_by(ChatRecord.project_id)
     return {project_id: _rate(int(correct or 0), int(evaluated or 0)) for project_id, evaluated, correct in session.execute(statement)}
-
-
-def _count_reference_events(session: Session, project_ids: set[UUID], date_from: datetime | None, date_to: datetime | None) -> int:
-    query = select(func.count()).select_from(DocumentReferenceEvent).where(DocumentReferenceEvent.source_project_id.in_(project_ids), DocumentReferenceEvent.resolved_at.is_(None))
-    if date_from:
-        query = query.where(DocumentReferenceEvent.created_at >= date_from)
-    if date_to:
-        query = query.where(DocumentReferenceEvent.created_at <= date_to)
-    return int(session.scalar(query) or 0)
-
-
-def _human_correct_rate(session: Session, project_ids: set[UUID], date_from: datetime | None, date_to: datetime | None) -> float:
-    query = _chat_filters(
-        select(
-            func.sum(
-                case(
-                    (ChatRecord.evaluation != "not_evaluated", 1),
-                    else_=0,
-                )
-            ).label("evaluated"),
-            func.sum(
-                case((ChatRecord.evaluation == "correct", 1), else_=0)
-            ).label("correct"),
-        ),
-        project_ids,
-        date_from,
-        date_to,
-    )
-    row = session.execute(query).one()
-    return _rate(int(row.correct or 0), int(row.evaluated or 0))
-
-
-def _alert_level(items: list[Notification]) -> str:
-    if any(item.severity in {"critical", "high"} for item in items):
-        return "high"
-    if any(item.severity == "medium" for item in items):
-        return "medium"
-    return "low"
 
 
 def _rate(numerator: int | float, denominator: int | float) -> float:

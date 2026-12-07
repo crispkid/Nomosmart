@@ -30,14 +30,17 @@ export function createKnowledgeTagActions(state: KnowledgeTagState, deps: Knowle
   const { apiFetch, params, liveDetail, setLiveDetail, setSelectedChunkIds } = deps;
   const { documentTagDraft, setDocumentTagDraft, chunkTagDrafts, setChunkTagDrafts, setTagBusyKey, setTagError } = state;
 
-  async function refreshAfterTag(action: () => Promise<KnowledgeDetailResponse>) {
+  /** Resolves true when the tag change was saved; on failure the error is shown and the caller keeps its input. */
+  async function refreshAfterTag(action: () => Promise<KnowledgeDetailResponse>): Promise<boolean> {
     setTagError(false);
     try {
       const refreshed = await action();
       setLiveDetail(refreshed);
       setSelectedChunkIds((current) => current.length ? current : refreshed.chunks[0]?.id ? [refreshed.chunks[0].id] : []);
+      return true;
     } catch {
       setTagError(true);
+      return false;
     } finally {
       setTagBusyKey(null);
     }
@@ -47,14 +50,15 @@ export function createKnowledgeTagActions(state: KnowledgeTagState, deps: Knowle
     const tagText = documentTagDraft.trim();
     if (!liveDetail || !tagText) return;
     setTagBusyKey("document:add");
-    refreshAfterTag(() => addDocumentTag(apiFetch, params.id, liveDetail.document.id, liveDetail.version.id, tagText)).then(() => setDocumentTagDraft(""));
+    // CHG-538 UIFIX538-008: the typed tag is cleared only after it was saved.
+    void refreshAfterTag(() => addDocumentTag(apiFetch, params.id, liveDetail.document.id, liveDetail.version.id, tagText)).then((saved) => { if (saved) setDocumentTagDraft(""); });
   }
 
   function addChunkTagFromDraft(chunkId: string) {
     const tagText = (chunkTagDrafts[chunkId] ?? "").trim();
     if (!liveDetail || !tagText) return;
     setTagBusyKey(`chunk:${chunkId}:add`);
-    refreshAfterTag(() => addChunkTag(apiFetch, params.id, liveDetail.document.id, liveDetail.version.id, chunkId, tagText)).then(() => setChunkTagDrafts((current) => ({ ...current, [chunkId]: "" })));
+    void refreshAfterTag(() => addChunkTag(apiFetch, params.id, liveDetail.document.id, liveDetail.version.id, chunkId, tagText)).then((saved) => { if (saved) setChunkTagDrafts((current) => ({ ...current, [chunkId]: "" })); });
   }
 
   function autoTagWholeDocument() {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, FileText, Link2, Loader2, Lock, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { Modal } from "@/components/Modal";
@@ -10,12 +10,13 @@ import {
 } from "@/lib/api";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { formatShortDate } from "@/lib/dateFormat";
+import { formatList } from "@/lib/listFormat";
 import { useI18n } from "@/lib/i18nClient";
 import type { TranslationKey } from "@/lib/i18n";
 import type { Format, Translate } from "./knowledgeDetailModel";
 
 /** CHG-442 STAGE442-001: station numbers and their names. */
-export const STATIONS = [1, 2, 3, 4] as const;
+const STATIONS = [1, 2, 3, 4] as const;
 export type StationNumber = (typeof STATIONS)[number];
 const STATION_NAME: Record<StationNumber, TranslationKey> = { 1: "stationName1", 2: "stationName2", 3: "stationName3", 4: "stationName4" };
 const STATION_STEPS: Record<StationNumber, string[]> = {
@@ -25,7 +26,7 @@ const STATION_STEPS: Record<StationNumber, string[]> = {
   4: ["build_embeddings", "build_staging_index", "build_graph_preview", "prepare_submission"],
 };
 
-export function stationName(station: number, t: Translate) {
+function stationName(station: number, t: Translate) {
   return t(STATION_NAME[station as StationNumber] ?? "stationName1");
 }
 
@@ -115,7 +116,8 @@ export function StationActions({ detail, viewStation, canEdit, busy, error, onCo
 }
 
 /** STAGE442-009: kept vs redone counts after a station was done again. */
-export function StationReuseNote({ reuse, station, format }: { reuse?: StationReuseSummary | null; station: StationNumber; format: Format }) {
+function StationReuseNote({ reuse, station, format }: { reuse?: StationReuseSummary | null; station: StationNumber; format: Format }) {
+  const { locale } = useI18n();
   if (!reuse) return null;
   const lines: string[] = [];
   if (station >= 2 && reuse.reused_chunks !== undefined) {
@@ -124,14 +126,15 @@ export function StationReuseNote({ reuse, station, format }: { reuse?: StationRe
   }
   if (station >= 3 && reuse.reused_tag_chunks !== undefined) lines.push(format("stationReuseTags", { kept: reuse.reused_tag_chunks ?? 0, redone: reuse.tagged_chunks ?? 0 }));
   if (station === 4 && reuse.reused_vectors !== undefined) lines.push(format("stationReuseVectors", { kept: reuse.reused_vectors ?? 0, redone: reuse.new_vectors ?? 0 }));
-  return lines.length ? <small className="station-reuse-note" role="status">{lines.join("；")}</small> : null;
+  return lines.length ? <small className="station-reuse-note" role="status">{lines.join(locale === "en" ? "; " : "；")}</small> : null;
 }
 
 /** STAGE442-009: confirmation before going back; lists the stations that will be done again. */
 export function StationReopenDialog({ station, chunkCount, busy, error, onCancel, onConfirm, t, format }: {
   station: StationNumber; chunkCount: number; busy: boolean; error: string | null; onCancel: () => void; onConfirm: () => void; t: Translate; format: Format;
 }) {
-  const redo = STATIONS.filter(item => item > station).map(item => format("stationNumbered", { station: item, name: stationName(item, t) })).join("、");
+  const { locale } = useI18n();
+  const redo = formatList(STATIONS.filter(item => item > station).map(item => format("stationNumbered", { station: item, name: stationName(item, t) })), locale);
   const close = () => { if (!busy) onCancel(); };
   return (
     <Modal aria-labelledby="station-reopen-title" className="modal-panel modal-compact" onBackdropMouseDown={close} onEscape={close}>
@@ -172,7 +175,7 @@ export function StationRevisionButton({ busy, onCreate, t }: { busy: boolean; on
 type ChecklistItem = { key: string; label: string; offset: number; excerpt: string };
 
 /** Code-point offsets of tables and images in the Markdown, for the station 1 check list. */
-export function contentChecklist(markdown: string) {
+function contentChecklist(markdown: string) {
   const tables: ChecklistItem[] = [];
   const images: ChecklistItem[] = [];
   let offset = 0;
@@ -261,9 +264,11 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
   apiFetch: ApiFetch; projectId: string; detail: KnowledgeDetailResponse; chunkId: string | null; editable: boolean;
   onlyUnresolved: boolean; onOnlyUnresolved: (value: boolean) => void; onSelectChunk: (chunkId: string) => void; t: Translate; format: Format;
 }) {
-  const [items, setItems] = useState<ChunkReferenceItem[]>([]);
-  const [documents, setDocuments] = useState<DocumentSummary[]>([]);
-  const [loadError, setLoadError] = useState(false);
+  // CHG-538 UIFIX538-014: the references are kept with the version they were read for; another version shows loading.
+  const [loaded, setLoaded] = useState<{ key: string; items: ChunkReferenceItem[] } | null>(null);
+  // CHG-538 FEREQ538-001 (O12): the project's documents (assign targets) are read the first time a target list opens.
+  const [documents, setDocuments] = useState<{ projectId: string; status: "loading" | "ready" | "error"; items: DocumentSummary[] } | null>(null);
+  const [loadErrorKey, setLoadErrorKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
@@ -272,25 +277,35 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
   const versionId = detail.version.id;
   const documentId = detail.document.id;
 
+  const referenceKey = `${projectId}:${documentId}:${versionId}`;
   useEffect(() => {
     const controller = new AbortController();
     listChunkReferences(apiFetch, projectId, documentId, versionId, controller.signal)
-      .then(response => { setItems(response.items); setLoadError(false); })
-      .catch(error => { if (!(error instanceof DOMException && error.name === "AbortError")) setLoadError(true); });
+      .then(response => { setLoaded({ key: `${projectId}:${documentId}:${versionId}`, items: response.items }); setLoadErrorKey(null); })
+      .catch(error => { if (!(error instanceof DOMException && error.name === "AbortError")) setLoadErrorKey(`${projectId}:${documentId}:${versionId}`); });
     return () => controller.abort();
   }, [apiFetch, projectId, documentId, versionId, revision]);
+  const loadError = loadErrorKey === referenceKey;
+  const loading = loaded?.key !== referenceKey && !loadError;
+  const items = loaded?.key === referenceKey ? loaded.items : [];
 
-  useEffect(() => {
-    if (!editable) return;
+  const documentRequest = useRef<AbortController | null>(null);
+  function loadTargetDocuments() {
+    if (!editable || (documents?.projectId === projectId && documents.status !== "error")) return;
+    documentRequest.current?.abort();
     const controller = new AbortController();
-    listProjectDocuments(apiFetch, projectId, controller.signal).then(setDocuments).catch(() => setDocuments([]));
-    return () => controller.abort();
-  }, [apiFetch, projectId, editable]);
+    documentRequest.current = controller;
+    setDocuments({ projectId, status: "loading", items: [] });
+    listProjectDocuments(apiFetch, projectId, controller.signal)
+      .then(items => { if (!controller.signal.aborted) setDocuments({ projectId, status: "ready", items }); })
+      .catch(() => { if (!controller.signal.aborted) setDocuments({ projectId, status: "error", items: [] }); });
+  }
 
   const live = items.filter(item => !item.is_deleted);
   const unresolved = live.filter(item => item.status === "unresolved");
   const shown = onlyUnresolved ? unresolved : live.filter(item => item.chunk_id === chunkId);
-  const targets = documents.filter(item => item.id !== documentId && item.status !== "deleted");
+  const targetDocuments = documents?.projectId === projectId ? documents : null;
+  const targets = (targetDocuments?.items ?? []).filter(item => item.id !== documentId && item.status !== "deleted");
 
   async function run(key: string, action: () => Promise<unknown>) {
     setBusy(key); setActionError(null);
@@ -308,7 +323,8 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
       </div>
       {loadError ? <FeedbackMessage tone="error">{t("referencesLoadFailed")}</FeedbackMessage> : null}
       {!onlyUnresolved && !chunkId ? <small className="field-note">{t("referencesSelectChunk")}</small> : null}
-      {(onlyUnresolved || chunkId) && !shown.length && !loadError ? <small className="field-note">{t(onlyUnresolved ? "referencesNoUnresolved" : "referencesEmpty")}</small> : null}
+      {loading ? <small className="field-note" role="status">{t("loadingData")}</small> : null}
+      {(onlyUnresolved || chunkId) && !shown.length && !loadError && !loading ? <small className="field-note">{t(onlyUnresolved ? "referencesNoUnresolved" : "referencesEmpty")}</small> : null}
       <ul className="chunk-reference-list">
         {shown.map(item => (
           <li key={item.id}>
@@ -321,8 +337,8 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
             </div>
             {editable ? (
               <div className="chunk-reference-actions">
-                <select aria-label={t("referencesAssign")} disabled={busy !== null} onChange={event => event.target.value && void run(`${item.id}:assign`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "assign", target_document_id: event.target.value }))} value="">
-                  <option value="">{t("referencesTargetPlaceholder")}</option>
+                <select aria-label={t("referencesAssign")} disabled={busy !== null} onChange={event => event.target.value && void run(`${item.id}:assign`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "assign", target_document_id: event.target.value }))} onFocus={loadTargetDocuments} onPointerDown={loadTargetDocuments} value="">
+                  <option value="">{targetDocuments?.status === "loading" ? t("loadingData") : targetDocuments?.status === "error" ? t("referencesTargetsLoadFailed") : t("referencesTargetPlaceholder")}</option>
                   {targets.map(target => <option key={target.id} value={target.id}>{target.title}</option>)}
                 </select>
                 {item.status !== "external" ? <button className="action-button secondary compact" disabled={busy !== null} onClick={() => void run(`${item.id}:external`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "external" }))} type="button">{t("referencesMarkExternal")}</button> : null}

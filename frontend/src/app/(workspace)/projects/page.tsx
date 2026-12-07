@@ -19,6 +19,8 @@ import { useReadResource } from "@/lib/useReadResource";
 import { useI18n } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { modelPairKey, pairedEmbeddingModelIds } from "@/lib/modelPairing";
+import { formatList } from "@/lib/listFormat";
+import { archiveImpactForTarget, defaultProjectModelIds } from "@/lib/projectCreation";
 
 const tabs = [
   { id: "active", labelKey: "projectsTabAll" },
@@ -50,7 +52,8 @@ export default function ProjectsPage() {
   const nameInputRef = useRef<HTMLInputElement>(null);
   const [creating, setCreating] = useState(false);
   const [archiveTarget, setArchiveTarget] = useState<ProjectResponse | null>(null);
-  const [archiveImpact, setArchiveImpact] = useState<ProjectArchiveImpactResponse | null>(null);
+  const [archiveImpactRead, setArchiveImpact] = useState<ProjectArchiveImpactResponse | null>(null);
+  const archiveRequest = useRef(0);
   const [archiveConfirmation, setArchiveConfirmation] = useState("");
   const [archiveError, setArchiveError] = useState<ApiError | Error | null>(null);
   const [loadingArchiveImpact, setLoadingArchiveImpact] = useState(false);
@@ -98,15 +101,12 @@ export default function ProjectsPage() {
     keepData: true,
     onData: (modelRows) => {
       const isEligible = (model: AIModelResponse) => model.is_active && !model.deleted_at;
-      const defaultChat = modelRows.find((model) => model.model_type.toLowerCase() === "chat" && model.is_default && isEligible(model)) ?? modelRows.find((model) => model.model_type.toLowerCase() === "chat" && isEligible(model));
-      const defaultEmbedding = modelRows.find((model) => model.model_type.toLowerCase() === "embedding" && model.is_default && isEligible(model)) ?? modelRows.find((model) => model.model_type.toLowerCase() === "embedding" && isEligible(model));
-      const defaultOcr = modelRows.find((model) => model.model_type.toLowerCase() === "ocr" && model.is_default && isNativeOcrModel(model)) ?? modelRows.find((model) => model.model_type.toLowerCase() === "ocr" && isNativeOcrModel(model));
-      setLlmModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "chat" && isEligible(model)) ? current : defaultChat?.id || "");
-      setEmbeddingModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "embedding" && isEligible(model)) ? current : defaultEmbedding?.id || "");
-      setOcrModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "ocr" && isNativeOcrModel(model)) ? current : defaultOcr?.id || "");
+      const defaults = defaultProjectModelIds(modelRows);
+      setLlmModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "chat" && isEligible(model)) ? current : defaults.chat);
+      setEmbeddingModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "embedding" && isEligible(model)) ? current : defaults.embedding);
+      setOcrModelId((current) => modelRows.some((model) => model.id === current && model.model_type.toLowerCase() === "ocr" && isNativeOcrModel(model)) ? current : defaults.ocr);
       // CHG-510 TAGM510-002: the system default Tagging model is preselected.
-      const defaultTagging = modelRows.find((model) => model.model_type === "Tagging" && model.is_default && isEligible(model)) ?? modelRows.find((model) => model.model_type === "Tagging" && isEligible(model));
-      setTaggingModelId((current) => modelRows.some((model) => model.id === current && model.model_type === "Tagging" && isEligible(model)) ? current : defaultTagging?.id || "");
+      setTaggingModelId((current) => modelRows.some((model) => model.id === current && model.model_type === "Tagging" && isEligible(model)) ? current : defaults.tagging);
     },
   });
   const models = useMemo(() => modelsRead.data ?? [], [modelsRead.data]);
@@ -217,7 +217,8 @@ export default function ProjectsPage() {
       setIsCreateOpen(false);
       setName("");
       setDescription("");
-      setOcrModelId("");
+      // CHG-538 UIFIX538-010: the next "new project" starts with the default OCR model again, not an empty choice.
+      setOcrModelId(defaultProjectModelIds(models).ocr);
       setActiveTab("active");
       setPage(1);
       void projectsRead.reload();
@@ -229,24 +230,31 @@ export default function ProjectsPage() {
     }
   }
 
+  // CHG-538 UIFIX538-005: only the impact read for the current target is shown and confirmed.
+  const archiveImpact = archiveImpactForTarget(archiveTarget, archiveImpactRead);
+
   async function openArchive(project: ProjectResponse) {
     if (!project.capabilities.can_archive_project) return;
+    const request = ++archiveRequest.current;
     setArchiveTarget(project);
     setArchiveImpact(null);
     setArchiveConfirmation("");
     setArchiveError(null);
     setLoadingArchiveImpact(true);
     try {
-      setArchiveImpact(await getProjectArchiveImpact(apiFetch, project.id));
+      const impact = await getProjectArchiveImpact(apiFetch, project.id);
+      if (request === archiveRequest.current) setArchiveImpact(impact);
     } catch (caught) {
-      setArchiveError(caught as ApiError | Error);
+      if (request === archiveRequest.current) setArchiveError(caught as ApiError | Error);
     } finally {
-      setLoadingArchiveImpact(false);
+      if (request === archiveRequest.current) setLoadingArchiveImpact(false);
     }
   }
 
   function closeArchive() {
     if (archiving) return;
+    archiveRequest.current += 1;
+    setLoadingArchiveImpact(false);
     setArchiveTarget(null);
     setArchiveImpact(null);
     setArchiveConfirmation("");
@@ -459,7 +467,7 @@ export default function ProjectsPage() {
                     : <span className={`project-authority-badge${project.is_owner ? " owner" : (project.capabilities.can_archive_project || project.capabilities.can_retry_archive_cleanup) ? " execute" : ""}`}>{projectAuthorityLabel(project)}</span>}
                 </header>
                 <p className="project-card-description">{project.description || t("projectsNoDescription")}</p>
-                {owners.length ? <p className="project-card-owners"><UserRound aria-hidden="true" size={14} />{format("projectsOwnersLine", { names: owners.join("、") })}</p> : null}
+                {owners.length ? <p className="project-card-owners"><UserRound aria-hidden="true" size={14} />{format("projectsOwnersLine", { names: formatList(owners, locale) })}</p> : null}
                 {!archived ? <dl className="project-card-metrics">
                   <div><dt><Files aria-hidden="true" size={14} />{t("projectsDocumentCount")}</dt><dd>{formatCount(project.document_count, locale)}</dd></div>
                   <div><dt><FileCheck2 aria-hidden="true" size={14} />{t("projectsPublishedVersionCount")}</dt><dd>{formatCount(project.published_version_count, locale)}</dd></div>

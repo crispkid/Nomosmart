@@ -4,7 +4,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
-from sqlalchemy import and_, delete, or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.orm import Session
 
 from app.api.schemas import (
@@ -19,7 +19,9 @@ from app.api.schemas import (
     IntegrationClientUsageSummary,
 )
 from app.core.errors import AppError
-from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
+from app.core.sql_like import contains_pattern
+from app.core.cursor import cursor_filter_hash
+from app.core.keyset import time_id_page
 from app.db.models import IntegrationClient, IntegrationClientProjectScope, Project, PublicApiRequestLog
 from app.db.session import get_db
 from app.domain.integration_api_keys import generate_api_key
@@ -52,8 +54,7 @@ def list_integration_clients(
     if status:
         statement = statement.where(IntegrationClient.status == status)
     if name and name.strip():
-        escaped = name.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        statement = statement.where(IntegrationClient.name.ilike(f"%{escaped}%", escape="\\"))
+        statement = statement.where(IntegrationClient.name.ilike(contains_pattern(name.strip()), escape="\\"))
     now = datetime.now(UTC)
     if expiry == "expired":
         statement = statement.where(IntegrationClient.expires_at.is_not(None), IntegrationClient.expires_at <= now)
@@ -61,33 +62,26 @@ def list_integration_clients(
         statement = statement.where(or_(IntegrationClient.expires_at.is_(None), IntegrationClient.expires_at > now))
     elif expiry == "expiring_30d":
         statement = statement.where(IntegrationClient.expires_at > now, IntegrationClient.expires_at <= now + timedelta(days=30))
-    if cursor:
-        decoded = decode_cursor(request.app.state.settings, namespace="integration-clients", value=cursor)
-        if decoded.get("filters") != filter_hash:
-            raise AppError("cursor_filter_conflict", "Cursor does not match the requested filters", status_code=422)
-        try:
-            created_at = datetime.fromisoformat(str(decoded["created_at"]))
-            cursor_id = UUID(str(decoded["id"]))
-        except (KeyError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        statement = statement.where(
-            or_(
-                IntegrationClient.created_at < created_at,
-                and_(IntegrationClient.created_at == created_at, IntegrationClient.id < cursor_id),
-            )
-        )
-    clients = list(session.scalars(statement.order_by(IntegrationClient.created_at.desc(), IntegrationClient.id.desc()).limit(limit + 1)))
-    has_more = len(clients) > limit
-    clients = clients[:limit]
-    next_cursor = None
-    if has_more and clients:
-        last = clients[-1]
-        next_cursor = encode_cursor(
-            request.app.state.settings,
-            namespace="integration-clients",
-            payload={"created_at": last.created_at.isoformat(), "id": str(last.id), "filters": filter_hash},
-        )
-    return IntegrationClientPage(items=[_client_response(session, client) for client in clients], next_cursor=next_cursor, has_more=has_more)
+    clients, next_cursor, has_more = time_id_page(
+        session,
+        statement,
+        settings=request.app.state.settings,
+        namespace="integration-clients",
+        cursor=cursor,
+        limit=limit,
+        time_column=IntegrationClient.created_at,
+        id_column=IntegrationClient.id,
+        filter_hash=filter_hash,
+        mismatch_message='Cursor does not match the requested filters',
+        filter_key='filters',
+        mismatch_code='cursor_filter_conflict',
+    )
+    scopes = _project_scopes_by_client(session, [client.id for client in clients])
+    return IntegrationClientPage(
+        items=[_client_response(session, client, project_ids=scopes.get(client.id, [])) for client in clients],
+        next_cursor=next_cursor,
+        has_more=has_more,
+    )
 
 
 @router.post("", response_model=IntegrationClientCreateResponse, status_code=201)
@@ -100,7 +94,6 @@ def create_integration_client(
     require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.CREATE)
     project_ids = _validate_project_ids(session, payload.project_ids)
     token, token_hash, token_prefix = generate_api_key()
-    now = datetime.now(UTC)
     _validate_lifecycle(payload.valid_from, payload.expires_at)
     client = IntegrationClient(
         name=payload.name.strip(),
@@ -351,8 +344,24 @@ def _get_client(session: Session, client_id: UUID, *, for_update: bool = False) 
     return client
 
 
-def _client_response(session: Session, client: IntegrationClient) -> IntegrationClientResponse:
-    project_ids = list(session.scalars(select(IntegrationClientProjectScope.project_id).where(IntegrationClientProjectScope.client_id == client.id).order_by(IntegrationClientProjectScope.created_at)))
+def _project_scopes_by_client(session: Session, client_ids: list[UUID]) -> dict[UUID, list[UUID]]:
+    """Project scopes of several clients in one query, each list in the same created_at order as a single-client read."""
+    scopes: dict[UUID, list[UUID]] = {}
+    if not client_ids:
+        return scopes
+    rows = session.execute(
+        select(IntegrationClientProjectScope.client_id, IntegrationClientProjectScope.project_id)
+        .where(IntegrationClientProjectScope.client_id.in_(client_ids))
+        .order_by(IntegrationClientProjectScope.created_at)
+    )
+    for client_id, project_id in rows:
+        scopes.setdefault(client_id, []).append(project_id)
+    return scopes
+
+
+def _client_response(session: Session, client: IntegrationClient, *, project_ids: list[UUID] | None = None) -> IntegrationClientResponse:
+    if project_ids is None:
+        project_ids = _project_scopes_by_client(session, [client.id]).get(client.id, [])
     requests_per_minute = client.rate_limit_config.get("requests_per_minute") if isinstance(client.rate_limit_config, dict) else None
     return IntegrationClientResponse(
         id=client.id,

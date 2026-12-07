@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from copy import deepcopy
 from math import ceil
 import re
@@ -30,18 +31,9 @@ def is_renderable_layout_node(node: DocumentNode) -> bool:
     return node.type not in _NON_RENDERABLE_NODE_TYPES and not node.metadata.get("structural_child")
 
 
-def renderable_source_anchors(
-    structure: DocumentStructure,
-    *,
-    start_offset: int,
-    end_offset: int,
-) -> list[dict[str, int | str]]:
-    """Resolve exact top-level layout anchors intersecting one canonical range."""
-
+def _intersecting_anchors(nodes, start_offset: int, end_offset: int) -> list[dict[str, int | str]]:
     anchors: list[dict[str, int | str]] = []
-    for node in structure.nodes:
-        if not is_renderable_layout_node(node):
-            continue
+    for node in nodes:
         start = max(start_offset, node.start_offset)
         end = min(end_offset, node.end_offset)
         if end <= start:
@@ -54,6 +46,43 @@ def renderable_source_anchors(
             "anchor_end_offset": end - node.start_offset,
         })
     return anchors
+
+
+def renderable_source_anchors(
+    structure: DocumentStructure,
+    *,
+    start_offset: int,
+    end_offset: int,
+) -> list[dict[str, int | str]]:
+    """Resolve exact top-level layout anchors intersecting one canonical range."""
+
+    return _intersecting_anchors((node for node in structure.nodes if is_renderable_layout_node(node)), start_offset, end_offset)
+
+
+class RenderableAnchorIndex:
+    """renderable_source_anchors for many ranges of one structure (CONTENT538-001).
+
+    Same anchors in the same order; when the renderable nodes are in source order (the parser's output) each lookup
+    only visits the nodes that can intersect the range instead of every node of the document.
+    """
+
+    def __init__(self, structure: DocumentStructure) -> None:
+        self._nodes = [node for node in structure.nodes if is_renderable_layout_node(node)]
+        self._starts = [node.start_offset for node in self._nodes]
+        self._ordered = all(left <= right for left, right in zip(self._starts, self._starts[1:]))
+        self._end_ceiling: list[int] = []
+        ceiling = None
+        for node in self._nodes:
+            ceiling = node.end_offset if ceiling is None else max(ceiling, node.end_offset)
+            self._end_ceiling.append(ceiling)
+
+    def anchors(self, *, start_offset: int, end_offset: int) -> list[dict[str, int | str]]:
+        if not self._ordered:
+            return _intersecting_anchors(self._nodes, start_offset, end_offset)
+        # Nodes before `low` all end at or before start_offset; nodes from `high` start at or after end_offset.
+        low = bisect_right(self._end_ceiling, start_offset)
+        high = bisect_left(self._starts, end_offset)
+        return _intersecting_anchors(self._nodes[low:high], start_offset, end_offset)
 
 
 def build_document_layout(

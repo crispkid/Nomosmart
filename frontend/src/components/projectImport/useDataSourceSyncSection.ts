@@ -3,6 +3,7 @@
 import { useState } from "react";
 import type { CreatedKnowledgeDocument, SourceState } from "@/components/KnowledgeSourceModals";
 import { listDataSourceSyncRuns, queueDataSourceSync, type DataSyncRunResponse } from "@/lib/api";
+import { isSyncRunFinished, waitForNextSyncPoll } from "@/lib/dataSourceSyncPolling";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
 import type { useDocumentList } from "@/lib/useDocumentList";
 import { formatSyncDate, syncRunStep, type DocumentItem } from "./importDocumentModel";
@@ -12,6 +13,8 @@ type DocumentList = ReturnType<typeof useDocumentList>;
 /** Page dependencies shared with the data source sync actions. */
 type DataSourceSyncDeps = Pick<ImportPageDeps, "apiFetch" | "format" | "locale" | "params" | "t"> & Pick<DocumentList, "setCreatedImports" | "setLiveDocuments"> & {
   projectReady: boolean;
+  /** CHG-538 UIFIX538-001: the project's `can_sync_source`; false refuses a manual sync. */
+  canSyncSource?: boolean;
 };
 
 type DataSourceSyncState = ReturnType<typeof useDataSourceSyncState>;
@@ -25,13 +28,13 @@ export function useDataSourceSyncState() {
 
 /** Data source sync actions, created each render once page dependencies exist. */
 export function createDataSourceSyncActions(state: DataSourceSyncState, deps: DataSourceSyncDeps) {
-  const { apiFetch, format, locale, params, t, projectReady, setCreatedImports, setLiveDocuments } = deps;
+  const { apiFetch, canSyncSource, format, locale, params, t, projectReady, setCreatedImports, setLiveDocuments } = deps;
   const { setSyncRunsByDataSource, setSyncRunLoading } = state;
 
-  async function refreshDataSourceSyncRuns(dataSourceId: string) {
+  async function refreshDataSourceSyncRuns(dataSourceId: string, signal?: AbortSignal) {
     setSyncRunLoading((current) => ({ ...current, [dataSourceId]: true }));
     try {
-      const runs = await listDataSourceSyncRuns(apiFetch, params.id, dataSourceId);
+      const runs = await listDataSourceSyncRuns(apiFetch, params.id, dataSourceId, signal);
       setSyncRunsByDataSource((current) => ({ ...current, [dataSourceId]: runs }));
       return runs;
     } finally {
@@ -70,19 +73,38 @@ export function createDataSourceSyncActions(state: DataSourceSyncState, deps: Da
     setLiveDocuments((current) => current.map(applyPatch));
   }
 
-  async function pollDataSourceSyncRun(documentId: string, dataSourceId: string, runId: string) {
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await new Promise((resolve) => window.setTimeout(resolve, attempt === 0 ? 500 : 2000));
-      const runs = await refreshDataSourceSyncRuns(dataSourceId);
+  /** A failed status read ends the "syncing" state with a message instead of leaving it on screen. */
+  function applySyncPollFailure(documentId: string, error: unknown) {
+    const applyPatch = (item: CreatedKnowledgeDocument): CreatedKnowledgeDocument => item.id !== documentId ? item : {
+      ...item,
+      sourceState: "sync_failed",
+      pipeline: { ...item.pipeline, currentStep: t("projectImportSyncStatusUnknown"), elapsed: "", eta: "", error: operationalErrorMessage(error, t, format, "projectImportSyncStatusUnknown") }
+    };
+    setCreatedImports((current) => current.map(applyPatch));
+    setLiveDocuments((current) => current.map(applyPatch));
+  }
+
+  // CHG-538 UIFIX538-002: follow the run until it finishes or the version window closes (the signal aborts).
+  async function pollDataSourceSyncRun(documentId: string, dataSourceId: string, runId: string, signal?: AbortSignal) {
+    for (let attempt = 0; ; attempt += 1) {
+      if (!await waitForNextSyncPoll(attempt, signal)) return;
+      let runs: DataSyncRunResponse[];
+      try {
+        runs = await refreshDataSourceSyncRuns(dataSourceId, signal);
+      } catch (error) {
+        if (!signal?.aborted) applySyncPollFailure(documentId, error);
+        return;
+      }
+      if (signal?.aborted) return;
       const latestRun = runs.find((run) => run.id === runId) ?? runs[0];
       if (!latestRun) continue;
       applySyncRunState(documentId, latestRun);
-      if (["success", "unchanged", "failed"].includes(latestRun.status)) return;
+      if (isSyncRunFinished(latestRun.status)) return;
     }
   }
 
-  async function syncNow(document: DocumentItem) {
-    if (!projectReady) return;
+  async function syncNow(document: DocumentItem, signal?: AbortSignal) {
+    if (!projectReady || canSyncSource === false) return;
     if ("dataSourceId" in document && document.dataSourceId) {
       setCreatedImports((current) => current.map((item) => item.id === document.id ? {
         ...item,
@@ -93,7 +115,7 @@ export function createDataSourceSyncActions(state: DataSourceSyncState, deps: Da
         const run = await queueDataSourceSync(apiFetch, params.id, document.dataSourceId);
         setSyncRunsByDataSource((current) => ({ ...current, [document.dataSourceId!]: [run, ...(current[document.dataSourceId!] ?? []).filter((item) => item.id !== run.id)] }));
         applySyncRunState(document.id, run);
-        void pollDataSourceSyncRun(document.id, document.dataSourceId, run.id);
+        void pollDataSourceSyncRun(document.id, document.dataSourceId, run.id, signal);
       } catch (error) {
         setCreatedImports((current) => current.map((item) => item.id === document.id ? {
           ...item,

@@ -1,6 +1,7 @@
 "use client";
 
 import { resourcePageTitle } from "@/lib/browserTitle";
+import { saveCsvFile } from "@/lib/download";
 
 import { useFeedback } from "@/components/FeedbackProvider";
 import { FeedbackMessage, FeedbackField } from "@/components/FeedbackMessage";
@@ -36,7 +37,8 @@ import { ApprovalEvidenceViewer } from "@/components/ApprovalEvidenceViewer";
 import { ChatResponseEvidence } from "@/components/ChatResponseEvidence";
 import { useAuth } from "@/components/AuthProvider";
 import { approveApprovalTask, getApprovalTask, publishDocumentVersion, rejectApprovalTask, type ApiError, type ApprovalTaskDetail, type ProjectChatCitation } from "@/lib/api";
-import { buildApprovalConversationCsv, canSubmitApprovalDecision } from "@/lib/approvalDetail";
+import { approvalConversationsFromRecords, buildApprovalConversationCsv, canSubmitApprovalDecision } from "@/lib/approvalDetail";
+import { formatDateTime } from "@/lib/dateFormat";
 import { t as translate } from "@/lib/i18n";
 import { useReadResource } from "@/lib/useReadResource";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
@@ -59,6 +61,8 @@ type ApprovalConversation = {
     question: string;
     answer: string;
     time: string;
+    /** CHG-538 UIFIX538-007: the exported time includes the date. */
+    dateTime: string;
     citation: string;
     citations: ProjectChatCitation[];
     evaluation: Evaluation;
@@ -115,14 +119,6 @@ function sourceAnchorFromMapping(sourceMapping: unknown[], fallback: string) {
   return typeof mappedAnchor === "string" && mappedAnchor ? mappedAnchor : fallback;
 }
 
-function downloadTextFile(content: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
-}
 
 export default function ApprovalDetailPage() {
   const params = useParams<{ approvalTaskId: string }>();
@@ -168,14 +164,14 @@ export default function ApprovalDetailPage() {
   const people = liveDetail ? approvalPeople(liveDetail, locale, t) : null;
   const approval = liveDetail?.task.id === params.approvalTaskId && people ? {
     id: liveDetail.task.id,
-    project: liveDetail.task.project_name ?? `Project ${liveDetail.task.project_id.slice(0, 8)}`,
+    project: liveDetail.task.project_name ?? `${t("approvalProjectLabel")} ${liveDetail.task.project_id.slice(0, 8)}`,
     document: liveDetail.document.title,
     version: liveDetail.version.version_label,
     editor: people.submitter,
     manager: people.manager,
     owners: people.owners,
     stage: liveDetail.task.review_stage,
-    submittedAt: new Date(liveDetail.task.submitted_at).toLocaleString(locale === "en" ? "en-US" : "zh-TW"),
+    submittedAt: formatDateTime(liveDetail.task.submitted_at, locale),
     status: liveDetail.task.status,
     priority: liveDetail.request.priority,
     sourceType: liveDetail.document.source_type
@@ -206,29 +202,9 @@ export default function ApprovalDetailPage() {
       markdownContent: chunk.markdown_content
     }));
   }, [evidenceManifest?.chunks, format, liveDetail]);
-  const displayConversations = useMemo<ApprovalConversation[]>(() => {
-    if (!liveDetail?.chat_records.length) return [];
-    const grouped = new Map<string, ApprovalConversation>();
-    for (const record of liveDetail.chat_records) {
-      const group = grouped.get(record.conversation_id) ?? {
-        id: record.conversation_id,
-        title: record.question.length > 24 ? `${record.question.slice(0, 24)}...` : record.question,
-        updatedAt: new Date(record.answered_at || record.asked_at).toLocaleString(locale === "en" ? "en-US" : "zh-TW"),
-        turns: []
-      };
-      group.turns.push({
-        question: record.question,
-        answer: record.answer || t("approvalNoAnswerGenerated"),
-        time: new Date(record.answered_at || record.asked_at).toLocaleTimeString(locale === "en" ? "en-US" : "zh-TW", { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
-        citation: record.reference_docs.length ? `${record.reference_docs.length} live references` : `${approval?.document ?? "Document"} · ${approval?.version ?? ""}`,
-        citations: record.reference_docs,
-        evaluation: (["correct", "needs_revision", "not_evaluated"].includes(record.evaluation) ? record.evaluation : "not_evaluated") as Evaluation,
-        suggestion: ""
-      });
-      grouped.set(record.conversation_id, group);
-    }
-    return [...grouped.values()];
-  }, [approval?.document, approval?.version, liveDetail, locale, t]);
+  const displayConversations = useMemo<ApprovalConversation[]>(() => liveDetail?.chat_records.length
+    ? approvalConversationsFromRecords(liveDetail.chat_records, { locale, t, format, document: approval?.document ?? null, version: approval?.version ?? null })
+    : [], [approval?.document, approval?.version, format, liveDetail, locale, t]);
   const tags = useMemo(() => Array.from(new Set(displayChunks.flatMap((chunk) => chunk.tags))), [displayChunks]);
 
   if (!approval && !loadPending) {
@@ -281,7 +257,7 @@ export default function ApprovalDetailPage() {
   }
 
   function downloadConversationRecords() {
-    downloadTextFile(buildApprovalConversationCsv(displayConversations), `nomosmart-approval-${params.approvalTaskId}-${approval?.version ?? "unknown"}.csv`);
+    saveCsvFile(buildApprovalConversationCsv(displayConversations), `nomosmart-approval-${params.approvalTaskId}-${approval?.version ?? "unknown"}.csv`);
   }
 
   function closeDecision() {

@@ -403,6 +403,10 @@ export function ProjectGraphPreview() {
   const [expandingNodeId, setExpandingNodeId] = useState<string | null>(null);
   // A neighbor expansion that finds the projection not ready hides the graph for that project.
   const [expansionNotReady, setExpansionNotReady] = useState<string | null>(null);
+  // CHG-538 UIFIX538-013: a failed expansion says so (it is not the same as a node without neighbors).
+  const [expansionError, setExpansionError] = useState<{ projectId: string; nodeId: string } | null>(null);
+  // CHG-538 FEREQ538-001 (O12): neighbors already read on this page are merged again without a new request.
+  const neighborCache = useRef(new Map<string, ProjectGraphResponse>());
   const projectId = params?.id ?? null;
   const readGraph = useCallback((signal: AbortSignal) => getProjectGraph(apiFetch, projectId!, 120, signal), [apiFetch, projectId]);
   const graphRead = useReadResource<ProjectGraphResponse>(readGraph, projectId, authReady && Boolean(projectId));
@@ -417,14 +421,24 @@ export function ProjectGraphPreview() {
   function expandNeighborGraph(nodeId: string) {
     const projectId = params?.id;
     if (!authReady || !projectId || expandingNodeId === nodeId || graphStatus !== "live") return;
+    setExpansionError(null);
+    const cacheKey = `${projectId}:${nodeId}`;
+    const cached = neighborCache.current.get(cacheKey);
+    if (cached) {
+      graphRead.update((current) => current.project_id === projectId ? mergeProjectGraphs(current, cached) : cached);
+      return;
+    }
     setExpandingNodeId(nodeId);
     getProjectGraphNeighbors(apiFetch, projectId, nodeId, 80).then((neighborGraph) => {
       if (scopeRef.current !== projectId || neighborGraph.project_id !== projectId) return;
+      neighborCache.current.set(cacheKey, neighborGraph);
       graphRead.update((current) => current.project_id === projectId ? mergeProjectGraphs(current, neighborGraph) : neighborGraph);
     }).catch((error: { code?: string }) => {
       if (scopeRef.current !== projectId) return;
       if (["graph_projection_not_ready", "graph_identity_conflict"].includes(error.code ?? "")) {
         setExpansionNotReady(projectId);
+      } else {
+        setExpansionError({ projectId, nodeId });
       }
     }).finally(() => setExpandingNodeId((current) => current === nodeId ? null : current));
   }
@@ -471,6 +485,7 @@ export function ProjectGraphPreview() {
 
   return (
     <GraphExplorer
+      actionError={expansionError && expansionError.projectId === params?.id && graphStatus === "live" ? t("graphExpandFailed") : undefined}
       layoutScope={params?.id ? `project/${params.id}` : undefined}
       layoutBinding={binding}
       edges={graph.edges}

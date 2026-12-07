@@ -23,6 +23,7 @@ from app.services.audit import add_audit
 CONTENT_UPDATE_TOPIC = "document.content_update.requested"
 ACTIVE_JOB_STATES = ("queued", "running", "failed", "blocked")
 STEP_NAMES = ("generate_markdown", "parse_structure", "auto_tag", "embedding", "staging_index", "build_graph_preview", "cleanup_superseded")
+TAG_REUSE_BATCH_SIZE = 100  # chunks with reused tags written per fence and checkpoint (CONTENT538-001)
 
 
 def effective_pipeline(session, version_id):
@@ -520,7 +521,7 @@ def _pending_chunks(session, job):
 
 def _prepare_chunks(session, settings, project, document, version, job):
     from app.domain.chunk_representations import build_manual_chunk_representation
-    from app.domain.document_layout import build_document_layout, renderable_source_anchors
+    from app.domain.document_layout import RenderableAnchorIndex, build_document_layout
     from app.domain.extraction_pipeline import _create_structure_chunks
     from app.domain.markdown_structure import MarkdownStructureParser
     old = session.get(DocumentContentState,version.id).current_markdown
@@ -533,18 +534,29 @@ def _prepare_chunks(session, settings, project, document, version, job):
         "content_source":{"revision":job.target_revision,"canonical_sha256":job.target_sha256}}
     shadow.chunk_strategy.pop("embedding_input_contract", None)  # New explicit content operation gets a new contract.
     shadow.embedding_model_id = project.embedding_model_id or version.embedding_model_id
+    # CONTENT538-001: the new Markdown is parsed once per update; chunking reuses this parse.
+    structure = MarkdownStructureParser().parse(new)
     try:
         chunks = _create_structure_chunks(session,settings,project,document,shadow,new,replace_existing=False,
-            persist_status="pending_content_update",identity_namespace=job.id) if new.strip() else []
+            persist_status="pending_content_update",identity_namespace=job.id,parsed=structure) if new.strip() else []
     except AppError as exc:
         if exc.code not in {"chunk_content_required","markdown_structure_empty"}:
             raise
         chunks = []
-    structure = MarkdownStructureParser().parse(new)
     preserved = []
     legacy = {item["chunk_id"]:(item["start"],item["end"]) for item in (job.checkpoint or {}).get("legacy_preserved",[])}
+    # Each source chunk's range in the new text is computed once; matching below looks chunks up by that range.
+    mapped_ranges = {original.id: legacy.get(str(original.id)) or rebase_range(equal,original.start_offset,original.end_offset)
+                     for original in source_chunks}
+    sources_by_range: dict[tuple[int, int], list] = {}
     for original in source_chunks:
-        mapped = legacy.get(str(original.id)) or rebase_range(equal,original.start_offset,original.end_offset)
+        if mapped_ranges[original.id] is not None:
+            sources_by_range.setdefault(mapped_ranges[original.id], []).append(original)
+    sources_by_id = {}
+    for original in source_chunks:
+        sources_by_id.setdefault(original.id, original)
+    for original in source_chunks:
+        mapped = mapped_ranges[original.id]
         if original.is_manual_edited and mapped and new[mapped[0]:mapped[1]] == original.markdown_content:
             if not any(mapped[0] < end and start < mapped[1] for start,end,_ in preserved):
                 preserved.append((*mapped,original))
@@ -600,23 +612,23 @@ def _prepare_chunks(session, settings, project, document, version, job):
             if value:
                 split_chunks.append(value)
         chunks = sorted(split_chunks,key=lambda c:(c.start_offset,c.end_offset))
+    anchor_index = RenderableAnchorIndex(structure)
     for index,chunk in enumerate(chunks,1):
         chunk.chunk_index,chunk.sequence = index,index
         raw = new[chunk.start_offset:chunk.end_offset]
-        anchors = renderable_source_anchors(structure,start_offset=chunk.start_offset,end_offset=chunk.end_offset)
+        anchors = anchor_index.anchors(start_offset=chunk.start_offset,end_offset=chunk.end_offset)
         if not anchors:
             raise AppError("chunk_source_mapping_invalid","Edited chunk has no exact canonical anchor",status_code=422)
-        original = next((c for c in source_chunks if (legacy.get(str(c.id)) or rebase_range(equal,c.start_offset,c.end_offset)) ==
-                         (chunk.start_offset,chunk.end_offset) and c.markdown_content == raw and c.heading_path == chunk.heading_path),None)
+        original = next((c for c in sources_by_range.get((chunk.start_offset,chunk.end_offset),())
+                         if c.markdown_content == raw and c.heading_path == chunk.heading_path),None)
         if original is None and chunk.is_manual_edited and chunk.parent_chunk_id:
             # Manual preservation is already bound to an exact source span.
             # Re-parsed heading context can change without invalidating the
             # human assignment; automatic tag/vector reuse has separate checks.
-            parent = next((c for c in source_chunks if c.id == chunk.parent_chunk_id), None)
+            parent = sources_by_id.get(chunk.parent_chunk_id)
             if (parent is not None and parent.is_manual_edited and parent.project_id == project.id
                 and parent.document_id == document.id and parent.document_version_id == job.source_version_id
-                and (legacy.get(str(parent.id)) or rebase_range(equal,parent.start_offset,parent.end_offset)) ==
-                    (chunk.start_offset,chunk.end_offset) and parent.markdown_content == raw):
+                and mapped_ranges[parent.id] == (chunk.start_offset,chunk.end_offset) and parent.markdown_content == raw):
                 original = parent
         chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"content_update_id":str(job.id),
             "content_update_source_chunk_id":str(original.id) if original else None}
@@ -641,7 +653,7 @@ def _prepare_chunks(session, settings, project, document, version, job):
 
 
 def _tag_chunks(session,settings,project,version,job,token):
-    from app.domain.chunk_references import carry_chunk_references
+    from app.domain.chunk_references import carry_chunk_references_batch
     from app.domain.extraction_pipeline import (resolve_tagging_model,_generate_pipeline_tags,_tag_metadata,_result_tags,_attach_chunk_tag)
     from app.domain.system_prompts import resolve_system_prompt
     if not job.pending_markdown.strip() or not _pending_chunks(session,job):
@@ -658,41 +670,72 @@ def _tag_chunks(session,settings,project,version,job,token):
         _fence(session,job.id,token,settings)
         _checkpoint(session,job,provider_inflight=None,document_tags=_result_tags(result),
                     document_tag_metadata={**_tag_metadata(result,model=model,pipeline=pipeline,scope="document"),"llm_config_version":model.config_version})
-    for chunk in _pending_chunks(session,job):
-        done = list((job.checkpoint or {}).get("tagged_chunks") or [])
-        if str(chunk.id) in done:
-            continue
+    # CONTENT538-001: chunks whose tags are reused (no model call) are written in batches under one fence and one
+    # checkpoint per batch; a chunk that needs the model keeps its own fence before and after the call.
+    pending = _pending_chunks(session,job)
+    done = list((job.checkpoint or {}).get("tagged_chunks") or [])
+    todo = [chunk for chunk in pending if str(chunk.id) not in set(done)]
+    original_ids = {UUID(value) for chunk in todo if (value := (chunk.chunk_strategy or {}).get("content_update_source_chunk_id"))}
+    originals = {row.id: row for row in session.scalars(select(Chunk).where(Chunk.id.in_(original_ids)))} if original_ids else {}
+    links_by_original: dict[UUID, list[ChunkTag]] = {}
+    if original_ids:
+        for link in session.scalars(select(ChunkTag).where(ChunkTag.chunk_id.in_(original_ids))):
+            links_by_original.setdefault(link.chunk_id, []).append(link)
+    receipt_base = {"model_id":str(model.id),"config_version":model.config_version,"prompt_sha256":prompt.content_hash}
+    batch = []
+
+    def copy_links(chunk, links, *, everything):
+        for link in links:
+            if link.source == "manual" or everything:
+                session.add(ChunkTag(chunk_id=chunk.id,tag_id=link.tag_id,source=link.source,metadata_=dict(link.metadata_ or {}),
+                    confidence_score=link.confidence_score,created_by=link.created_by,created_at=link.created_at))
+
+    def flush_reused():
+        if not batch:
+            return
+        _fence(session,job.id,token,settings)
+        for chunk,original,links,input_sha in batch:
+            copy_links(chunk,links,everything=True)
+            chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"tag_receipt":{**receipt_base,"input_sha256":input_sha}}
+        carry_chunk_references_batch(session,version,[(chunk,original) for chunk,original,_,_ in batch])  # CHG-442 REF442-001
+        done.extend(str(chunk.id) for chunk,_,_,_ in batch)
+        _checkpoint(session,job,provider_inflight=None,tagged_chunks=list(done))
+        batch.clear()
+
+    for chunk in todo:
         original_id = (chunk.chunk_strategy or {}).get("content_update_source_chunk_id")
-        original = session.get(Chunk,UUID(original_id)) if original_id else None
-        links = list(session.scalars(select(ChunkTag).where(ChunkTag.chunk_id == original.id))) if original else []
+        original = (originals.get(UUID(original_id)) or session.get(Chunk,UUID(original_id))) if original_id else None
+        links = links_by_original.get(original.id, []) if original else []
         input_text = (chunk.retrieval_text or chunk.markdown_content).strip()
         input_sha = text_digest(input_text)
         receipt = (original.chunk_strategy or {}).get("tag_receipt",{}) if original else {}
-        reusable = original is not None and receipt == {"model_id":str(model.id),"config_version":model.config_version,
-            "prompt_sha256":prompt.content_hash,"input_sha256":input_sha} and all(link.source == "manual" or (
+        reusable = original is not None and receipt == {**receipt_base,"input_sha256":input_sha} and all(link.source == "manual" or (
             link.source == "llm" and (link.metadata_ or {}).get("llm_model_id") == str(model.id)
             and (link.metadata_ or {}).get("llm_config_version") == model.config_version
             and (link.metadata_ or {}).get("system_prompt_content_hash") == prompt.content_hash) for link in links)
+        if reusable:
+            batch.append((chunk,original,links,input_sha))
+            if len(batch) >= TAG_REUSE_BATCH_SIZE:
+                flush_reused()
+            continue
+        flush_reused()
         _fence(session,job.id,token,settings)
         if original:
-            for link in links:
-                if link.source == "manual" or reusable:
-                    session.add(ChunkTag(chunk_id=chunk.id,tag_id=link.tag_id,source=link.source,metadata_=dict(link.metadata_ or {}),
-                        confidence_score=link.confidence_score,created_by=link.created_by,created_at=link.created_at))
-        if not reusable:
-            _provider_start(session,job,str(chunk.id),model,input_sha)
-            result = _generate_pipeline_tags(session=session,settings=settings,model=model,prompt=prompt,
-                text=input_text,max_tags=5,allow_empty=True,usage_purpose="chunk_auto_tag",project=project,
-                version=version,pipeline=pipeline,chunk_id=chunk.id)
-            _fence(session,job.id,token,settings)
-            metadata = {**_tag_metadata(result,model=model,pipeline=pipeline,scope="chunk",chunk_id=chunk.id),"llm_config_version":model.config_version}
-            metadata["tag_input_sha256"] = input_sha
-            for value in _result_tags(result,allow_empty=True):
-                _attach_chunk_tag(session,project.id,chunk.id,value,source="llm",actor_user_id=job.actor_user_id,metadata=metadata)
-        chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"tag_receipt":{"model_id":str(model.id),
-            "config_version":model.config_version,"prompt_sha256":prompt.content_hash,"input_sha256":input_sha}}
-        carry_chunk_references(session,version,chunk,original)  # CHG-442 REF442-001: rule-only, no provider call
-        _checkpoint(session,job,provider_inflight=None,tagged_chunks=done+[str(chunk.id)])
+            copy_links(chunk,links,everything=False)
+        _provider_start(session,job,str(chunk.id),model,input_sha)
+        result = _generate_pipeline_tags(session=session,settings=settings,model=model,prompt=prompt,
+            text=input_text,max_tags=5,allow_empty=True,usage_purpose="chunk_auto_tag",project=project,
+            version=version,pipeline=pipeline,chunk_id=chunk.id)
+        _fence(session,job.id,token,settings)
+        metadata = {**_tag_metadata(result,model=model,pipeline=pipeline,scope="chunk",chunk_id=chunk.id),"llm_config_version":model.config_version}
+        metadata["tag_input_sha256"] = input_sha
+        for value in _result_tags(result,allow_empty=True):
+            _attach_chunk_tag(session,project.id,chunk.id,value,source="llm",actor_user_id=job.actor_user_id,metadata=metadata)
+        chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"tag_receipt":{**receipt_base,"input_sha256":input_sha}}
+        carry_chunk_references_batch(session,version,[(chunk,original)])  # CHG-442 REF442-001: rule-only, no provider call
+        done.append(str(chunk.id))
+        _checkpoint(session,job,provider_inflight=None,tagged_chunks=list(done))
+    flush_reused()
     _checkpoint(session,job,tagging_done=True,llm_model_id=str(model.id))
 
 

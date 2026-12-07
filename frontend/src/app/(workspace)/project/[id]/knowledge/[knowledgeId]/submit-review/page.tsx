@@ -16,8 +16,10 @@ import { ChatResponseEvidence } from "@/components/ChatResponseEvidence";
 import { getDocumentVersionSubmissionEvidence, getKnowledgeDetail, submitDocumentVersionReview, type ApprovalRequestResponse, type KnowledgeDetailResponse, type ProjectChatCitation, type ProjectChatRecordResponse, type SubmissionEvidenceResponse } from "@/lib/api";
 import { t as translate } from "@/lib/i18n";
 import { formatShortDateTime as formatDateTime } from "@/lib/dateFormat";
-import { csvCell } from "@/lib/csvExport";
+import { csvDocument } from "@/lib/csvExport";
+import { saveCsvFile } from "@/lib/download";
 import { useReadResource } from "@/lib/useReadResource";
+import { currentWorkingVersion, listDocumentVersions } from "@/lib/submissionVersion";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
 
@@ -27,15 +29,6 @@ function evaluationLabel(value: ProjectChatRecordResponse["evaluation"], t: Tran
   if (value === "correct") return t("submitReviewEvaluationCorrect");
   if (value === "needs_revision") return t("submitReviewEvaluationNeedsRevision");
   return t("submitReviewEvaluationNotEvaluated");
-}
-
-function downloadTextFile(content: string, filename: string) {
-  const url = URL.createObjectURL(new Blob([content], { type: "text/csv;charset=utf-8" }));
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 function citationSummary(record: ProjectChatRecordResponse) {
@@ -51,9 +44,17 @@ export default function SubmitReviewPage() {
   const t = useMemo<Translate>(() => (key) => translate(key, locale), [locale]);
   // OPT424-035: the submission evidence is one read resource bound to the route and session fetch.
   const route = JSON.stringify([params.id, params.knowledgeId]);
+  // FEREQ538-001 (O9): the evidence already contains the knowledge detail; only the version id is read first.
+  // Without a version list (or an empty one) the knowledge detail read returns the same id or error as before.
   const readEvidence = useCallback(async (signal: AbortSignal) => {
-    const loaded = await getKnowledgeDetail(apiFetch, params.id, params.knowledgeId, signal);
-    return getDocumentVersionSubmissionEvidence(apiFetch, params.id, loaded.document.id, loaded.version.id, signal);
+    let versionId: string | undefined;
+    try {
+      versionId = currentWorkingVersion(await listDocumentVersions(apiFetch, params.knowledgeId, signal), params.id, params.knowledgeId)?.id;
+    } catch (error) {
+      if (signal.aborted) throw error;
+    }
+    if (!versionId) versionId = (await getKnowledgeDetail(apiFetch, params.id, params.knowledgeId, signal)).version.id;
+    return getDocumentVersionSubmissionEvidence(apiFetch, params.id, params.knowledgeId, versionId, signal);
   }, [apiFetch, params.id, params.knowledgeId]);
   const evidenceRead = useReadResource<SubmissionEvidenceResponse>(readEvidence, route, authReady);
   const evidence = evidenceRead.data;
@@ -135,8 +136,8 @@ export default function SubmitReviewPage() {
       citationSummary(record),
       record.evaluation,
       record.revision_suggestion ?? ""
-    ].map(csvCell).join(","));
-    downloadTextFile(`\uFEFF${headers.join(",")}\n${rows.join("\n")}`, `nomosmart-submission-chat-${new Date().toISOString().slice(0, 10)}.csv`);
+    ]);
+    saveCsvFile(csvDocument(headers, rows), `nomosmart-submission-chat-${new Date().toISOString().slice(0, 10)}.csv`);
   }
 
   function toggleConversation(conversationId: string) {

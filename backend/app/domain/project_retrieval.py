@@ -10,10 +10,9 @@ import json
 import logging
 import re
 from collections import Counter
-import urllib.request
+import urllib.error
 
 from app.api.schemas import ProjectChatCitation
-from app.core.config import get_settings
 from app.core.errors import AppError, error_code
 from app.db.models import AIModel, ActiveVersionManifest, Chunk, ChunkReference, Document, DocumentVersion, EmbeddingProfile, Project
 from app.domain.ai_provider import generate_rag_answer
@@ -26,7 +25,7 @@ from app.domain.retrieval_tuning import RetrievalTuning, as_tuning, rerank_selec
 from app.domain.review_publish import published_index_name
 from app.domain.staging_retention import require_unexpired
 from app.domain.system_prompts import resolve_system_prompt
-from base64 import b64encode
+from app.integrations import opensearch_client
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 from uuid import UUID
@@ -811,15 +810,9 @@ def _opensearch_search(index_name: str, body: dict) -> dict:  # pragma: no cover
     from app.core.config import get_settings
 
     settings = get_settings()
-    context = settings.opensearch_ssl_context
-    request = urllib.request.Request(f"{settings.opensearch_url.rstrip('/')}/{index_name}/_search", data=json.dumps(body).encode("utf-8"), method="POST", headers={"content-type": "application/json"})
-    username = settings.opensearch_username.get_secret_value()
-    password = settings.opensearch_password.get_secret_value()
-    if username or password:
-        token = b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
-        request.add_header("authorization", f"Basic {token}")
     try:
-        with urllib.request.urlopen(request, timeout=10, context=context) as response:  # noqa: S310
+        with opensearch_client.open_request(settings, "POST", f"{settings.opensearch_url.rstrip('/')}/{index_name}/_search",
+                                            json.dumps(body).encode("utf-8"), timeout=10) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:

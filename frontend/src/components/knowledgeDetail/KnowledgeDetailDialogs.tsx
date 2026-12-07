@@ -1,11 +1,15 @@
 "use client";
 
 import { useEffect } from "react";
+import dynamic from "next/dynamic";
 import { Loader2, Trash2, X } from "lucide-react";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
-import { VersionGraphPreview } from "@/components/VersionGraphPreview";
+import { LazyLoading } from "@/components/LazyLoading";
 import { Modal } from "@/components/Modal";
 import { useI18n } from "@/lib/i18nClient";
+
+// LAZY538-001: the graph engine loads only when the graph preview opens.
+const VersionGraphPreview = dynamic(() => import("@/components/VersionGraphPreview").then(module => module.VersionGraphPreview), { ssr: false, loading: () => <LazyLoading /> });
 
 /**
  * Chunk delete confirmation on the knowledge detail page (D424-18). Mounted only

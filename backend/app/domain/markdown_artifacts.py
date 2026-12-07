@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import hashlib
 import json
 import re
@@ -136,6 +137,13 @@ def paragraph_source_ranges(markdown: str) -> dict[str, SourceRange]:
     return ranges
 
 
+@lru_cache(maxsize=4)
+def _parsed_markdown(markdown: str):
+    """P17 (CONTENT538-001): callers normalize every chunk of one document against the same Markdown; parse it once.
+    The parsed structure is immutable (frozen dataclasses) and only read here."""
+    return MarkdownStructureParser().parse(markdown)
+
+
 def normalize_source_mappings(
     content: str,
     source_mapping: list[Any] | None,
@@ -145,7 +153,7 @@ def normalize_source_mappings(
     if not mappings:
         return []
     anchors = paragraph_source_ranges(markdown) if markdown is not None else {}
-    structure = MarkdownStructureParser().parse(markdown) if markdown is not None and any(
+    structure = _parsed_markdown(markdown) if markdown is not None and any(
         mapping.get("mapping_content") == "markdown_fragment_v2" for mapping in mappings
     ) else None
     return [

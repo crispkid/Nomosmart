@@ -1,6 +1,6 @@
 // Session, project, integration client, member, document and knowledge requests (split from lib/api.ts, OPT424-038).
 import { apiBaseUrl } from "@/lib/oidc";
-import { apiJson, apiResponseError, type ApiFetch } from "./core";
+import { apiBlob, apiJson, apiResponseError, type ApiFetch } from "./core";
 import type {
   DataSourceConnectionPayload, DataSourceConnectionTestResponse, DataSourceCreateResponse, DataSyncRunResponse,
   DocumentDuplicateMatch, DocumentSummary, DocumentUpdateResponse, DocumentUploadResponse, PipelineRunDetail, PipelineSummary
@@ -140,11 +140,7 @@ export async function autoTagDocument(apiFetch: ApiFetch, projectId: string, doc
   return apiJson<KnowledgeDetailResponse>(apiFetch, `/projects/${projectId}/documents/${documentId}/versions/${versionId}/tags/auto`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ max_tags: 5 }) });
 }
 export async function getKnowledgeArtifactBlob(apiFetch: ApiFetch, path: string, signal?: AbortSignal) {
-  const response = await apiFetch(`${apiBaseUrl()}${path}`, { cache: "no-store", signal });
-  if (!response.ok) {
-    throw await apiResponseError(response);
-  }
-  return response.blob();
+  return apiBlob(apiFetch, path, { signal });
 }
 export async function retryPipelineStep(apiFetch: ApiFetch, projectId: string, documentId: string, versionId: string, pipelineId: string, stepName: string) {
   return apiJson<PipelineRunDetail>(apiFetch, `/projects/${projectId}/documents/${documentId}/versions/${versionId}/pipelines/${pipelineId}/retry`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ step_name: stepName }) });

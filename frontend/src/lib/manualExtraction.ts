@@ -6,7 +6,7 @@ const activeExecutionPhases = new Set(["queued", "starting_parser", "parsing", "
 const terminalExecutionPhases = new Set(["completed", "failed", "cancelled", "recovery_required"]);
 
 function filePipeline(document: Document): boolean {
-  return Boolean(document.isLive && document.sourceType === "File upload"
+  return Boolean(document.isLive && document.sourceType === "file_upload"
     && document.documentStatus !== "deleted" && document.sourceState === "pipeline");
 }
 

@@ -12,6 +12,7 @@ import { MutationOutcomeUnknown } from "@/lib/transportError";
 import type { TranslationKey } from "@/lib/i18nClient";
 import { modalScope, type ModalState } from "./modalState";
 import type { WorkspaceViewDeps } from "./viewDeps";
+import { formatDateMinute } from "@/lib/dateFormat";
 
 /** Dependencies shared with the rest of the workspace, read when a handler runs. */
 type ApiKeySectionDeps = {
@@ -196,12 +197,12 @@ export function createApiKeyActions(state: ApiKeyState, deps: ApiKeySectionDeps)
 type ApiKeyActions = ReturnType<typeof createApiKeyActions>;
 
 /** API key view: JSX moved verbatim from SystemManagementWorkspace (OPT424-038). */
-export function createApiKeyView(state: ApiKeyState, actions: ApiKeyActions, deps: Pick<WorkspaceViewDeps, "activeProjects" | "canCreateSystemManagement" | "canDeleteSystemManagement" | "canEditSystemManagement" | "clientNextCursor" | "closeModal" | "discardModal" | "format" | "modal" | "modalBlocked" | "projectNameById" | "renderListPager" | "renderProjectSearch" | "renderSectionReadNotice" | "sectionReady" | "setModal" | "submitting" | "t">) {
+export function createApiKeyView(state: ApiKeyState, actions: ApiKeyActions, deps: Pick<WorkspaceViewDeps, "activeProjects" | "locale" | "canCreateSystemManagement" | "canDeleteSystemManagement" | "canEditSystemManagement" | "clientNextCursor" | "closeModal" | "discardModal" | "format" | "modal" | "modalBlocked" | "projectNameById" | "renderListPager" | "renderProjectSearch" | "renderSectionReadNotice" | "sectionReady" | "setModal" | "submitting" | "t">) {
   const { integrationClients, apiKeyProjectDraft, apiKeyScopeDrafts, clientQuery, setClientQuery, clientCursors, setClientCursors, clientPageSize, setClientPageSize } = state;
   const { refreshIntegrationClients, toggleApiKeyProjectDraft, toggleApiKeyScopeDraft, renderApiKeyDateField, openApiKeyCreateModal, openApiKeyManageModal, submitApiKey, saveApiKeyManagement, rotateApiKey, setApiKeyStatus, revokeApiKey, apiKeyStatusLabel } = actions;
 
   function renderApiKeyPanel() {
-    const { canCreateSystemManagement, clientNextCursor, format, projectNameById, renderListPager, sectionReady, t } = deps;
+    const { canCreateSystemManagement, clientNextCursor, format, locale, projectNameById, renderListPager, sectionReady, t } = deps;
     return (
       <SettingsCard panel="clients">
       <SectionHeader
@@ -219,7 +220,7 @@ export function createApiKeyView(state: ApiKeyState, actions: ApiKeyActions, dep
           return <article className="system-api-key-row" key={client.id}>
             <header><div><strong>{client.name}</strong><small>{format("systemApiKeyVersionIdentity", { prefix: client.api_key_prefix, version: client.api_key_version })}</small></div><StateBadge tone={apiKeyStatusTone(client)}>{apiKeyStatusLabel(client)}</StateBadge></header>
             <p>{client.description || t("systemApiKeyNoDescription")}</p>
-            <dl className="system-api-key-metrics"><div><dt>{t("systemApiKeySuccessCount")}</dt><dd>{client.success_count}</dd></div><div><dt>{t("systemApiKeyFailureCount")}</dt><dd>{client.failure_count}</dd></div><div><dt>{t("systemApiKeyLastUsed")}</dt><dd>{client.last_used_at ? client.last_used_at.slice(0, 16).replace("T", " ") : "—"}</dd></div><div><dt>{t("systemApiKeyExpiresAt")}</dt><dd>{client.expires_at ? client.expires_at.slice(0, 16).replace("T", " ") : t("systemApiKeyNoExpiry")}</dd></div><div><dt>{t("systemApiKeyAuthorizedProjects")}</dt><dd>{format("systemApiKeyAuthorizedProjectsValue", { count: client.project_ids.length })}</dd></div></dl>
+            <dl className="system-api-key-metrics"><div><dt>{t("systemApiKeySuccessCount")}</dt><dd>{client.success_count}</dd></div><div><dt>{t("systemApiKeyFailureCount")}</dt><dd>{client.failure_count}</dd></div><div><dt>{t("systemApiKeyLastUsed")}</dt><dd>{client.last_used_at ? formatDateMinute(client.last_used_at, locale) : "—"}</dd></div><div><dt>{t("systemApiKeyExpiresAt")}</dt><dd>{client.expires_at ? formatDateMinute(client.expires_at, locale) : t("systemApiKeyNoExpiry")}</dd></div><div><dt>{t("systemApiKeyAuthorizedProjects")}</dt><dd>{format("systemApiKeyAuthorizedProjectsValue", { count: client.project_ids.length })}</dd></div></dl>
             <div className="system-api-key-scope-summary"><span>{t("systemApiKeyProjectScopes")}</span><strong>{projectSummary}</strong></div>
             <footer><button className="icon-text-button" onClick={() => openApiKeyManageModal(client)} type="button"><Settings2 size={15} />{t("systemApiKeyManage")}</button></footer>
           </article>;

@@ -1,11 +1,16 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import hmac
+import os
 import ssl
+import threading
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import quote, urljoin, urlparse
+from xml.etree import ElementTree
+from xml.sax.saxutils import escape
 
 import httpx
 
@@ -39,14 +44,59 @@ class S3ClientConfig:
             region=settings.s3_region,
             access_key=settings.s3_access_key_id.get_secret_value(),
             secret_key=settings.s3_secret_access_key.get_secret_value(),
-            verify_tls=settings.s3_httpx_verify,
+            verify_tls=_settings_tls(settings)[1],
         )
+
+
+# S3CLIENT538-001: one TLS setting and one connection pool per process and S3 TLS settings, reused by every
+# S3ObjectStorage built from the application settings. Keyed by process id so a forked worker never reuses its
+# parent's sockets. Credentials are not part of the pool: every request is signed on its own.
+_SHARED_LOCK = threading.Lock()
+_SHARED_TLS: dict[tuple, bool | ssl.SSLContext] = {}
+_SHARED_CLIENTS: dict[tuple, httpx.Client] = {}
+DELETE_BATCH_LIMIT = 1000  # S3 DeleteObjects accepts at most 1000 keys per request.
+_DELETE_RESPONSE_LIMIT = 8 * 1024 * 1024
+
+
+def _settings_tls(settings: Settings) -> tuple[tuple, bool | ssl.SSLContext]:
+    key = (os.getpid(), bool(settings.s3_verify_tls), settings.s3_ca_cert_path.strip())
+    with _SHARED_LOCK:
+        verify = _SHARED_TLS.get(key)
+        if verify is None:
+            verify = settings.s3_httpx_verify
+            _SHARED_TLS[key] = verify
+        return key, verify
+
+
+def _shared_client(key: tuple, verify: bool | ssl.SSLContext) -> httpx.Client:
+    with _SHARED_LOCK:
+        client = _SHARED_CLIENTS.get(key)
+        if client is None:
+            client = httpx.Client(verify=verify)
+            _SHARED_CLIENTS[key] = client
+        return client
 
 
 class S3ObjectStorage(ObjectStorage):
     def __init__(self, settings: Settings | S3ClientConfig) -> None:
-        self.config = settings if isinstance(settings, S3ClientConfig) else S3ClientConfig.from_settings(settings)
-        self.object_prefix = "" if isinstance(settings, S3ClientConfig) else settings.s3_object_prefix
+        if isinstance(settings, S3ClientConfig):
+            # An explicit configuration (data sources, probes) keeps one-shot connections: it is not a shared setting.
+            self.config, self.object_prefix, self._http = settings, "", httpx
+        else:
+            tls_key, verify = _settings_tls(settings)
+            self.config = S3ClientConfig.from_settings(settings)
+            self.object_prefix = settings.s3_object_prefix
+            self._http = _shared_client(tls_key, verify)
+
+    def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
+        if self._http is httpx:
+            return httpx.request(method, url, verify=self.config.verify_tls, **kwargs)
+        return self._http.request(method, url, **kwargs)
+
+    def _stream(self, method: str, url: str, **kwargs):
+        if self._http is httpx:
+            return httpx.stream(method, url, verify=self.config.verify_tls, **kwargs)
+        return self._http.stream(method, url, **kwargs)
 
     def put_object(self, *, bucket: str, key: str, body: bytes | UploadContent, content_type: str | None) -> StoredObject:
         if self.object_prefix and not key.startswith(self.object_prefix):
@@ -62,7 +112,7 @@ class S3ObjectStorage(ObjectStorage):
         headers = self._signed_headers("PUT", url, b"", now, content_type, payload_hash=source.sha256, content_length=source.size)
         try:
             # Only response headers are needed. Never buffer an untrusted S3 error body.
-            with httpx.stream("PUT", url, content=source.chunks(), headers=headers, timeout=30, verify=self.config.verify_tls) as response:
+            with self._stream("PUT", url, content=source.chunks(), headers=headers, timeout=30) as response:
                 status, etag = response.status_code, response.headers.get("etag")
         except httpx.HTTPError as exc:
             raise AppError("s3_upload_failed", "S3 upload failed", status_code=503) from exc
@@ -88,11 +138,11 @@ class S3ObjectStorage(ObjectStorage):
             if max_bytes is None:
                 # Preserve existing unlimited callers; native OCR always supplies
                 # its validated effective cap and uses the streaming branch.
-                response = httpx.get(url, headers=headers, timeout=30, verify=self.config.verify_tls)
+                response = self._send("GET", url, headers=headers, timeout=30)
                 check_status(response.status_code)
                 body, metadata = response.content, response.headers
             else:
-                with httpx.stream("GET", url, headers=headers, timeout=30, verify=self.config.verify_tls) as response:
+                with self._stream("GET", url, headers=headers, timeout=30) as response:
                     check_status(response.status_code)
                     metadata = response.headers
                     length = metadata.get("content-length")
@@ -114,17 +164,49 @@ class S3ObjectStorage(ObjectStorage):
         url = self._object_url(bucket, key)
         headers = self._signed_headers("DELETE", url, b"", datetime.now(UTC), None)
         try:
-            response = httpx.delete(url, headers=headers, timeout=30, verify=self.config.verify_tls)
+            response = self._send("DELETE", url, headers=headers, timeout=30)
         except httpx.HTTPError as exc:
             raise AppError("s3_delete_failed", "S3 object deletion failed", status_code=503) from exc
         if response.status_code not in {200, 202, 204, 404}:
             raise AppError("s3_delete_failed", "S3 object deletion failed", status_code=503, details={"status_code": response.status_code})
 
+    def delete_objects(self, *, bucket: str, keys: list[str]) -> int:
+        """Delete keys with S3 DeleteObjects, at most DELETE_BATCH_LIMIT keys per request.
+
+        A missing key counts as deleted (as in delete_object). Any other per-key error, or a refused request, raises
+        s3_delete_failed after the batch; keys of earlier batches stay deleted. Returns the number of requests sent.
+        """
+        url = urljoin(self.config.endpoint_url.rstrip("/") + "/", f"{quote(bucket, safe='')}/") + "?delete="
+        requests = 0
+        for start in range(0, len(keys), DELETE_BATCH_LIMIT):
+            batch = keys[start:start + DELETE_BATCH_LIMIT]
+            body = ("<Delete><Quiet>true</Quiet>" + "".join(f"<Object><Key>{escape(key)}</Key></Object>" for key in batch)
+                    + "</Delete>").encode("utf-8")
+            headers = self._signed_headers("POST", url, body, datetime.now(UTC), "application/xml", content_length=len(body))
+            headers["content-md5"] = base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode("ascii")
+            requests += 1
+            try:
+                with self._stream("POST", url, content=body, headers=headers, timeout=60) as response:
+                    status = response.status_code
+                    payload = bytearray()
+                    for part in response.iter_bytes():
+                        payload.extend(part)
+                        if len(payload) > _DELETE_RESPONSE_LIMIT:
+                            raise AppError("s3_delete_failed", "S3 object deletion failed", status_code=503)
+            except httpx.HTTPError as exc:
+                raise AppError("s3_delete_failed", "S3 object deletion failed", status_code=503) from exc
+            if status >= 300:
+                raise AppError("s3_delete_failed", "S3 object deletion failed", status_code=503, details={"status_code": status})
+            failed = _delete_errors(bytes(payload))
+            if failed:
+                raise AppError("s3_delete_failed", "S3 object deletion failed", status_code=503, details={"failed_count": failed})
+        return requests
+
     def object_status(self, *, bucket: str, key: str) -> tuple[str | None, int | None]:
         url = self._object_url(bucket, key)
         headers = self._signed_headers("HEAD", url, b"", datetime.now(UTC), None)
         try:
-            response = httpx.head(url, headers=headers, timeout=15, verify=self.config.verify_tls)
+            response = self._send("HEAD", url, headers=headers, timeout=15)
         except httpx.HTTPError as exc:
             raise AppError("s3_object_check_failed", "S3 object readiness check failed", status_code=503) from exc
         if response.status_code == 404:
@@ -139,7 +221,7 @@ class S3ObjectStorage(ObjectStorage):
         now = datetime.now(UTC)
         headers = self._signed_headers("HEAD", url, b"", now, None)
         try:
-            response = httpx.head(url, headers=headers, timeout=timeout, verify=self.config.verify_tls)
+            response = self._send("HEAD", url, headers=headers, timeout=timeout)
         except httpx.HTTPError as exc:
             raise AppError("s3_bucket_check_failed", "S3 bucket readiness check failed", status_code=503) from exc
         if response.status_code in {200, 204}:
@@ -157,7 +239,7 @@ class S3ObjectStorage(ObjectStorage):
         url = urljoin(self.config.endpoint_url.rstrip("/") + "/", f"{quote(bucket, safe='')}/")
         headers = self._signed_headers("PUT", url, b"", datetime.now(UTC), None)
         try:
-            response = httpx.put(url, headers=headers, content=b"", timeout=15, verify=self.config.verify_tls)
+            response = self._send("PUT", url, headers=headers, content=b"", timeout=15)
         except httpx.HTTPError as exc:
             raise AppError("s3_bucket_create_failed", "S3 bucket creation failed", status_code=503) from exc
         if response.status_code not in {200, 201, 204, 409}:
@@ -171,6 +253,8 @@ class S3ObjectStorage(ObjectStorage):
 
     def _signed_headers(self, method: str, url: str, body: bytes, now: datetime, content_type: str | None, *, payload_hash: str | None = None, content_length: int | None = None) -> dict[str, str]:
         parsed = urlparse(url)
+        # Only DeleteObjects sends a query ("delete="), already in canonical form; every other request has none.
+        canonical_query = parsed.query
         payload_hash = payload_hash or hashlib.sha256(body).hexdigest()
         amz_date = now.strftime("%Y%m%dT%H%M%SZ")
         date_stamp = now.strftime("%Y%m%d")
@@ -191,12 +275,30 @@ class S3ObjectStorage(ObjectStorage):
             headers["x-amz-security-token"] = self.config.session_token
         signed_header_names = ";".join(sorted(headers))
         canonical_headers = "".join(f"{name}:{headers[name]}\n" for name in sorted(headers))
-        canonical_request = "\n".join([method, canonical_uri, "", canonical_headers, signed_header_names, payload_hash])
+        canonical_request = "\n".join([method, canonical_uri, canonical_query, canonical_headers, signed_header_names, payload_hash])
         credential_scope = f"{date_stamp}/{self.config.region}/s3/aws4_request"
         string_to_sign = "\n".join(["AWS4-HMAC-SHA256", amz_date, credential_scope, hashlib.sha256(canonical_request.encode("utf-8")).hexdigest()])
         signature = hmac.new(_signing_key(self.config.secret_key, date_stamp, self.config.region), string_to_sign.encode("utf-8"), hashlib.sha256).hexdigest()
         headers["authorization"] = f"AWS4-HMAC-SHA256 Credential={self.config.access_key}/{credential_scope}, SignedHeaders={signed_header_names}, Signature={signature}"
         return headers
+
+
+def _delete_errors(payload: bytes) -> int:
+    """Count per-key errors in a DeleteObjects result; NoSuchKey counts as deleted."""
+    if not payload.strip():
+        return 0
+    try:
+        root = ElementTree.fromstring(payload)
+    except ElementTree.ParseError:
+        return 1
+    failed = 0
+    for element in root.iter():
+        if element.tag.rsplit("}", 1)[-1] != "Error":
+            continue
+        code = next((child.text for child in element if child.tag.rsplit("}", 1)[-1] == "Code"), None)
+        if code != "NoSuchKey":
+            failed += 1
+    return failed
 
 
 def _signing_key(secret_key: str, date_stamp: str, region: str) -> bytes:

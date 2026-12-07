@@ -15,6 +15,7 @@ import {
 } from "@/lib/api";
 import { ModelChangeImpact, impactCodes } from "@/components/projectModels/ModelChangeImpact";
 import { isUsableModel } from "@/lib/modelPairing";
+import { formatList } from "@/lib/listFormat";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
@@ -34,7 +35,7 @@ type ModelSubmit = ModelChoice & { impact_acknowledged: boolean; acknowledged_im
 /** CHG-486 PSET486-001..006: every project's models, members and rerank switch, changed for one or many projects. */
 export function ProjectSettingsAdminPanel() {
   const { apiFetch, can } = useAuth();
-  const { t, format } = useI18n();
+  const { t, format, locale } = useI18n();
   const allowed = can("System", "ProjectSettings", "view"); // CHG-513
   const editable = can("System", "ProjectSettings", "edit");
   const [query, setQuery] = useState("");
@@ -105,7 +106,7 @@ export function ProjectSettingsAdminPanel() {
       { key: "embedding", header: "Embedding", cell: row => modelName(row.embedding_model) },
       { key: "ocr", header: t("labelPdfRecognition"), cell: row => modelName(row.ocr_model) },
       { key: "tagging", header: t("labelTagging"), cell: row => row.tagging_model?.name ?? <span className="field-note">{t("projectSettingsTaggingDefault")}</span> },
-      { key: "owners", header: t("projectSettingsOwners"), cell: row => <>{row.owners.map(owner => owner.display_name).join("、") || "-"}<small>{format("projectSettingsMemberCount", { count: row.member_count })}</small></> },
+      { key: "owners", header: t("projectSettingsOwners"), cell: row => <>{formatList(row.owners.map(owner => owner.display_name), locale) || "-"}<small>{format("projectSettingsMemberCount", { count: row.member_count })}</small></> },
       { key: "rerank", header: t("projectSettingsRerank"), className: "approval-administration-nowrap", cell: row => <StateBadge tone={row.rerank_enabled ? "green" : "gray"}>{t(row.rerank_enabled ? "projectRerankOn" : "projectRerankOff")}</StateBadge> },
       { key: "members", headerLabel: t("systemActionsColumn"), className: "approval-administration-nowrap", cell: row => <button className="action-button secondary" type="button" onClick={() => void openDetail(row)}><UsersRound size={15} />{t("projectSettingsMembers")}</button> },
     ]} /> : null}
