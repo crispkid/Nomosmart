@@ -34,12 +34,34 @@ package.
      bootstrap stops with `database_migration_version_unexpected` and data is unaffected.
    - **Helm:** the chart of each version already defaults to its target. Use reviewed,
      complete values with `--reset-values`, not `--reuse-values`.
+   - **Helm deployments created by the protocol installer, when the target adds
+     migrations.** After the installer finishes, the deployment's values carry
+     `installer.deploymentStage=operational`. At that stage the chart renders no migration
+     or bootstrap Job, so an upgrade that only changes the image tags does not migrate: the
+     new Backend Pods stop at `database_migration_target_missing` while the old version
+     keeps serving, and data is unaffected. Upgrade in two steps with the same reviewed,
+     complete values (new image tags included):
+     1. Set `installer.deploymentStage=application`, keep `bootstrap.deploymentPhase` at
+        `operational` and `bootstrap.finalize.enabled` at `false`, and upgrade with
+        `--wait --wait-for-jobs`. Wait until the migration Job reports the target version and
+        the bootstrap Job and Pods are ready.
+     2. Set `installer.deploymentStage` back to `operational` and upgrade once more with
+        `--wait`.
+
+     Run `helm template` with the same options first to confirm that step 1 renders the
+     migration and bootstrap Jobs. A version whose notes list no new migrations needs only
+     one upgrade.
 5. **Finish and check.** Complete bootstrap, normal-administrator sign-in and
    finalization, then check readiness, sign-in and that existing data can be read.
 
 **Rollback.** Rolling back the application and rolling back the schema are different
 operations. Do not drop new tables to downgrade, and do not let old Workers write data in
 a newer format. Recover with retained snapshots and compatible versions.
+
+Restoring only the database copy leaves the search index, object storage and graph with
+what was written after the upgrade. The older version does not use that content, because
+the restored database does not refer to it. Documents published after the upgrade are
+missing after the rollback; publish them again.
 
 ## Migration targets
 
@@ -75,8 +97,11 @@ and the migration path; use the contract shipped in that version's package.
   indexes.
 - **Deployments that run Flyway themselves** must pass `-postgresql.transactional.lock=false`; otherwise the
   migration waits forever. The Compose migration service and the Helm migration Job already pass it.
+- **Helm deployments created by the protocol installer** upgrade in two steps so that V075 runs; see step 4 of
+  [General steps](#general-steps).
 - **Rollback.** After V075 has run, going back to 0.6.1 means restoring the database copy taken before the upgrade
-  together with the 0.6.1 images and configuration. Take that copy before upgrading.
+  together with the 0.6.1 images and configuration. Take that copy before upgrading. Documents published after the
+  upgrade must be published again after the rollback (see [Rollback](#general-steps)).
 - **Emergency account name.** Compose, the application default and the installation package now use one
   emergency account name, `nomosmart-emergency` (Compose used `emergency-admin` before). A Compose deployment
   that relied on the old default and wants to keep it sets `AUTH_EMERGENCY_USERNAME=emergency-admin` in

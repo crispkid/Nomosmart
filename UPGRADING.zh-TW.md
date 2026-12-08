@@ -26,11 +26,26 @@
      停止（資料不受影響）。
    - **Helm：** 每一版的 chart 預設就是該版的目標。請用檢視過的完整 values 搭配
      `--reset-values`，不要用 `--reuse-values`。
+   - **由安裝工具建立的 Helm 部署，目標版本有新移轉時：** 安裝工具完成後，部署的 values 是
+     `installer.deploymentStage=operational`。這個階段 chart 不會產生 migration Job 與
+     bootstrap Job，只改映像標籤升級時不會執行移轉：新的後端 Pod 會停在
+     `database_migration_target_missing`，舊版照常服務，資料不受影響。請用同一份檢視過的完整
+     values（含新的映像標籤）分兩次升級：
+     1. 設定 `installer.deploymentStage=application`，`bootstrap.deploymentPhase` 維持
+        `operational`、`bootstrap.finalize.enabled` 維持 `false`，用 `--wait --wait-for-jobs`
+        升級。等 migration Job 顯示到達目標版本、bootstrap Job 完成、Pod 就緒。
+     2. 把 `installer.deploymentStage` 改回 `operational`，用 `--wait` 再升級一次。
+
+     可先用 `helm template` 加同樣的參數，確認第 1 次會產生 migration 與 bootstrap Job。
+     版本說明沒有列出新移轉時，升級一次即可。
 5. **完成並確認。** 完成 bootstrap、一般管理員登入與 finalize，再確認服務就緒、可以登入、
    既有資料可以讀取。
 
 **版本回復。** 應用程式回復與資料庫結構回復是兩件不同的事。不要用刪表的方式降版，也不要讓
 舊的 Worker 寫入新格式的資料。請用保留的快照與相容的版本復原。
+
+只還原資料庫副本時，搜尋索引、物件儲存與圖譜仍保留升級後寫入的內容。還原後的資料庫不會
+指向這些內容，所以舊版不會使用它們。升級後才發布的文件在回復後會消失，請重新發布。
 
 ## 移轉目標
 
@@ -63,7 +78,9 @@
   `CREATE INDEX CONCURRENTLY` 建立每個索引：執行期間照常可以寫入，大型資料庫的移轉時間會比較久。中途中斷時，重新執行會換掉沒有完成的索引。
 - **自行執行 Flyway 的部署**必須加上 `-postgresql.transactional.lock=false`，否則移轉會一直等待。Compose 的 migration 服務與
   Helm 的 migration Job 已經帶入。
+- **由安裝工具建立的 Helm 部署**要分兩次升級，V075 才會執行；見[通用步驟](#通用步驟)第 4 步。
 - **版本回復。** V075 執行後，要回到 0.6.1 必須還原升級前的資料庫副本，並搭配 0.6.1 的映像與設定。請在升級前先備好這份副本。
+  升級後才發布的文件，回復後要重新發布（見[通用步驟](#通用步驟)的版本回復）。
 - **緊急帳號名稱。** Compose、應用程式預設與安裝包統一使用緊急帳號名稱 `nomosmart-emergency`（Compose 先前為
   `emergency-admin`）。原本依賴舊預設、想沿用舊名稱的 Compose 部署，請在 `deploy/docker/nomosmart.env` 設定
   `AUTH_EMERGENCY_USERNAME=emergency-admin`。安裝交接訊息不再顯示緊急帳號的臨時密碼；緊急帳號仍只能透過部署 CLI 啟用。
