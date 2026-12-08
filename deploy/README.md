@@ -132,6 +132,12 @@ behavior unchanged from earlier versions. Set them in `deploy/docker/nomosmart.e
 | `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS` / `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS` | 0 / 30 | Retries after HTTP 429, 503 or 529 for Tagging (processing, content updates and the auto-tag buttons), Embedding builds and OCR (OCR also only while its document deadline allows the wait). Each wait follows `Retry-After` when the provider sends it (giving up at once when it asks for longer than the maximum), otherwise 1, 2, 4… seconds with jitter. A Tagging, OCR or Embedding model's own retry settings take precedence. Chat, streaming answers, Judge, reranking and query embeddings never retry. A 503 or 529 can mean the provider already handled the request, so a resend may be billed twice; OCR usage records how many such resends happened (`unconfirmed_retries`). If you set `NOMOSMART_CELERY_LONG_TASK_SOFT_TIME_LIMIT_SECONDS`, keep it above retries × maximum wait |
 | `NOMOSMART_TAGGING_MAX_CONCURRENCY` | 1 | Tagging Model calls one document's auto-tag step sends at once (1–16). Calls at once across the deployment are worker replicas × `CELERY_WORKER_CONCURRENCY` (Helm `worker.concurrency`, default 2) × this value; for example 1 replica, 2 documents and 4 give up to 8. Raise it only within the Tagging Model provider's rate limit; a single-GPU local model may not get faster |
 
+The Worker writes its liveness file `nomosmart-worker-heartbeat` in a directory of its own, `/run/nomosmart-worker`
+by default, and the Worker probes read it there. Compose mounts a 1 MiB tmpfs for it on the Worker; to use another
+absolute path, set `NOMOSMART_WORKER_HEARTBEAT_DIR` in the shell or the Compose `.env` file (not in
+`nomosmart.env`), so the mount and the setting change together. Helm mounts a memory `emptyDir` at
+`worker.heartbeatDirectory` (same default) and passes the setting to the Worker.
+
 Compose application services drop all Linux capabilities and set
 `no-new-privileges`; the backend-image services keep only CHOWN, FOWNER, SETUID,
 SETGID and DAC_OVERRIDE for the root entrypoint that copies secrets and then runs
@@ -454,6 +460,18 @@ context/namespace. Select the installed Helm version's supported failure rollbac
 flag, `--wait`, `--wait-for-jobs` and approved timeout. Check hooks/Jobs in the
 render first. Use complete reviewed values with `--reset-values` across the authentication-contract transition;
 retired settings must not be carried forward. Drift comparison remains required. Do not automatically retry a failed migration or upgrade.
+
+A deployment created by the protocol installer keeps `installer.deploymentStage=operational`, which renders no
+migration or bootstrap Job. When the target version adds migrations, upgrade twice with the same complete values:
+first with `installer.deploymentStage=application` (keep `bootstrap.deploymentPhase=operational` and
+`bootstrap.finalize.enabled=false`) and `--wait --wait-for-jobs`, then, after the migration Job reports the target
+version and the Pods are ready, with `installer.deploymentStage=operational`. See step 4 of the
+[upgrade guide](../UPGRADING.md#general-steps).
+
+Worker and Beat Pods (including the standalone Beat) start only after the database reaches the release's migration
+target, the same read-only check the Backend runs, and the release's bootstrap has finished. If only the image
+changes and no migration runs, the new Pods wait in their `deployment-evidence` init container and stop with
+`database_migration_target_missing` after `bootstrap.waitSeconds`; the previous Worker and Beat keep running.
 
 ## Network and diagnosis
 

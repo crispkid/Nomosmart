@@ -4,6 +4,7 @@ import base64
 import hashlib
 import hmac
 import os
+import re
 import ssl
 import threading
 from dataclasses import dataclass
@@ -56,6 +57,8 @@ _SHARED_TLS: dict[tuple, bool | ssl.SSLContext] = {}
 _SHARED_CLIENTS: dict[tuple, httpx.Client] = {}
 DELETE_BATCH_LIMIT = 1000  # S3 DeleteObjects accepts at most 1000 keys per request.
 _DELETE_RESPONSE_LIMIT = 8 * 1024 * 1024
+# CHG-547 XML547-001: markup declarations S3 never sends; refused before the standard-library parser sees them.
+_XML_DECLARATION = re.compile(rb"<!(?:DOCTYPE|ENTITY)")
 
 
 def _settings_tls(settings: Settings) -> tuple[tuple, bool | ssl.SSLContext]:
@@ -284,11 +287,19 @@ class S3ObjectStorage(ObjectStorage):
 
 
 def _delete_errors(payload: bytes) -> int:
-    """Count per-key errors in a DeleteObjects result; NoSuchKey counts as deleted."""
+    """Count per-key errors in a DeleteObjects result; NoSuchKey counts as deleted.
+
+    CHG-547 XML547-001: the result comes from the configured S3 endpoint and is parsed with the standard library (no
+    extra dependency). A document type or entity declaration, an encoding with NUL bytes (UTF-16/32, which could hide a
+    declaration from the byte check) or a result over the read limit is never parsed and counts as a failed batch, so
+    no entity is ever expanded.
+    """
     if not payload.strip():
         return 0
+    if len(payload) > _DELETE_RESPONSE_LIMIT or b"\x00" in payload or _XML_DECLARATION.search(payload):
+        return 1
     try:
-        root = ElementTree.fromstring(payload)
+        root = ElementTree.fromstring(payload)  # declarations refused above (CHG-547 XML547-001)
     except ElementTree.ParseError:
         return 1
     failed = 0

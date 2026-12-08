@@ -244,6 +244,9 @@ backend:
 
 worker:
   concurrency: 2
+  # CHG-547 HEART547-001: the Worker's own heartbeat directory (memory emptyDir); the liveness and
+  # readiness probes read the file there. Absolute path of its own, not / or /tmp.
+  heartbeatDirectory: /run/nomosmart-worker
   resources:
     requests: {cpu: 250m, memory: 512Mi}
     limits: {cpu: "1", memory: 1Gi}

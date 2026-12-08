@@ -475,6 +475,18 @@ def run_bootstrap(settings: DeploymentBootstrapSettings, *, ensure: bool) -> lis
 
 
 
+def runtime_start_checks(settings: Settings) -> list[BootstrapCheck]:
+    """Worker and Beat init (CHG-547 MIGWAIT547-001): the Backend's read-only migration target check, then this
+    release's bootstrap evidence, so a new Worker or Beat never starts on a database its release has not migrated
+    (for example when only the image changed and no migration ran)."""
+    _release_id(settings)
+    try:
+        with migration_connection(settings):
+            pass
+    except MigrationGateError as exc:
+        raise BootstrapFailure(exc.code) from exc
+    return [BootstrapCheck("database_migration", migration_target_detail(settings)), _bootstrap_evidence_check(settings)]
+
 
 def finalize_deployment(settings: DeploymentBootstrapSettings) -> list[BootstrapCheck]:
     from app.deployment.protocol_status import normal_admin_evidence
@@ -555,7 +567,7 @@ def runtime_bootstrap_status(settings: Settings, *, recorder: ReadinessDiagnosti
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="NomoSmart deployment bootstrap")
-    parser.add_argument("--mode", choices=("ensure", "check", "finalize"), default="ensure")
+    parser.add_argument("--mode", choices=("ensure", "check", "finalize", "runtime"), default="ensure")
     parser.add_argument("--wait-seconds", type=int, default=None)
     return parser.parse_args()
 
@@ -571,7 +583,12 @@ def main() -> int:
     deadline = time.monotonic() + wait_seconds
     while True:
         try:
-            checks = finalize_deployment(settings) if args.mode == "finalize" else run_bootstrap(settings, ensure=args.mode == "ensure")
+            if args.mode == "finalize":
+                checks = finalize_deployment(settings)
+            elif args.mode == "runtime":
+                checks = runtime_start_checks(settings)
+            else:
+                checks = run_bootstrap(settings, ensure=args.mode == "ensure")
             print(json.dumps({"status": "ready", "mode": args.mode, "checks": [asdict(check) for check in checks]}, sort_keys=True))
             return 0
         except BootstrapFailure as exc:
