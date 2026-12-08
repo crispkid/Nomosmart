@@ -1,4 +1,8 @@
 {{- if include "nomosmart.applicationStageEnabled" . }}
+{{- $heartbeatDirectory := .Values.worker.heartbeatDirectory | default "/run/nomosmart-worker" }}
+{{- if or (not (hasPrefix "/" $heartbeatDirectory)) (has $heartbeatDirectory (list "/" "/tmp" "/run")) }}
+{{- fail "worker.heartbeatDirectory must be an absolute path of its own (not /, /tmp or /run)" }}
+{{- end }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -46,8 +50,11 @@ spec:
             {{- include "nomosmart.runtimeSecretEnv" . | nindent 12 }}
             - name: FILE_PROCESSING_WORKER_RUNTIME_ID
               valueFrom: {fieldRef: {fieldPath: metadata.uid}}
-          # CHG-537 PROBE537-001: the Worker touches /tmp/nomosmart-worker-heartbeat on every Celery
-          # heartbeat (about every 2 s); the probe only reads the file's age (stdlib, no broker call).
+            - name: NOMOSMART_WORKER_HEARTBEAT_DIR
+              value: {{ $heartbeatDirectory | quote }}
+          # CHG-537 PROBE537-001: the Worker touches nomosmart-worker-heartbeat in its heartbeat directory
+          # (CHG-547 HEART547-001) on every Celery heartbeat (about every 2 s); the probe only reads the
+          # file's age (stdlib, no broker call).
           readinessProbe:
             exec:
               command: ["python3", "-m", "app.worker_heartbeat", "--max-age", "60"]
@@ -65,9 +72,11 @@ spec:
           volumeMounts:
             {{- include "nomosmart.runtimeSecretVolumeMount" . | nindent 12 }}
             {{- include "nomosmart.internalCaVolumeMount" . | nindent 12 }}
-            # Writable even when securityContext sets readOnlyRootFilesystem (heartbeat file, temp files).
+            # Writable even when securityContext sets readOnlyRootFilesystem (temp files; heartbeat directory).
             - name: tmp
               mountPath: /tmp
+            - name: heartbeat
+              mountPath: {{ $heartbeatDirectory | quote }}
           securityContext:
             {{- toYaml .Values.securityContext | nindent 12 }}
           resources:
@@ -77,4 +86,6 @@ spec:
         {{- include "nomosmart.internalCaVolume" . | nindent 8 }}
         - name: tmp
           emptyDir: {}
+        - name: heartbeat
+          emptyDir: {medium: Memory, sizeLimit: 1Mi}
 {{- end }}

@@ -13,30 +13,14 @@
     {{- include "nomosmart.internalCaVolumeMount" . | nindent 4 }}
 {{- end -}}
 
+{{/* CHG-547 MIGWAIT547-001: Worker, Beat and standalone Beat wait for the release's migration target (the
+Backend's read-only check) and its bootstrap evidence; failing after bootstrap.waitSeconds keeps the new Pod from
+starting, so the previous Worker and Beat keep running. Name kept from the evidence-only check (D547-04). */}}
 {{- define "nomosmart.bootstrapEvidenceInitContainer" -}}
 - name: deployment-evidence
   {{- include "nomosmart.backendImage" . | nindent 2 }}
-  command: ["python", "-c"]
-  args:
-    - |
-      import json
-      import time
-      from app.deployment.bootstrap import (
-          BootstrapFailure,
-          DeploymentBootstrapSettings,
-          _bootstrap_evidence_check,
-      )
-      settings = DeploymentBootstrapSettings()
-      deadline = time.monotonic() + {{ int .Values.bootstrap.waitSeconds }}
-      while True:
-          try:
-              check = _bootstrap_evidence_check(settings)
-              print(json.dumps({"status": "ready", "check": check.name}))
-              break
-          except BootstrapFailure as error:
-              if time.monotonic() >= deadline:
-                  raise SystemExit(error.code)
-              time.sleep(3)
+  command: ["python", "-m", "app.deployment.bootstrap"]
+  args: ["--mode", "runtime", "--wait-seconds", {{ .Values.bootstrap.waitSeconds | quote }}]
   securityContext:
     {{- toYaml .Values.securityContext | nindent 4 }}
   {{- include "nomosmart.initContainerResources" . | nindent 2 }}

@@ -71,8 +71,11 @@ ENV PYTHONUNBUFFERED=1
 
 # IMG537-003: no curl or libpq5; psycopg2-binary bundles libpq and the
 # healthchecks use python3.
+# CHG-547 HEART547-001: /run/nomosmart-worker is the default Worker heartbeat directory, for deployments
+# that mount nothing there.
 RUN groupadd --gid 10001 nomosmart \
-  && useradd --uid 10001 --gid nomosmart --home-dir /home/nomosmart --create-home --shell /usr/sbin/nologin nomosmart
+  && useradd --uid 10001 --gid nomosmart --home-dir /home/nomosmart --create-home --shell /usr/sbin/nologin nomosmart \
+  && install -d -o nomosmart -g nomosmart -m 0700 /run/nomosmart-worker
 
 COPY --from=builder /opt/venv /opt/venv
 # OPT424-042: application code stays root-owned and read-only for the runtime user.

@@ -234,6 +234,8 @@ class Settings(MigrationProbeSettings):
     upload_idle_timeout_seconds: int = Field(default=60, ge=5, le=600, validation_alias="NOMOSMART_UPLOAD_IDLE_TIMEOUT_SECONDS")
     upload_total_timeout_seconds: int = Field(default=600, ge=10, le=3600, validation_alias="NOMOSMART_UPLOAD_TOTAL_TIMEOUT_SECONDS")
     upload_scratch_dir: str = Field(default="/tmp/nomosmart-upload", validation_alias="NOMOSMART_UPLOAD_SCRATCH_DIR")
+    # CHG-547 HEART547-001: the probe (app.worker_heartbeat) reads the same variable; keep name and default in step.
+    worker_heartbeat_dir: str = Field(default="/run/nomosmart-worker", pattern=r"^/", validation_alias="NOMOSMART_WORKER_HEARTBEAT_DIR")
     upload_scratch_max_mib: int = Field(default=256, ge=18, le=163872, validation_alias="NOMOSMART_UPLOAD_SCRATCH_MAX_MIB")
 
     @property

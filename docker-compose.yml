@@ -295,6 +295,11 @@ services:
     environment:
       <<: *backend_environment
       FILE_PROCESSING_WORKER_RUNTIME_ID: ${FILE_PROCESSING_WORKER_RUNTIME_ID:-compose-worker}
+      # CHG-547 HEART547-001: the heartbeat directory and its tmpfs below come from one variable.
+      NOMOSMART_WORKER_HEARTBEAT_DIR: ${NOMOSMART_WORKER_HEARTBEAT_DIR:-/run/nomosmart-worker}
+    tmpfs:
+      - "/run/nomosmart:rw,noexec,nosuid,nodev,size=16m,mode=0700"
+      - "${NOMOSMART_WORKER_HEARTBEAT_DIR:-/run/nomosmart-worker}:rw,noexec,nosuid,nodev,size=1m,mode=0700,uid=10001,gid=10001"
     command: ["celery", "-A", "app.worker.celery_app", "worker", "--loglevel=INFO", "--concurrency=${CELERY_WORKER_CONCURRENCY:-2}"]
     volumes: *backend_volumes
     depends_on:

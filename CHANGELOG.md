@@ -12,6 +12,21 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+### Changed
+
+- Worker and Beat Pods in Helm start only after the database reaches the release's migration target, the same check
+  the Backend runs before starting. When only the image changes and no migration runs, the new Pods wait and then
+  stop with `database_migration_target_missing`; the previous Worker and Beat keep running.
+- The Worker liveness file moved to a directory of its own, `/run/nomosmart-worker` by default. Compose mounts a small
+  tmpfs there for the Worker, and Helm adds a memory `emptyDir` at the new value `worker.heartbeatDirectory`. The probe
+  commands are unchanged, and the image creates the default directory, so a deployment that has not yet updated its
+  Compose file or chart keeps working with the new image unless its root filesystem is read-only. Set `NOMOSMART_WORKER_HEARTBEAT_DIR` to use another path.
+
+### Fixed
+
+- Deleting objects in S3 refuses a delete result that contains XML document type or entity declarations and reports
+  the batch as failed instead of reading it.
+
 ## [0.6.2]
 
 Database migration target: **075** (new migration V075). Read the 0.6.2 notes in [UPGRADING.md](UPGRADING.md)
