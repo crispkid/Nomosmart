@@ -67,6 +67,7 @@ missing after the rollback; publish them again.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.3 | 075 | `-676671939` | none |
 | 0.6.2 | 075 | `-676671939` | V075 |
 | 0.6.1 | 074 | `211231438` | none |
 | 0.6.0 | 074 | `211231438` | V071–V074 |
@@ -87,6 +88,28 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.6.3 (from 0.6.2)
+
+- No database migration; the migration target stays 075 (checksum `-676671939`). Helm deployments upgrade once
+  (see step 4 of the [general steps](#general-steps)).
+- **Worker and Beat wait for the migration target (Helm).** The `deployment-evidence` init container of the
+  Worker, Beat and standalone Beat Pods now also checks, read-only, that the database has reached the release's
+  migration target, as the Backend does. If a later upgrade changes only the image and skips a needed migration,
+  the new Pods wait up to `bootstrap.waitSeconds` and stop with `database_migration_target_missing`; the previous
+  Worker and Beat keep running and data is unaffected.
+- **Worker heartbeat directory.** The Worker's liveness file is now `nomosmart-worker-heartbeat` in
+  `/run/nomosmart-worker`, set by `NOMOSMART_WORKER_HEARTBEAT_DIR`. The probe commands are unchanged.
+  - **Compose:** the 0.6.3 `docker-compose.yml` mounts a 1 MiB tmpfs there for the Worker. If you keep your own
+    copy of the Compose file, take over the Worker's new `tmpfs` entry and `NOMOSMART_WORKER_HEARTBEAT_DIR`.
+    To use another absolute path, set `NOMOSMART_WORKER_HEARTBEAT_DIR` in the shell or the Compose `.env` file,
+    not in `nomosmart.env`, so the mount and the setting change together.
+  - **Helm:** the chart mounts a memory `emptyDir` at the new value `worker.heartbeatDirectory` (default
+    `/run/nomosmart-worker`). It must be an absolute path other than `/`, `/tmp` or `/run`.
+  - The image creates the default directory, so a deployment still running the 0.6.2 Compose file or chart keeps
+    working with the 0.6.3 image unless its root filesystem is read-only.
+- **Rollback to 0.6.2.** Without a new migration, rolling back means running the 0.6.2 images, Compose file or
+  chart again with the 0.6.2 values; the database stays as it is.
 
 ### Upgrading to 0.6.2 (from 0.6.1)
 

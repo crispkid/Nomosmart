@@ -51,6 +51,7 @@
 
 | 版本 | 移轉目標 | Checksum（Flyway） | 新增的移轉 |
 | --- | --- | --- | --- |
+| 0.6.3 | 075 | `-676671939` | 無 |
 | 0.6.2 | 075 | `-676671939` | V075 |
 | 0.6.1 | 074 | `211231438` | 無 |
 | 0.6.0 | 074 | `211231438` | V071–V074 |
@@ -70,6 +71,18 @@
 「—」表示該版的移轉契約對基線與一般移轉各列一組 checksum，請以該版安裝包內的移轉契約為準。
 
 ## 各版注意事項
+
+### 升級到 0.6.3（從 0.6.2）
+
+- 沒有資料庫移轉；移轉目標維持 075（checksum `-676671939`）。Helm 部署升級一次即可（見[通用步驟](#通用步驟)第 4 步）。
+- **Worker 與 Beat 等待移轉目標（Helm）。** Worker、Beat 與獨立 Beat Pod 的 `deployment-evidence` init 容器，現在也會以唯讀方式確認資料庫已到達該版本的移轉目標，與 Backend 相同。
+  日後升級若只換映像、漏了需要的移轉，新的 Pod 會等待最多 `bootstrap.waitSeconds`，然後以 `database_migration_target_missing` 結束；舊的 Worker 與 Beat 繼續執行，資料不受影響。
+- **Worker 心跳目錄。** Worker 的存活檔改為 `/run/nomosmart-worker` 下的 `nomosmart-worker-heartbeat`，由 `NOMOSMART_WORKER_HEARTBEAT_DIR` 設定。探針指令不變。
+  - **Compose：** 0.6.3 的 `docker-compose.yml` 為 Worker 在該處掛 1 MiB 的 tmpfs。如果你使用自己修改過的 Compose 檔，請一併加入 Worker 新的 `tmpfs` 項目與 `NOMOSMART_WORKER_HEARTBEAT_DIR`。
+    要改用其他絕對路徑時，請在 shell 或 Compose 的 `.env` 設定 `NOMOSMART_WORKER_HEARTBEAT_DIR`，不要寫在 `nomosmart.env`，這樣掛載點和設定會一起改。
+  - **Helm：** chart 在新的設定值 `worker.heartbeatDirectory`（預設 `/run/nomosmart-worker`）掛記憶體型 `emptyDir`。必須是絕對路徑，且不能是 `/`、`/tmp` 或 `/run`。
+  - 映像會建立預設目錄，所以仍使用 0.6.2 Compose 檔或 chart 的部署換上 0.6.3 映像後仍可正常運作（根檔案系統設為唯讀者除外）。
+- **回退到 0.6.2。** 沒有新移轉，回退就是改回 0.6.2 的映像、Compose 檔或 chart，並使用 0.6.2 的設定值；資料庫維持原樣。
 
 ### 升級到 0.6.2（從 0.6.1）
 
