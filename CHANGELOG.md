@@ -12,6 +12,11 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.6.3]
+
+Database migration target: **075** (no new migration). Read the 0.6.3 notes in [UPGRADING.md](UPGRADING.md) for
+the Worker and Beat start check and the Worker heartbeat directory.
+
 ### Changed
 
 - Worker and Beat Pods in Helm start only after the database reaches the release's migration target, the same check
@@ -21,11 +26,16 @@ image digests and known limitations.
   tmpfs there for the Worker, and Helm adds a memory `emptyDir` at the new value `worker.heartbeatDirectory`. The probe
   commands are unchanged, and the image creates the default directory, so a deployment that has not yet updated its
   Compose file or chart keeps working with the new image unless its root filesystem is read-only. Set `NOMOSMART_WORKER_HEARTBEAT_DIR` to use another path.
+- The upgrade guide describes the two-step Helm upgrade for deployments created by the protocol installer when the
+  target adds migrations, and what a rollback that restores only the database leaves in the search index, object
+  storage and graph.
 
 ### Fixed
 
 - Deleting objects in S3 refuses a delete result that contains XML document type or entity declarations and reports
   the batch as failed instead of reading it.
+- In the import dialog, the Clear all button keeps "Clear all" in the name read by screen readers when one file is
+  selected, matching the visible label.
 
 ## [0.6.2]
 

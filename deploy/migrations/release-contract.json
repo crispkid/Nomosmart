@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "release_version": "0.6.2",
+  "release_version": "0.6.3",
   "required_version": "075",
   "targets": {
     "SQL": {

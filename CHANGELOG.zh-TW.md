@@ -11,6 +11,10 @@
 
 ## [未發佈]
 
+## [0.6.3]
+
+資料庫移轉目標：**075**（沒有新的移轉）。Worker 與 Beat 啟動前的檢查、Worker 心跳目錄，請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.3 說明。
+
 ### 變更
 
 - Helm 的 Worker 與 Beat Pod 要等資料庫到達該版本的移轉目標才會啟動，與 Backend 啟動前的檢查相同。只換映像、沒有執行移轉時，新的
@@ -18,10 +22,12 @@
 - Worker 存活檔改放在專用目錄，預設 `/run/nomosmart-worker`。Compose 為 Worker 在該處掛一個小型 tmpfs，Helm 以新的設定值
   `worker.heartbeatDirectory` 掛記憶體型 `emptyDir`。探針指令不變，而且映像會建立預設目錄，所以還沒更新 Compose 檔或 chart 的部署換上新映像後仍可正常運作（根檔案系統設為唯讀者除外）。
   要改用其他路徑時，設定 `NOMOSMART_WORKER_HEARTBEAT_DIR`。
+- 升級說明補上：安裝工具建立的 Helm 部署遇到新移轉時要分兩次升級；只還原資料庫回退時，搜尋索引、物件儲存與圖譜會留下哪些內容。
 
 ### 修正
 
 - 刪除 S3 物件時，若刪除結果含 XML 文件類型或實體宣告，系統不讀取該結果，直接把這批刪除回報為失敗。
+- 匯入對話框只選 1 個檔案時，「全部清除」按鈕給螢幕報讀器的名稱也包含畫面上的「Clear all」，與可見文字一致。
 
 ## [0.6.2]
 
