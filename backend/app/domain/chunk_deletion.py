@@ -131,7 +131,8 @@ class DeletedCandidate:
     chat_count: int
     validation_item_count: int
     vector_count: int
-    reference_count: int = 0  # CHG-454 F454-CHUNKDEL-01: chunk references deleted with the chunk.
+    # Chunk references deleted with the chunk.
+    reference_count: int = 0  # CHG-454 F454-CHUNKDEL-01
 
 
 def delete_candidate_chunk(session: Session, version: DocumentVersion, chunk: Chunk,

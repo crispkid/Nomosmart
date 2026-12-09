@@ -211,7 +211,8 @@ class LiveOpenSearchPublishedAdapter:
                 ),
             ))
         from app.domain.extraction_pipeline import BULK_TIMEOUT_SECONDS, bulk_batches, validate_bulk_result
-        for body, batch_ids in bulk_batches(entries, list(document_ids)):  # CHG-520 IDX520-001: the bulk write goes in size-bounded batches, each checked.
+        # The bulk write goes in size-bounded batches, each checked.
+        for body, batch_ids in bulk_batches(entries, list(document_ids)):  # CHG-520 IDX520-001
             # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
             payload = self.request("POST", f"{base}/_bulk?refresh=wait_for", body,
                                    content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
@@ -437,8 +438,9 @@ def approve_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, l
     task.status = "approved"
     task.completed_at = now
     task.lock_version += 1
+    # The task's open review notifications end with it.
     resolve_review_task_notifications(session, document_version_id=task.document_version_id, approval_task_id=task.id,
-                                      reason="review_task_approved")  # CHG-520 NOTIF520-001: the task's open review notifications end with it.
+                                      reason="review_task_approved")  # CHG-520 NOTIF520-001
     session.add(ReviewRecord(project_id=task.project_id, document_id=task.document_id, document_version_id=task.document_version_id, review_stage=task.review_stage, reviewer_id=actor_user_id, delegated_from_user_id=_delegated_from(task, actor_user_id), status="approved", comment=comment, created_at=now))
     if task.review_stage == MANAGER_REVIEW:
         _complete_pipeline_step(session, version.id, MANAGER_REVIEW, "Manager review approved")
@@ -449,8 +451,9 @@ def approve_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, l
         request.current_task_id = owner_task.id
         version.status = "pending_owner_review"
         _mark_pipeline_waiting(session, version.id, OWNER_REVIEW, "project_owner")
+        # The submitter gets no Owner-review notice for their own submission.
         for owner_id in session.scalars(select(ProjectOwner.user_id).where(ProjectOwner.project_id == task.project_id,
-                                                                            ProjectOwner.user_id != task.submitter_id)):  # SELFREV471-005: the submitter gets no Owner-review notice for their own submission.
+                                                                            ProjectOwner.user_id != task.submitter_id)):  # SELFREV471-005
             _notify(session, owner_id, task.project_id, "review.owner.pending", "待 Owner 審核", f"文件版本 {version.version_label} 等待 Project Owner 審核", _version_payload(session, version, approval_task_id=str(owner_task.id)))
     elif task.review_stage == OWNER_REVIEW:
         request.status = "approved"
@@ -475,8 +478,9 @@ def reject_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, lo
     task.status = "rejected"
     task.completed_at = now
     task.lock_version += 1
+    # The task's open review notifications end with it.
     resolve_review_task_notifications(session, document_version_id=task.document_version_id, approval_task_id=task.id,
-                                      reason="review_task_rejected")  # CHG-520 NOTIF520-001: the task's open review notifications end with it.
+                                      reason="review_task_rejected")  # CHG-520 NOTIF520-001
     request.status = "rejected"
     request.current_task_id = None
     version.status = "review_rejected"

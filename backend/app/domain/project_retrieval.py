@@ -221,7 +221,8 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
         from app.domain.system_parameter_store import question_answering_settings
         qa = question_answering_settings(session)  # CHG-445 ROUTE445-004: database-owned, read per question
         if qa["reference_routing_enabled"]:
-            max_sub = qa["subquestion_max"] if qa["subquestion_enabled"] else 0  # CHG-450 SUBQ450-004: 0 when sub-question splitting is turned off.
+            # 0 when sub-question splitting is turned off.
+            max_sub = qa["subquestion_max"] if qa["subquestion_enabled"] else 0  # CHG-450 SUBQ450-004
             with tuning.stage("classification"):
                 decision = _classify_published_question(session, project_id, versions, question, settings=settings, source_channel=source_channel,
                                                         actor_user_id=actor_user_id, max_sub_questions=max_sub)

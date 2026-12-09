@@ -1626,7 +1626,8 @@ def _ask_pipeline_tagging_model(
     `_FailedTaggingCall` carrying its usage record; `_run_tagging_calls` collects it after every finished call."""
     usage = {**record, "usage_purpose": usage_purpose, "metadata": {"chunk_id": str(chunk_id)} if chunk_id else {"scope": "document"}}
     started = perf_counter()
-    with provider_retry(retry_policy_for(model, settings, usage_purpose)) as sent:  # CHG-529 RLRETRY529-004: automatic tagging is retried under the model's retry policy.
+    # Automatic tagging is retried under the model's retry policy.
+    with provider_retry(retry_policy_for(model, settings, usage_purpose)) as sent:  # CHG-529 RLRETRY529-004
         try:
             result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, settings=settings, system_prompt=prompt, allow_empty=allow_empty)
         except AppError as exc:
@@ -1717,7 +1718,8 @@ def _generate_pipeline_tags(
     started = perf_counter()
     sent = None
     try:
-        with provider_retry(retry_policy_for(model, settings, usage_purpose)) as sent:  # CHG-529 RLRETRY529-004: automatic tagging is retried under the model's retry policy.
+        # Automatic tagging is retried under the model's retry policy.
+        with provider_retry(retry_policy_for(model, settings, usage_purpose)) as sent:  # CHG-529 RLRETRY529-004
             result = generate_knowledge_tags(text=text, model=model, max_tags=max_tags, settings=settings, system_prompt=prompt, allow_empty=allow_empty)
     except AppError as exc:
         record_model_usage(

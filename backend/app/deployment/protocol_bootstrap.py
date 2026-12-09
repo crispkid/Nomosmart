@@ -98,7 +98,8 @@ def emergency_enable(session, settings, *, password_file: Path) -> None:
     The password is written only to `password_file`, which must not exist yet (O_EXCL, mode 0600); it is never
     printed. Existing sessions of the emergency user are revoked, and an alert plus audit entry are recorded.
     """
-    current_setting(session)  # Only after protocol authentication has been initialized.
+    # Only after protocol authentication has been initialized.
+    current_setting(session)
     username = settings.auth_emergency_username
     row = session.scalar(select(AuthEmergencyAccess).where(AuthEmergencyAccess.username == username).with_for_update())
     if row is None:
@@ -194,7 +195,8 @@ def main() -> int:
                     from app.security.oidc_protocol import metadata_for_settings
                     metadata_for_settings(settings, old)
                 current.is_current = False
-                session.flush()  # One is_current row at a time (partial unique index).
+                # One is_current row at a time (partial unique index).
+                session.flush()
                 old.is_current, old.is_last_known_good = True, False
                 session.execute(update(AuthSession).where(AuthSession.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))
                 session.execute(update(IdentityUnlockGrant).where(IdentityUnlockGrant.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))

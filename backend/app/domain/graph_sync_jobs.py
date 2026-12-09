@@ -91,7 +91,8 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
     if job is None or job.status == "completed":
         return
     if job.status == "running" and job.lease_expires_at is not None and job.lease_expires_at > now:
-        return  # Another worker holds a live lease; an expired lease falls through and is reclaimed.
+        # Another worker holds a live lease; an expired lease falls through and is reclaimed.
+        return
     if job.status not in {"queued", "running"}:
         return
     if project is None or project.status != "active" or project.work_generation != job.project_generation:
@@ -164,7 +165,8 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
             return
         failed.status = "failed"
         failed.error_code = error_code(exc, "graph_sync_failed")
-        failed.error_message = _SAFE_FAILURE_MESSAGE  # Fixed text: exception details stay out of the stored job.
+        # Fixed text: exception details stay out of the stored job.
+        failed.error_message = _SAFE_FAILURE_MESSAGE
         failed.completed_at = datetime.now(UTC)
         failed.claim_token = None
         failed.claimed_at = None

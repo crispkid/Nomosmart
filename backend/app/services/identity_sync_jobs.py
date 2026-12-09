@@ -52,7 +52,8 @@ def identity_runtime_status(settings: Settings) -> dict[str, bool]:
         values = client.mget(settings.celery_global_keyprefix + WORKER_HEARTBEAT_KEY, settings.celery_global_keyprefix + BEAT_HEARTBEAT_KEY)
         return {"worker_available": values[0] is not None, "beat_available": values[1] is not None}
     except RedisError:
-        return {"worker_available": False, "beat_available": False}  # Unknown is reported as unavailable.
+        # Unknown is reported as unavailable.
+        return {"worker_available": False, "beat_available": False}
 
 
 def recover_stale_identity_runs(

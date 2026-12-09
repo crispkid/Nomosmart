@@ -146,7 +146,8 @@ class KubernetesLease:
             with urlopen(request, context=self.context, timeout=self.config.retry_interval) as response:
                 return response.status in {200, 201}
         except HTTPError as exc:
-            if exc.code == 409:  # Another replica created the Lease first.
+            # Another replica created the Lease first.
+            if exc.code == 409:
                 return False
             raise RuntimeError(
                 f"Kubernetes Lease create failed with HTTP {exc.code}"

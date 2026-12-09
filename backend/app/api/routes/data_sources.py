@@ -277,8 +277,8 @@ def queue_data_source_sync(
         raise AppError("data_source_not_found", "Data source was not found", status_code=404)
     linked_document_id = connection.source_identity.get("document_id") if isinstance(connection.source_identity, dict) else None
     document = session.get(Document, UUID(str(linked_document_id))) if linked_document_id else None
-    # CHG-520 SYNC520-002: a deleted document is never synced (404), also not as the fallback below.
-    if document is not None and (document.project_id != project_id or document.is_deleted):
+    # A deleted document is never synced (404), also not as the fallback below.
+    if document is not None and (document.project_id != project_id or document.is_deleted):  # CHG-520 SYNC520-002
         document = None
     # Fallback when the linked document is missing: the newest live document of the same service type.
     if document is None:

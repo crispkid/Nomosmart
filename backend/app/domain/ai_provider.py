@@ -177,7 +177,8 @@ async def _stream_provider(model: AIModel, messages: list[dict[str, str]], setti
 async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, str], model: AIModel, protocol: str) -> AsyncIterator[AIProviderStreamChunk]:
     config = model.config or {}
     try:
-        async with httpx.AsyncClient(verify=provider_tls(_verify_tls(config)), timeout=_timeout(config), trust_env=True, follow_redirects=False) as client:  # CHG-535 RUNTIME535-001: honors the environment proxy settings; TLS keeps the fixed CA bundle.
+        # Honors the environment proxy settings; TLS keeps the fixed CA bundle.
+        async with httpx.AsyncClient(verify=provider_tls(_verify_tls(config)), timeout=_timeout(config), trust_env=True, follow_redirects=False) as client:  # CHG-535 RUNTIME535-001
             async with client.stream("POST", url, json=body, headers=headers) as response:
                 if response.status_code >= 400:
                     raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
@@ -203,7 +204,8 @@ async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, st
 async def _stream_ndjson(url: str, body: dict[str, Any], headers: dict[str, str], model: AIModel) -> AsyncIterator[AIProviderStreamChunk]:
     config = model.config or {}
     try:
-        async with httpx.AsyncClient(verify=provider_tls(_verify_tls(config)), timeout=_timeout(config), trust_env=True, follow_redirects=False) as client:  # CHG-535 RUNTIME535-001: honors the environment proxy settings; TLS keeps the fixed CA bundle.
+        # Honors the environment proxy settings; TLS keeps the fixed CA bundle.
+        async with httpx.AsyncClient(verify=provider_tls(_verify_tls(config)), timeout=_timeout(config), trust_env=True, follow_redirects=False) as client:  # CHG-535 RUNTIME535-001
             async with client.stream("POST", url, json=body, headers=headers) as response:
                 if response.status_code >= 400:
                     raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
@@ -275,7 +277,8 @@ def generate_knowledge_tags(
     system_prompt: SystemPromptResolution | None = None,
     allow_empty: bool = False,
 ) -> AIProviderResult:
-    resolved_prompt = system_prompt or backend_default_prompt("Tagging")  # CHG-510 PRMT510-001: without a resolved prompt, the built-in Tagging layers apply.
+    # Without a resolved prompt, the built-in Tagging layers apply.
+    resolved_prompt = system_prompt or backend_default_prompt("Tagging")  # CHG-510 PRMT510-001
     trimmed = text.strip()
     if not trimmed:
         raise AppError("tagging_text_required", "Text is required for auto tagging", status_code=422)

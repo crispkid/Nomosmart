@@ -117,7 +117,8 @@ class MarkdownStructureParser:
                     )
                     nodes.append(node)
                     heading_ids.append(node.id)
-                    index += 3  # heading_open, inline, heading_close
+                    # Heading_open, inline, heading_close
+                    index += 3
                     continue
 
                 if token.type in {"bullet_list_open", "ordered_list_open"}:
@@ -375,7 +376,8 @@ class MarkdownStructureParser:
                     warnings.append({"code": "block_parse_fallback", "sequence": sequence, "token_type": token.type, "error": type(exc).__name__})
             index += 1
 
-        if len(nodes) == 1:  # Only the root: nothing structural was recognized.
+        # Only the root: nothing structural was recognized.
+        if len(nodes) == 1:
             return self._fallback_document(raw, "no_structural_nodes")
         paged_nodes = tuple(_attach_page_range(node, page_ranges or []) for node in nodes)
         return DocumentStructure(raw_markdown=raw, nodes=paged_nodes, parser_version=self.version, warnings=tuple(warnings))
@@ -479,7 +481,8 @@ def _matching_close(tokens: list[Token], start: int) -> int:
             depth -= 1
             if depth == 0:
                 return index
-    return start  # Unbalanced tokens: callers then skip only the open token.
+    # Unbalanced tokens: callers then skip only the open token.
+    return start
 
 
 def _inline_value(token: Token) -> tuple[str, dict[str, Any]]:

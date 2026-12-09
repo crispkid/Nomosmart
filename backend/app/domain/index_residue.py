@@ -53,9 +53,9 @@ def persist_index_intent(session, job, project, version, index_name: str) -> dic
     if existing is not None and existing != intent:
         raise protected()
     job.checkpoint = {**(job.checkpoint or {}), "staging_index_intent": intent}
-    # Commit before the first external create/delete/bulk operation, so a crash after the write still leaves
-    # a durable record that lets cleanup find the index (known_index_names) and verify it.
-    session.commit()
+    # Committed first so a crash after the write still leaves a durable record that lets cleanup find the index
+    # (known_index_names) and verify it.
+    session.commit()  # Before the first external create/delete/bulk operation.
     return intent
 
 

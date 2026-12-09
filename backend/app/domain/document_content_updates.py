@@ -659,7 +659,8 @@ def _tag_chunks(session,settings,project,version,job,token):
     if not job.pending_markdown.strip() or not _pending_chunks(session,job):
         _checkpoint(session,job,document_tags=[],tagging_done=True)
         return
-    model = resolve_tagging_model(session,project)  # CHG-510 TAGM510-003: the project's Tagging model, else the system default; fails closed without one.
+    # The project's Tagging model, else the system default; fails closed without one.
+    model = resolve_tagging_model(session,project)  # CHG-510 TAGM510-003
     prompt = resolve_system_prompt(session,model=model,model_type="Tagging",project_id=project.id)
     pipeline = session.get(PipelineRun,job.pipeline_run_id)
     if "document_tags" not in (job.checkpoint or {}):
@@ -697,7 +698,8 @@ def _tag_chunks(session,settings,project,version,job,token):
         for chunk,original,links,input_sha in batch:
             copy_links(chunk,links,everything=True)
             chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"tag_receipt":{**receipt_base,"input_sha256":input_sha}}
-        carry_chunk_references_batch(session,version,[(chunk,original) for chunk,original,_,_ in batch])  # CHG-442 REF442-001: unchanged chunks keep their references; changed ones are read again by the rules.
+        # Unchanged chunks keep their references; changed ones are read again by the rules.
+        carry_chunk_references_batch(session,version,[(chunk,original) for chunk,original,_,_ in batch])  # CHG-442 REF442-001
         done.extend(str(chunk.id) for chunk,_,_,_ in batch)
         _checkpoint(session,job,provider_inflight=None,tagged_chunks=list(done))
         batch.clear()
