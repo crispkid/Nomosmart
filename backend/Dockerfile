@@ -4,7 +4,7 @@
 # date instead of exact version pins, which disappear from the live mirrors.
 # Move the date forward deliberately; the weekly image workflow also builds
 # with the current date so a broken newer snapshot shows up early.
-ARG UBUNTU_SNAPSHOT=20261206T000000Z
+ARG UBUNTU_SNAPSHOT=20261209T000000Z
 
 # Trust bootstrap only: apt needs a CA bundle to reach the HTTPS snapshot
 # service. Nothing from this stage is shipped; packages stay GPG-verified.

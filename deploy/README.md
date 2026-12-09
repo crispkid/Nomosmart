@@ -136,7 +136,8 @@ The Worker writes its liveness file `nomosmart-worker-heartbeat` in a directory 
 by default, and the Worker probes read it there. Compose mounts a 1 MiB tmpfs for it on the Worker; to use another
 absolute path, set `NOMOSMART_WORKER_HEARTBEAT_DIR` in the shell or the Compose `.env` file (not in
 `nomosmart.env`), so the mount and the setting change together. Helm mounts a memory `emptyDir` at
-`worker.heartbeatDirectory` (same default) and passes the setting to the Worker.
+`worker.heartbeatDirectory` (same default) and points the Worker at its subdirectory `heartbeat`, which the Worker
+creates with mode 0700, because Kubernetes creates the `emptyDir` itself root-owned with mode 0777.
 
 Compose application services drop all Linux capabilities and set
 `no-new-privileges`; the backend-image services keep only CHOWN, FOWNER, SETUID,

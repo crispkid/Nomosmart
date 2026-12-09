@@ -11,6 +11,16 @@
 
 ## [未發佈]
 
+### 變更
+
+- Helm：Worker 存活檔改放在 `worker.heartbeatDirectory` 下的子目錄 `heartbeat`（預設
+  `/run/nomosmart-worker/heartbeat`），由 Worker 以權限 0700 建立。Compose 與映像預設不變。
+
+### 相依套件
+
+- Backend 映像（amd64）：Ubuntu 套件改用 2026-12-09 的 snapshot，含 libexpat1 2.6.1-2ubuntu0.9 與
+  libzstd1 1.5.5+dfsg2-2ubuntu0.1。
+
 ## [0.6.3]
 
 資料庫移轉目標：**075**（沒有新的移轉）。Worker 與 Beat 啟動前的檢查、Worker 心跳目錄，請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.3 說明。
