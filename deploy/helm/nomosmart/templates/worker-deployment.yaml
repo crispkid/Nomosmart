@@ -50,8 +50,10 @@ spec:
             {{- include "nomosmart.runtimeSecretEnv" . | nindent 12 }}
             - name: FILE_PROCESSING_WORKER_RUNTIME_ID
               valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+            # CHG-549 HEART549-001: Kubernetes creates the emptyDir root-owned with mode 0777, so the
+            # Worker keeps its heartbeat in a subdirectory it creates itself (uid 10001, mode 0700).
             - name: NOMOSMART_WORKER_HEARTBEAT_DIR
-              value: {{ $heartbeatDirectory | quote }}
+              value: {{ printf "%s/heartbeat" (trimSuffix "/" $heartbeatDirectory) | quote }}
           # CHG-537 PROBE537-001: the Worker touches nomosmart-worker-heartbeat in its heartbeat directory
           # (CHG-547 HEART547-001) on every Celery heartbeat (about every 2 s); the probe only reads the
           # file's age (stdlib, no broker call).

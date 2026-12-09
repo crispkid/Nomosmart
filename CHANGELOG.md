@@ -12,6 +12,17 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+### Changed
+
+- Helm: the Worker keeps its liveness file in the subdirectory `heartbeat` of `worker.heartbeatDirectory`
+  (default `/run/nomosmart-worker/heartbeat`), which the Worker creates with mode 0700. Compose and the image default
+  are unchanged.
+
+### Dependencies
+
+- Backend image (amd64): Ubuntu packages come from the 2026-12-09 snapshot, including libexpat1 2.6.1-2ubuntu0.9 and
+  libzstd1 1.5.5+dfsg2-2ubuntu0.1.
+
 ## [0.6.3]
 
 Database migration target: **075** (no new migration). Read the 0.6.3 notes in [UPGRADING.md](UPGRADING.md) for

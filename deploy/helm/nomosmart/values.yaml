@@ -246,6 +246,8 @@ worker:
   concurrency: 2
   # CHG-547 HEART547-001: the Worker's own heartbeat directory (memory emptyDir); the liveness and
   # readiness probes read the file there. Absolute path of its own, not / or /tmp.
+  # CHG-549 HEART549-001: the file lives in the subdirectory heartbeat/, which the Worker creates
+  # with mode 0700 (the emptyDir itself is root-owned, mode 0777).
   heartbeatDirectory: /run/nomosmart-worker
   resources:
     requests: {cpu: 250m, memory: 512Mi}
