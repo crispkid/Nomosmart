@@ -1,3 +1,12 @@
+"""Structure-aware chunking (v2): turn a parsed DocumentStructure into ordered, linked ChunkDraft records.
+
+Flow: each retrievable node becomes one or more `_Unit`s (tables split by rows, lists by items, code by lines, long
+text by sentences), then units under the same heading path are packed up to the target size; tables and code always
+stand alone. Each draft gets a deterministic id (uuid5 of the version id and a stable key) and previous/next links.
+Input comes from markdown_structure; ChunkingConfig is built in extraction_pipeline and chunk_representations.
+integrity_chunking (v3) subclasses the chunker and imports the private helpers below, and extraction_pipeline builds
+`_Unit` positionally, so renaming helpers or reordering `_Unit` fields breaks those modules.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
@@ -11,12 +20,17 @@ from app.domain.markdown_structure import DocumentNode, DocumentStructure, visib
 from app.domain.tokenization import TokenCounter, UnicodeTokenCounter, sentence_ranges, token_windows
 
 
+# Both versions and the config snapshot are stored on every chunk; CHUNKER_VERSION and the config are also part
+# of the stable key, so changing either changes chunk ids.
 CHUNKER_VERSION = "structure-chunker-v2"
 DISPLAY_PROJECTION_VERSION = "markdown-display-projection-v1"
 
 
 @dataclass(frozen=True)
 class ChunkingConfig:
+    """Chunk sizing and context options. Token sizes, overlap, heading depth and table rows are used here;
+    the context-prefix options are read by retrieval_text, the header/footer option by extraction_pipeline."""
+
     target_chunk_tokens: int = 500
     max_chunk_tokens: int = 700
     min_chunk_tokens: int = 80
@@ -73,6 +87,8 @@ class ChunkDraft:
 
 @dataclass(frozen=True)
 class _Unit:
+    """Smallest piece the packer moves as a whole. Field order matters: extraction_pipeline builds it positionally."""
+
     display: str
     display_markdown: str
     start: int
@@ -96,6 +112,8 @@ class StructureAwareChunker:
     def chunk(self, structure: DocumentStructure, *, document_key: str, version_id: UUID) -> list[ChunkDraft]:
         units: list[_Unit] = []
         for node in structure.nodes:
+            # Child nodes (list items, rows, cells, captions) are reached through their parent; headings only feed
+            # heading_path; "retrieval_excluded" marks repeated page headers/footers.
             if node.type in {"document", "heading", "list_item", "table_row", "table_cell", "caption", "horizontal_rule", "page_break"} or node.metadata.get("retrieval_excluded"):
                 continue
             if node.type == "table":
@@ -111,6 +129,8 @@ class StructureAwareChunker:
                 if display:
                     units.append(_unit_from_node(node, display))
 
+        # Pack consecutive units into chunks: never across a heading-path change, never past the target size,
+        # and table/code units always form a chunk of their own.
         grouped: list[list[_Unit]] = []
         pending: list[_Unit] = []
         pending_tokens = 0
@@ -138,6 +158,11 @@ class StructureAwareChunker:
         return [replace(draft, previous_chunk_id=drafts[index - 1].id if index else None, next_chunk_id=drafts[index + 1].id if index + 1 < len(drafts) else None) for index, draft in enumerate(drafts)]
 
     def _table_units(self, node: DocumentNode, structure: DocumentStructure) -> list[_Unit]:
+        """Batch rows up to table_chunk_max_rows / max tokens, each batch repeating the header row.
+
+        A single row too large for one chunk is cut into token windows, each prefixed with the column names.
+        Row numbers (row_start/row_end) are 1-based body rows and assume rows and body row nodes line up by index.
+        """
         headers = [str(item) for item in node.metadata.get("headers", [])]
         rows = [[str(cell) for cell in row] for row in node.metadata.get("rows", []) if isinstance(row, list)]
         table_id = str(node.metadata.get("table_id") or node.id)
@@ -277,6 +302,7 @@ class StructureAwareChunker:
     def _code_units(self, node: DocumentNode) -> list[_Unit]:
         if self.token_counter.count(node.text) <= self.config.max_chunk_tokens:
             return [_unit_from_node(node, node.text)]
+        # Locate the code body inside the fenced Markdown so fragment offsets skip the opening fence line.
         content_start = node.markdown.find(node.text)
         if content_start < 0:
             content_start = 0
@@ -310,6 +336,11 @@ class StructureAwareChunker:
         return units
 
     def _long_node_units(self, node: DocumentNode) -> list[_Unit]:
+        """Split an oversized text node on sentence boundaries (token windows for oversized sentences).
+
+        Batches are sized to max - overlap so that each later batch, once extended backwards by whole ranges of at
+        most chunk_overlap_tokens, stays within about max_chunk_tokens. Offsets are into node.markdown.
+        """
         raw = node.markdown
         segment_limit = max(1, self.config.max_chunk_tokens - self.config.chunk_overlap_tokens)
         ranges: list[tuple[int, int]] = []
@@ -374,6 +405,8 @@ class StructureAwareChunker:
             metadata["page_end"] = max(page_ends)
         if len(units) == 1:
             metadata.update(units[0].metadata)
+        # The chunk id is uuid5(version_id, stable_key): unchanged content, position and settings give the same id
+        # on re-chunking, while any version or config change gives a new one.
         stable_payload = {
             "document_key": document_key,
             "sequence": sequence,
@@ -450,6 +483,7 @@ def _render_list_item(item: dict[str, Any], *, ordered: bool, fallback: int) -> 
 
 
 def _semantic_table(headers: list[str], rows: list[list[str]]) -> str:
+    """Render rows as "header：value" lines (one block per row) so each value is searchable with its column name."""
     if not rows:
         return f"表格欄位：{'、'.join(headers)}" if headers else "表格"
     rendered: list[str] = []
@@ -541,6 +575,7 @@ def _table_batch_unit(
 
 
 def _table_header_markdown(node: DocumentNode, header_row: DocumentNode | None, body_rows: list[DocumentNode]) -> str:
+    """Header row plus the source delimiter line (keeps column alignment), so every table chunk is valid Markdown."""
     if header_row is None:
         headers = [str(value) for value in node.metadata.get("headers", [])]
         return "\n".join((_markdown_table_row(headers), _markdown_table_delimiter(len(headers))))
@@ -564,12 +599,14 @@ def _markdown_table_delimiter(column_count: int) -> str:
 
 
 def _fenced_code(content: str, language: str) -> str:
+    """Fence with one more backtick than the longest run in the content, so the fence cannot close early."""
     longest = max((len(value) for value in re.findall(r"`+", content)), default=0)
     fence = "`" * max(3, longest + 1)
     return f"{fence}{language}\n{content}\n{fence}"
 
 
 def _code_ranges(content: str, max_tokens: int, token_counter: TokenCounter) -> list[tuple[int, int]]:
+    """Group whole lines up to max_tokens; only a line that alone exceeds the limit is cut into token windows."""
     line_ranges: list[tuple[int, int]] = []
     cursor = 0
     for line in content.splitlines(keepends=True):

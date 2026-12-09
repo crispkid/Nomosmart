@@ -13,7 +13,7 @@ export const notificationCopies: Record<string, [TranslationKey, TranslationKey]
   "review.owner.pending": ["notificationReviewOwnerPendingTitle", "notificationReviewOwnerPendingMessage"],
   "review.approved": ["notificationReviewApprovedTitle", "notificationReviewApprovedMessage"],
   "review.rejected": ["notificationReviewRejectedTitle", "notificationReviewRejectedMessage"],
-  // CHG-467 REVROUTE467-010/011
+  // CHG-467 REVROUTE467-010/011: a review reassigned or returned by approval administration.
   "review.reassigned": ["notificationReviewReassignedTitle", "notificationReviewReassignedMessage"],
   "review.returned_by_administration": ["notificationReviewReturnedByAdministrationTitle", "notificationReviewReturnedByAdministrationMessage"],
   "document.published": ["notificationDocumentPublishedTitle", "notificationDocumentPublishedMessage"],

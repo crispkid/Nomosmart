@@ -1,3 +1,10 @@
+"""System status snapshot for `GET /system/status` (routes/system.py) and the system status page.
+
+`build_operations_status` collects dependency health checks, the file-processing policy, one component per AI
+model type, the outbox queue, Celery worker/Beat heartbeats and retrieval index readiness, each with a status of
+healthy, degraded or unavailable; the overall status is the worst component. Read-only: it changes nothing.
+Recent errors come from the last ten non-success audit entries.
+"""
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -42,9 +49,11 @@ def dependency_component(status: DependencyStatus, checked_at: datetime | None =
 def _provider_components(session: Session, checked_at: datetime) -> list[OperationComponentStatus]:
     models = list(session.scalars(select(AIModel).where(AIModel.is_active.is_(True), AIModel.deleted_at.is_(None)).order_by(AIModel.model_type, AIModel.name)))
     components: list[OperationComponentStatus] = []
-    for model_type in ("Chat", "Embedding", "Judge", "OCR", "Tagging"):  # Tagging: CHG-510 TAGM510-003
+    # Tagging (CHG-510 TAGM510-003): auto-tagging has its own model type, so it gets its own provider status row.
+    for model_type in ("Chat", "Embedding", "Judge", "OCR", "Tagging"):
         candidates = [model for model in models if model.model_type.lower() == model_type.lower()]
         default = next((model for model in candidates if model.is_default), None)
+        # Without a default, report the first active model's credential state but keep the type degraded.
         selected = default or (candidates[0] if candidates else None)
         if selected is None:
             components.append(OperationComponentStatus(name=f"provider.{model_type.lower()}", status="degraded", detail_code="config_missing", checked_at=checked_at, metrics={"active_models": 0}))
@@ -90,6 +99,8 @@ def _worker_component(session: Session, queue: OperationComponentStatus, checked
     running_validations = int(session.scalar(select(func.count()).select_from(ValidationRun).where(ValidationRun.status.in_(("queued", "running")))) or 0)
     failed_validations = int(session.scalar(select(func.count()).select_from(ValidationRun).where(ValidationRun.status.in_(("failed", "final_failed")))) or 0)
     runtime = identity_runtime_status(settings)
+    # Order matters: no worker heartbeat means nothing runs at all (unavailable); a missing Beat heartbeat only
+    # stops scheduled work (degraded).
     if not runtime["worker_available"]:
         status, detail = "unavailable", "worker_heartbeat_missing"
     elif not runtime["beat_available"]:

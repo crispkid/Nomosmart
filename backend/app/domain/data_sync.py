@@ -72,7 +72,7 @@ def execute_data_source_sync(
         return run
     connection = session.get(DataConnection, run.data_connection_id)
     document = session.get(Document, run.document_id)
-    if connection is None or document is None or document.is_deleted:  # CHG-520 SYNC520-002
+    if connection is None or document is None or document.is_deleted:  # CHG-520 SYNC520-002: a deleted document is never synchronized.
         return _fail_run(session, run, connection, "data_source_missing", "Data source or document was not found")
     project = session.get(Project, connection.project_id)
     if project is None or project.status != "active":
@@ -305,7 +305,7 @@ def _parse_cron_field(value: str, minimum: int, maximum: int, *, sunday_seven: b
 def _document_for_connection(session: Session, connection: DataConnection) -> Document | None:
     linked_document_id = connection.source_identity.get("document_id") if isinstance(connection.source_identity, dict) else None
     document = session.get(Document, UUID(str(linked_document_id))) if linked_document_id else None
-    if document is not None and document.project_id == connection.project_id and not document.is_deleted:  # SYNC520-002
+    if document is not None and document.project_id == connection.project_id and not document.is_deleted:  # SYNC520-002: a deleted document is not a sync target.
         return document
     return None
 

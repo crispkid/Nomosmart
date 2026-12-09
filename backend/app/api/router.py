@@ -13,9 +13,9 @@ api_router.include_router(identity.router)
 api_router.include_router(protocol_identity.router)
 api_router.include_router(users.router)
 api_router.include_router(roles.router)
-api_router.include_router(project_role_templates.router)  # CHG-514
+api_router.include_router(project_role_templates.router)  # CHG-514: project role template management.
 api_router.include_router(projects.router)
-api_router.include_router(project_prompts.router)  # CHG-510 PRMT510-002
+api_router.include_router(project_prompts.router)  # CHG-510 PRMT510-002: project-level Chat and Tagging prompt layers.
 api_router.include_router(documents.router)
 api_router.include_router(chunk_references.router)
 api_router.include_router(data_sources.router)
@@ -26,8 +26,8 @@ api_router.include_router(serving.router)
 api_router.include_router(responses.router)
 api_router.include_router(reports.router)
 api_router.include_router(system.router)
-api_router.include_router(system_project_settings.router)  # CHG-486 PSET486
-api_router.include_router(system_embedding_changes.router)  # CHG-511 REEMB511-011
+api_router.include_router(system_project_settings.router)  # CHG-486 PSET486: System Management settings of every project.
+api_router.include_router(system_embedding_changes.router)  # CHG-511 REEMB511-011: System Management page that changes one project's Embedding model.
 api_router.include_router(integration_clients.router)
 api_router.include_router(system_prompts.router)
 api_router.include_router(system_prompts.model_prompt_router)

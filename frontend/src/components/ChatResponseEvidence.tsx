@@ -1,5 +1,13 @@
 "use client";
 
+/**
+ * Chat answer plus its numbered citation cards and a citation preview modal.
+ * The answer is rendered with SafeMarkdown, whose `[n]` markers open citation n (1-based,
+ * in `citations` order). Shared by document chat (AssistantMessage), project chat
+ * (ProjectChatEntryPair), the submit-review page and the approval page (CITESEC483-001).
+ * Relies on `ProjectChatCitation` from the chat/evidence APIs: excerpt, chunk_index,
+ * heading_path, Markdown fields and `document_title` (CITE534-001).
+ */
 import Link from "next/link";
 import { FileText, X } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -12,6 +20,7 @@ import type { ProjectChatCitation } from "@/lib/api";
 
 type SelectedCitation = { citation: ProjectChatCitation; ordinal: number };
 
+// Card title: short content preview of the excerpt, else "Chunk N", else the untitled label.
 function chatCitationTitle(
   citation: ProjectChatCitation,
   chunkLabel: (number: number) => string,
@@ -49,6 +58,7 @@ export function ChatResponseEvidence({
   const { format, t } = useI18n();
   const [selected, setSelected] = useState<SelectedCitation | null>(null);
   const normalizedAnswer = answer || answerFallback;
+  // Null when the citation has no non-blank Markdown/content; the modal then shows the plain excerpt.
   const selectedDisplaySource = selected ? selectChunkMarkdownSource({
     content: selected.citation.content,
     display_markdown: selected.citation.display_markdown,
@@ -64,11 +74,13 @@ export function ChatResponseEvidence({
     [citations, format, t],
   );
 
+  // `ordinal` is 1-based, matching the `[n]` markers in the answer; out-of-range markers are ignored.
   function openCitation(ordinal: number) {
     const citation = citations[ordinal - 1];
     if (citation) setSelected({ citation, ordinal });
   }
 
+  // SafeMarkdown only makes markers up to `citationCount` clickable; higher numbers get the mismatch label.
   const answerContent = (
     <SafeMarkdown
       citationCount={citations.length}

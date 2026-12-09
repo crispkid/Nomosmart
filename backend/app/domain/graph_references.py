@@ -19,7 +19,7 @@ from app.db.models import Chunk, ChunkReference, Document, DocumentVersion
 OWNER = "chunk-references-v1"
 
 
-RELATION_LABELS = {"references": "REFERENCES", "supersedes": "SUPERSEDES"}  # CHG-446 SUPER446-004
+RELATION_LABELS = {"references": "REFERENCES", "supersedes": "SUPERSEDES"}  # CHG-446 SUPER446-004: SUPERSEDES edges are synchronized like REFERENCES.
 
 
 def published_reference_edges(session, project_id: UUID, relation: str = "references") -> dict[tuple[str, str], dict]:

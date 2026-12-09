@@ -1,3 +1,11 @@
+"""Submission evidence for sending a staged document version to review.
+
+`build_submission_evidence` gathers everything a reviewer sees for one version (pipeline steps, active chunks with
+tags, models, graph preview, staging chats, validation runs, submitter/manager/owners) into a manifest, lists the
+reasons that block submission, and hashes the manifest into `evidence_revision`. The documents routes serve it to
+the UI and recompute it on submit: a different revision means the evidence changed since the user loaded it (409).
+`review_publish.submit_review` re-hashes the stored manifest, so `_hash` must stay byte-identical to its hashing.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -166,6 +174,8 @@ def build_submission_evidence(
     if pipeline is None:
         block_reasons.append("pipeline_missing")
     elif pipeline.run_type == "document_content_update":
+        # For content updates the stored graph preview must also match a fresh projection of the current chunks,
+        # tags and content state; a stale preview would otherwise pass the "available" status check below.
         ready_update, update_summary = update_submission_state(session, project, document, version, pipeline, steps)
         if pipeline.status != "completed":
             block_reasons.append("pipeline_not_submission_ready")
@@ -356,6 +366,8 @@ def build_submission_evidence(
         "artifact_status": artifact_status,
         "block_reasons": sorted(set(block_reasons)),
     }
+    # Everything a reviewer approves is inside the manifest, so any change to it yields a new revision.
+    # generated_at stays outside so that re-reading unchanged evidence keeps the same revision.
     evidence_revision = _hash(manifest)
     confidence_values = [float(chunk.confidence_score) for chunk in chunks if chunk.confidence_score is not None]
     summary = {
@@ -386,6 +398,7 @@ def build_submission_evidence(
 
 
 def _hash(value: Any) -> str:
+    """Canonical JSON SHA-256; must match the manifest hash in `review_publish.submit_review`."""
     return hashlib.sha256(
         json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str).encode("utf-8")
     ).hexdigest()

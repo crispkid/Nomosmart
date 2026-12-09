@@ -122,7 +122,7 @@ export async function queryProjectChat(apiFetch: ApiFetch, projectId: string, pa
   if (payload.conversation_mode) conversation.mode = payload.conversation_mode;
   const body: Record<string, unknown> = { model: `nomosmart:project/${projectId}`, input: payload.question, stream: true, "nomosmart:scope": scope };
   if (payload.top_k) body["nomosmart:top_k"] = payload.top_k;
-  if (payload.top_p) body["nomosmart:top_p"] = payload.top_p;  // CHG-486 TOPKP486-003
+  if (payload.top_p) body["nomosmart:top_p"] = payload.top_p;  // CHG-486 TOPKP486-003: per-question K and P; omitted values use the system defaults.
   if (Object.keys(conversation).length) body["nomosmart:conversation"] = conversation;
   if (payload.previous_record_id) body.previous_response_id = `resp_${payload.previous_record_id}`;
   let response: Response;

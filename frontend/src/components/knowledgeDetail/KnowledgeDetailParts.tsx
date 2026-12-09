@@ -1,5 +1,13 @@
 "use client";
 
+/**
+ * Presentational parts of the Knowledge Detail page, split out of the page file (OPT424-038):
+ * Chunk Markdown preview, read-only and editable tag lists, and the completion gate shown
+ * while the document pipeline has not finished or has failed.
+ * Used only by app/(workspace)/project/[id]/knowledge/[knowledgeId]/page.tsx. Reads
+ * `KnowledgeDetailResponse` (pipeline steps, content_update, content_edit_mode, capabilities)
+ * and `KnowledgeTagResponse` from the knowledge detail API.
+ */
 import { type ContentUpdateFeedback } from "@/lib/contentUpdateFeedback";
 import { FeedbackField, feedbackIcons } from "@/components/FeedbackMessage";
 import { useEffect, useRef, useState } from "react";
@@ -14,8 +22,6 @@ import { type KnowledgeDetailResponse, type KnowledgeTagResponse } from "@/lib/a
 import { pipelineStepLabel } from "@/lib/pipelineSteps";
 import { type Translate, type Format, type KnowledgeChunk, layoutUnavailableLabel, isPipelineActive, failedPipelineStep, pipelineFailureKey, imageOcrRetryBlocked } from "./knowledgeDetailModel";
 
-/* Knowledge detail page presentational parts (split from the page, OPT424-038). */
-
 export function ChunkPreview({ chunk }: { chunk: KnowledgeChunk }) {
   return (
     <ChunkMarkdownView
@@ -29,6 +35,7 @@ export function ChunkPreview({ chunk }: { chunk: KnowledgeChunk }) {
   );
 }
 
+/** Read-only tag list (no add/delete controls), e.g. document tags beside the Markdown view. */
 export function TagResultStrip({ className = "", label, tags, t }: { className?: string; label: string; tags: KnowledgeTagResponse[]; t: Translate }) {
   return (
     <div aria-label={label} className={`tag-result-strip ${className}`}>
@@ -45,14 +52,18 @@ export function TagResultStrip({ className = "", label, tags, t }: { className?:
   );
 }
 
+// Pipeline progress and failure details. Currently rendered only `embedded` inside
+// KnowledgeDetailCompletionGate, which supplies its own icon, title and retry button.
 function LayoutPipelineFallback({ detail, retryingStep, retryError, reviewLocked, onRetry, t, format, embedded = false }: { detail: KnowledgeDetailResponse | null; retryingStep: string | null; retryError: boolean; reviewLocked: boolean; onRetry: (stepName: string) => void; t: Translate; format: Format; embedded?: boolean }) {
   const pipeline = detail?.pipeline ?? null;
   const failedStep = failedPipelineStep(pipeline);
   const active = isPipelineActive(pipeline);
   const currentStepName = failedStep?.step_name ?? pipeline?.current_step_name ?? null;
   const imageOcrStep = pipeline?.steps.find(step => step.step_name === "ocr_extract" && (step.input_mode === "page_images" || step.input_mode === "native_pdf"));
+  // The percentage and progress bar are hidden while native-PDF OCR is still running.
   const nativePending = imageOcrStep?.input_mode === "native_pdf" && imageOcrStep.status !== "completed";
   const progress = Math.max(0, Math.min(100, Math.round(pipeline?.progress_percent ?? 0)));
+  // 3 mirrors the backend MAX_STEP_RETRIES (backend/app/domain/extraction_pipeline.py).
   const retryLimitReached = (failedStep?.retry_count ?? 0) >= 3;
   const canRetry = Boolean(detail && pipeline?.id && detail.version.id && failedStep && !reviewLocked && !retryLimitReached && !imageOcrRetryBlocked(failedStep) && detail.content_update?.status !== "blocked");
 
@@ -89,9 +100,15 @@ function LayoutPipelineFallback({ detail, retryingStep, retryError, reviewLocked
   );
 }
 
+/**
+ * Replaces the Knowledge Detail workspace while the page's completion gate blocks it.
+ * Offers editing (overwrite-candidate content with can_edit_chunks), retrying the failed step
+ * (same retry rules as LayoutPipelineFallback) and returning to the document list.
+ */
 export function KnowledgeDetailCompletionGate({ detail, projectId, retryingStep, retryError, reviewLocked, onRetry, onEdit, t, format, contentFeedback }: { detail: KnowledgeDetailResponse; projectId: string; retryingStep: string | null; retryError: boolean; reviewLocked: boolean; onRetry: (stepName: string) => void; onEdit: () => void; t: Translate; format: Format; contentFeedback: ContentUpdateFeedback | null }) {
   const failedStep = failedPipelineStep(detail.pipeline);
   const retryLimitReached = (failedStep?.retry_count ?? 0) >= 3;
+  // An execution waiting for recovery is not shown as running (no spinner, no info tone).
   const activelyProcessing = isPipelineActive(detail.pipeline) && detail.pipeline?.execution?.phase !== "recovery_required";
   const canRetry = Boolean(detail.pipeline?.id && failedStep && !reviewLocked && !retryLimitReached && !imageOcrRetryBlocked(failedStep) && detail.content_update?.status !== "blocked");
   const tone = contentFeedback?.tone ?? (failedStep ? "error" : activelyProcessing ? "info" : "warning");
@@ -119,6 +136,7 @@ export function KnowledgeDetailCompletionGate({ detail, projectId, retryingStep,
   );
 }
 
+/** Editable tag list with an inline add field (Enter adds, Escape clears and closes) and an auto-tag button. */
 export function TagEditor({
   tags,
   label,
@@ -155,6 +173,7 @@ export function TagEditor({
     setAdding(false);
   }
 
+  // Stops clicks and keys from reaching the enclosing chunk card, whose click selects the Chunk.
   return (
     <div className="knowledge-tag-editor" onClick={(event) => event.stopPropagation()} onKeyDown={(event) => event.stopPropagation()}>
       {label ? <span className="knowledge-tag-editor-label">{label}</span> : null}

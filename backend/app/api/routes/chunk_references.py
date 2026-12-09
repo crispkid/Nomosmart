@@ -29,6 +29,10 @@ router = APIRouter(prefix="/projects/{project_id}/documents/{document_id}/versio
 
 
 def _editable(session: Session, project, version, context: IdentityContext) -> bool:
+    """UI flag only, read without locks; mutations enforce the same rules in `_mutation_scope`.
+
+    It also reports "publishing" as locked, a state `_ensure_tag_mutable` does not list.
+    """
     if project.id not in set(context.visible_project_ids) or not has_project_operation(session, project.id, context.user_id, "edit_content"):
         return False
     return not (version.published_at is not None or version.status in {"active", "inactive", "pending_manager_review",
@@ -46,6 +50,8 @@ def _response(session: Session, project, version, context: IdentityContext) -> C
 
 
 def _mutation_scope(session: Session, project_id: UUID, document_id: UUID, version_id: UUID, context: IdentityContext, action: str):
+    """Scope, the "edit_content" project operation, then lock project, document and version (tag-edit lock order)
+    and refuse versions in review or published."""
     project = _get_scoped_project(session, project_id, context)
     _require_tag_edit_permission(session, project.id, context)
     document, version = _scoped_document_version(session, project.id, document_id, version_id)

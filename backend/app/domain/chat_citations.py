@@ -21,8 +21,8 @@ _PERSISTED_CITATION_FIELDS = {
     "document_version_id",
     "chunk_id",
     "chunk_index",
-    "via_reference",  # CHG-442 REF442-007
-    "via_subquestion",  # CHG-450 SUBQ450-002
+    "via_reference",  # CHG-442 REF442-007: added because a cited chunk references this document.
+    "via_subquestion",  # CHG-450 SUBQ450-002: found by a sub-question search.
     "title",
     "score",
     "excerpt",

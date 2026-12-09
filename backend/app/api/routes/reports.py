@@ -485,7 +485,7 @@ def export_report_csv(
             error_code = error_code or "report_export_transport_failed"
             raise
         finally:
-            await run_blocking(_finish_export, result, error_code, row_count)  # CHG-527 ASYNCDB527-001
+            await run_blocking(_finish_export, result, error_code, row_count)  # CHG-527 ASYNCDB527-001: the closing audit write runs in the thread pool, off the event loop.
 
     def _finish_export(result: str, error_code: str | None, row_count: int) -> None:
         batches.close()

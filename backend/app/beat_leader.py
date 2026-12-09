@@ -1,3 +1,11 @@
+"""Leader election for Celery Beat in Kubernetes, so only one replica schedules periodic tasks.
+
+Entry point of the Helm Beat Deployment (`python -m app.beat_leader`). Each replica competes for a
+`coordination.k8s.io/v1` Lease through the Kubernetes API (service-account token, stdlib HTTP only). The holder
+runs `celery beat` as a child process; the others stay on standby. The role and ready files under /tmp are read
+by the Deployment's readiness and liveness probes (beat-deployment.yaml), so their names and values are a
+contract with the Helm chart.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -56,11 +64,14 @@ class LeaseConfig:
         duration = int(os.environ.get("BEAT_LEASE_DURATION_SECONDS", "30"))
         renew = int(os.environ.get("BEAT_LEASE_RENEW_SECONDS", "10"))
         retry = int(os.environ.get("BEAT_LEASE_RETRY_SECONDS", "5"))
+        # The holder must renew (sleep + one request bounded by the retry timeout) well before the lease expires;
+        # otherwise a standby could take over while the old leader's Beat is still running.
         if duration < 15 or renew < 1 or retry < 1 or renew + retry >= duration:
             raise RuntimeError("Beat Lease timing is unsafe")
         return cls(
             namespace=namespace,
             name=os.environ.get("BEAT_LEASE_NAME", "nomosmart-celery-beat").strip(),
+            # The pod UID makes a recreated pod with the same name a different holder.
             holder=f"{pod_name}/{pod_uid}",
             duration=duration,
             renew_interval=renew,
@@ -84,6 +95,7 @@ class KubernetesLease:
         )
 
     def _headers(self) -> dict[str, str]:
+        # Read on every request: the projected service-account token is rotated by the kubelet.
         token = self.config.token_file.read_text(encoding="utf-8").strip()
         return {
             "Authorization": f"Bearer {token}",
@@ -134,7 +146,7 @@ class KubernetesLease:
             with urlopen(request, context=self.context, timeout=self.config.retry_interval) as response:
                 return response.status in {200, 201}
         except HTTPError as exc:
-            if exc.code == 409:
+            if exc.code == 409:  # Another replica created the Lease first.
                 return False
             raise RuntimeError(
                 f"Kubernetes Lease create failed with HTTP {exc.code}"
@@ -143,6 +155,11 @@ class KubernetesLease:
             raise RuntimeError("Kubernetes Lease API is unavailable") from exc
 
     def acquire_or_renew(self) -> bool:
+        """Return True when this replica holds the Lease after the call; raise RuntimeError when the API fails.
+
+        Takeover of an expired Lease is a PUT with the read `resourceVersion`, so when two standbys race the
+        API server rejects all but one with 409 (optimistic concurrency); losers simply stay on standby.
+        """
         now = datetime.now(UTC)
         status, current = self._request("GET")
         if status == 404:
@@ -215,6 +232,8 @@ def main() -> int:
             try:
                 leader = lease.acquire_or_renew()
             except RuntimeError:
+                # Leadership cannot be confirmed, so stop Beat: running it here could duplicate schedules once
+                # the Lease expires and another replica takes over. "degraded" fails readiness but not liveness.
                 _stop(child)
                 child = None
                 READY_FILE.unlink(missing_ok=True)

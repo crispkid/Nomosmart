@@ -58,7 +58,7 @@ export type ProjectCapabilities = {
   can_manage_lifecycle: boolean;
   can_archive_project?: boolean;
   can_retry_archive_cleanup?: boolean;
-  /** CHG-514 D514-06 */
+  /** CHG-514 D514-06: capabilities added with role templates; absent from older backends. */
   can_chat_test?: boolean;
   can_add_validation_questions?: boolean;
 };

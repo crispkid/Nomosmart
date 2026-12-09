@@ -1,3 +1,10 @@
+"""Project member eligibility, candidate search and owner-change guards.
+
+Used by the project member routes (routes/projects.py) and project settings (routes/system_project_settings.py).
+A user can become a project member only when active and granted view on the Knowledge Projects menu through an
+active role. Member mutations lock the project row and require the caller to be a Project Owner; the owner guard
+keeps at least one owner and stops owners from changing their own ownership.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -22,6 +29,7 @@ class ProjectMemberCandidateSearch:
 
 
 def _knowledge_project_view_exists_for_user() -> object:
+    """Correlated EXISTS form of `users_with_knowledge_project_view`; keep the two conditions identical."""
     return (
         select(RoleUser.user_id)
         .join(RolePermission, RolePermission.role_id == RoleUser.role_id)
@@ -80,6 +88,8 @@ def search_project_member_candidates(
     if not normalized_query:
         raise AppError("project_member_query_required", "Project member search requires a non-blank query", status_code=422)
     pattern = contains_pattern(normalized_query)
+    # Match names in either order, with or without a space (e.g. family-given without a space, as in Chinese
+    # names), the email local part and the value of the LDAP DN's first RDN (e.g. the CN).
     given_family = func.concat_ws(" ", User.given_name, User.family_name)
     family_given = func.concat_ws(" ", User.family_name, User.given_name)
     given_family_compact = func.concat(func.coalesce(User.given_name, ""), func.coalesce(User.family_name, ""))
@@ -102,6 +112,8 @@ def search_project_member_candidates(
     eligible = _knowledge_project_view_exists_for_user()
     base_conditions = (User.is_active.is_(True), matches_query)
     total = session.scalar(select(func.count()).select_from(User).where(*base_conditions, eligible)) or 0
+    # Only the count of matching users without the menu permission is returned, so the UI can explain why
+    # someone is missing without revealing who they are.
     ineligible_match_count = session.scalar(select(func.count()).select_from(User).where(*base_conditions, ~eligible)) or 0
     users = list(
         session.scalars(
@@ -120,6 +132,11 @@ def search_project_member_candidates(
 
 
 def lock_project_for_member_mutation(session: Session, project_id: UUID, context: IdentityContext) -> Project:
+    """Check scope, lock the project row, then require ownership under the lock.
+
+    The lock serializes member changes of one project, so the owner count in `reject_protected_owner_mutation`
+    cannot be raced by a concurrent removal.
+    """
     get_scoped_project(session, project_id, context)
     project = session.scalar(select(Project).where(Project.id == project_id).with_for_update())
     if project is None:

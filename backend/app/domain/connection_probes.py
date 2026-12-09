@@ -59,7 +59,7 @@ PROBE_RERANK_TEXTS = ("The connection test checks that the rerank model answers.
 
 def _probe_model_invocation(model: AIModel, api_key: str | None, settings: Settings) -> tuple[dict | None, int | None]:
     try:
-        if model.model_type in {"Chat", "Judge", "Tagging"}:  # Tagging: CHG-510 TAGM510-001
+        if model.model_type in {"Chat", "Judge", "Tagging"}:  # Tagging: CHG-510 TAGM510-001; tested with the same minimal request as Chat.
             from app.domain.ai_provider import probe_chat_invocation
             return probe_chat_invocation(model, settings), None
         if model.model_type == "Embedding":
@@ -214,7 +214,7 @@ def _probe_http_model(model: AIModel, api_key: str | None, settings: Settings) -
         url = f"{base}/models" if not base.endswith("/models") else base
         headers = {"authorization": f"Bearer {api_key}"} if api_key else {}
     try:
-        with httpx.Client(timeout=timeout, verify=provider_tls(verify_tls), follow_redirects=False, trust_env=True) as client:  # CHG-535 RUNTIME535-001
+        with httpx.Client(timeout=timeout, verify=provider_tls(verify_tls), follow_redirects=False, trust_env=True) as client:  # CHG-535 RUNTIME535-001: honors the environment proxy settings; TLS keeps the fixed CA bundle.
             response = client.get(url, headers=headers)
     except httpx.TimeoutException as exc:
         raise AppError("model_connection_timeout", "Model provider connection timed out", status_code=503) from exc

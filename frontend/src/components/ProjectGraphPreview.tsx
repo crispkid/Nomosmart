@@ -351,7 +351,7 @@ function buildProjectExplorerGraph(graph: ProjectGraphResponse, labels: ProjectG
   graph.edges.filter((edge) => edge.type === "REFERENCES" || edge.type === "SUPERSEDES").forEach((edge) => {
     const source = nodeIds.has(edge.source) ? edge.source : nodes.find((node) => node.id.endsWith(`-chunk-${edge.source}`))?.id;
     if (!source || !nodeIds.has(edge.target)) return;
-    const supersedes = edge.type === "SUPERSEDES"; // CHG-446 SUPER446-004
+    const supersedes = edge.type === "SUPERSEDES"; // CHG-446 SUPER446-004: supersede lines are styled apart from reference lines.
     edges.push({ id: `${supersedes ? "supersedes" : "references"}-${source}-${edge.target}`, label: supersedes ? labels.supersedes : labels.references,
       relation: supersedes ? "supersedes" : "references", source, target: edge.target });
   });

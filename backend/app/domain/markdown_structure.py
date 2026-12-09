@@ -1,3 +1,12 @@
+"""Parse canonical Markdown into a flat, ordered list of structural nodes with exact source offsets.
+
+`MarkdownStructureParser.parse` walks markdown-it tokens and emits one `DocumentNode` per block (heading, paragraph,
+list, table, code, blockquote, image), plus child nodes for list items, table rows/cells and image captions. Each node
+keeps its heading path, parent id, raw Markdown slice and, when page ranges are given, its page span.
+Parsing never fails on content: a broken block becomes a plain paragraph with a warning, and a document with no
+structure becomes one paragraph. Used by extraction_pipeline, structure_chunking, integrity_chunking,
+chunk_representations, document_layout, markdown_artifacts, reference_copy and the document routes.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
@@ -10,6 +19,8 @@ from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
 
+# Part of every chunk's stable key (structure_chunking), so changing it changes chunk IDs: bump only when
+# the parser output actually changes.
 PARSER_VERSION = "markdown-it-py-4.2.0-gfm-v1"
 
 
@@ -82,6 +93,8 @@ class MarkdownStructureParser:
                     inline = tokens[index + 1] if index + 1 < len(tokens) else token
                     level = int(token.tag[1:]) if token.tag.startswith("h") else 1
                     text_value, inline_meta = _inline_value(inline)
+                    # Keep the stacks indexed by level - 1: drop deeper headings, pad skipped levels with ""
+                    # (blanks are filtered out of heading_path and parent lookup).
                     headings = headings[: level - 1]
                     heading_ids = heading_ids[: level - 1]
                     while len(headings) < level - 1:
@@ -104,7 +117,7 @@ class MarkdownStructureParser:
                     )
                     nodes.append(node)
                     heading_ids.append(node.id)
-                    index += 3
+                    index += 3  # heading_open, inline, heading_close
                     continue
 
                 if token.type in {"bullet_list_open", "ordered_list_open"}:
@@ -126,6 +139,8 @@ class MarkdownStructureParser:
                         metadata={"ordered": token.type == "ordered_list_open", "items": items, "start": list_start},
                     )
                     nodes.append(list_node)
+                    # Only top-level items become nodes; nested lists stay in each item's "child_lists" metadata.
+                    # "structural_child" tells document_layout not to render these a second time.
                     child_specs = _list_item_specs(tokens[index + 1 : close], items, line_offsets, raw)
                     for item, item_start, item_end in child_specs:
                         sequence += 1
@@ -297,6 +312,8 @@ class MarkdownStructureParser:
                     images = inline_meta.get("images", [])
                     only_image = bool(images) and not _non_image_inline_text(inline)
                     sequence += 1
+                    # A paragraph holding only image(s) becomes one image node for the first image, with its alt
+                    # text as a caption child; mixed text-and-image paragraphs stay paragraphs.
                     if only_image:
                         image = images[0]
                         image_node = _node(
@@ -348,6 +365,8 @@ class MarkdownStructureParser:
                     index += 3
                     continue
             except Exception as exc:
+                # Keep the block's raw text searchable instead of failing the document; the fallback paragraph
+                # has no parent and the failure is reported in DocumentStructure.warnings.
                 start, end = _span(token, line_offsets, raw)
                 if end > start:
                     sequence += 1
@@ -356,7 +375,7 @@ class MarkdownStructureParser:
                     warnings.append({"code": "block_parse_fallback", "sequence": sequence, "token_type": token.type, "error": type(exc).__name__})
             index += 1
 
-        if len(nodes) == 1:
+        if len(nodes) == 1:  # Only the root: nothing structural was recognized.
             return self._fallback_document(raw, "no_structural_nodes")
         paged_nodes = tuple(_attach_page_range(node, page_ranges or []) for node in nodes)
         return DocumentStructure(raw_markdown=raw, nodes=paged_nodes, parser_version=self.version, warnings=tuple(warnings))
@@ -391,6 +410,7 @@ def repeated_page_boilerplate(pages: list[str], *, minimum_pages: int = 3, recur
             continue
         first_lines.append(lines[0])
         last_lines.append(lines[-1])
+    # A line must start/end at least ceil(ratio * pages) pages, and never fewer than minimum_pages.
     threshold = max(minimum_pages, int(len(pages) * recurrence_ratio + 0.9999))
     headers = [value for value in set(first_lines) if first_lines.count(value) >= threshold]
     footers = [value for value in set(last_lines) if last_lines.count(value) >= threshold]
@@ -398,6 +418,7 @@ def repeated_page_boilerplate(pages: list[str], *, minimum_pages: int = 3, recur
 
 
 def mark_repeated_boilerplate(structure: DocumentStructure, values: set[str]) -> DocumentStructure:
+    """Flag nodes whose whole text is a detected header/footer; chunkers skip "retrieval_excluded" nodes."""
     if not values:
         return structure
     nodes = tuple(
@@ -410,6 +431,7 @@ def mark_repeated_boilerplate(structure: DocumentStructure, values: set[str]) ->
 
 
 def _line_offsets(raw: str) -> list[int]:
+    """Character offset of each line start, plus len(raw) so a token map ending after the last line resolves."""
     offsets = [0]
     for match in re.finditer("\n", raw):
         offsets.append(match.end())
@@ -418,6 +440,7 @@ def _line_offsets(raw: str) -> list[int]:
 
 
 def _span(token: Token, offsets: list[int], raw: str) -> tuple[int, int]:
+    """Convert a token's line map to a [start, end) character span; tokens without a map get an empty span."""
     if not token.map:
         return 0, 0
     start_line, end_line = token.map
@@ -428,6 +451,7 @@ def _span(token: Token, offsets: list[int], raw: str) -> tuple[int, int]:
 
 def _node(*, raw: str, node_type: str, text: str, start: int, end: int, sequence: int, heading_path: tuple[str, ...], heading_level: int | None, parent: str | None = None, metadata: dict[str, Any] | None = None) -> DocumentNode:
     fragment = raw[start:end]
+    # Deterministic id: the same Markdown always yields the same node ids.
     digest = sha256(f"{sequence}:{node_type}:{start}:{end}:{fragment}".encode("utf-8")).hexdigest()[:12]
     return DocumentNode(
         id=f"node-{sequence:04d}-{digest}",
@@ -455,7 +479,7 @@ def _matching_close(tokens: list[Token], start: int) -> int:
             depth -= 1
             if depth == 0:
                 return index
-    return start
+    return start  # Unbalanced tokens: callers then skip only the open token.
 
 
 def _inline_value(token: Token) -> tuple[str, dict[str, Any]]:
@@ -515,6 +539,7 @@ def _list_items(tokens: list[Token], *, ordered: bool, start: int) -> list[dict[
             continue
         close = _matching_close(tokens, index)
         body = tokens[index + 1 : close]
+        # list_item_open (L) > paragraph_open (L+1) > inline (L+2): only the item's own text, not nested lists'.
         direct_inline_level = token.level + 2
         direct_inline_tokens = [value for value in body if value.type == "inline" and value.level == direct_inline_level]
         current = [_inline_value(value)[0] for value in direct_inline_tokens]
@@ -535,6 +560,7 @@ def _list_items(tokens: list[Token], *, ordered: bool, start: int) -> list[dict[
                 child_index = child_close + 1
                 continue
             child_index += 1
+        # Ordered items keep the number written in the source (markdown-it puts it in token.info).
         ordinal = _token_info_int(token, start + len(items)) if ordered else len(items) + 1
         items.append({
             "text": _normalize_visible("\n".join(current)),
@@ -627,6 +653,7 @@ def _table_row_specs(tokens: list[Token], offsets: list[int], raw: str) -> list[
 
 
 def _table_cell_spans(raw: str, start: int, end: int, count: int) -> list[tuple[int, int]]:
+    """Split a row on unescaped pipes; if that does not give exactly `count` cells, every cell gets the row span."""
     line = raw[start:end]
     pipes = [index for index, value in enumerate(line) if value == "|" and (index == 0 or line[index - 1] != "\\")]
     stripped_start = len(line) - len(line.lstrip())
@@ -680,6 +707,7 @@ def _active_level(headings: list[str]) -> int | None:
 
 
 def _attach_page_range(node: DocumentNode, ranges: list[dict[str, int]]) -> DocumentNode:
+    """Set page_start/page_end from every page whose [start_offset, end_offset) overlaps the node."""
     pages = [
         int(item.get("page", index + 1))
         for index, item in enumerate(ranges)

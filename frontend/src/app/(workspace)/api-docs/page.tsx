@@ -1,5 +1,11 @@
 "use client";
 
+/**
+ * /api-docs: static guide to the public Responses API (/api/public/v1/responses) for integrators.
+ * Text comes from i18n keys; the code samples below are literal and not translated. The page
+ * itself fetches nothing. Content must match the backend public API (APIDOC439-001..010, CHG-439).
+ * Navigation is a scroll spy: on desktop the section pane scrolls, on narrower layouts the window does.
+ */
 import {
   AlertTriangle,
   BookOpenText,
@@ -36,6 +42,7 @@ type DocSection = {
   variant?: "bullet" | "checklist" | "ordered";
 };
 
+// Code samples use <placeholders> only, never real keys; trimmed response fields are shown as `...`.
 const quickstartExample = `curl -sS https://<nomosmart_host>/api/public/v1/responses \\
   -H "Authorization: Bearer <api_key>" \\
   -H "Content-Type: application/json" \\
@@ -225,6 +232,7 @@ const errorExample = `{
   "nomosmart:request_id": "<request_id>"
 }`;
 
+// Order drives both the side navigation and the scroll spy; `id` is also the URL hash.
 const sections: DocSection[] = [
   {
     id: "overview",
@@ -396,9 +404,11 @@ const quickCards: Array<{ icon: LucideIcon; title: TranslationKey; body: Transla
   { icon: Braces, title: "apiDocsQuickFeedbackTitle", body: "apiDocsQuickFeedbackBody" }
 ];
 
+// Must match globals.css: at max-width 1024px `.api-docs-sections` stops being its own scroll container.
 const desktopLayoutQuery = "(min-width: 1025px)";
 const reducedMotionQuery = "(prefers-reduced-motion: reduce)";
 
+// Returns a known section id from the URL hash, or null (unknown ids and malformed escapes).
 function sectionIdFromHash(hash: string) {
   if (!hash.startsWith("#")) return null;
   try {
@@ -415,6 +425,8 @@ export default function ApiDocumentationPage() {
   const sectionPaneRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const scrollFrameRef = useRef<number | null>(null);
+  // While a nav click scrolls, the active item is pinned to the target so it does not flicker through
+  // the sections passed on the way. Released by a timeout or by any user scroll input.
   const programmaticSectionRef = useRef<string | null>(null);
   const programmaticResetRef = useRef<number | null>(null);
 
@@ -433,6 +445,7 @@ export default function ApiDocumentationPage() {
     const behavior: ScrollBehavior = immediate || reduceMotion ? "auto" : "smooth";
     clearProgrammaticScroll();
     programmaticSectionRef.current = id;
+    // Upper bound for a smooth scroll to finish; an instant jump only needs to outlast its scroll event.
     programmaticResetRef.current = window.setTimeout(() => {
       if (programmaticSectionRef.current === id) programmaticSectionRef.current = null;
       programmaticResetRef.current = null;
@@ -441,6 +454,8 @@ export default function ApiDocumentationPage() {
       window.history.pushState(null, "", `#${id}`);
     }
     setActiveSection(id);
+    // Desktop scrolls the section pane (offsetTop is relative to it, as it is position: relative);
+    // narrower layouts scroll the window.
     if (window.matchMedia(desktopLayoutQuery).matches && sectionPaneRef.current) {
       sectionPaneRef.current.scrollTo({ top: target.offsetTop, behavior });
       return;
@@ -455,6 +470,9 @@ export default function ApiDocumentationPage() {
     }
     const pane = sectionPaneRef.current;
     let currentId = sections[0].id;
+    // Desktop: the last section whose top passed 24px below the pane top; at the very bottom the
+    // last section wins, since a short final section can never reach that line.
+    // Narrow layouts: the section with the largest visible area below the top 92px of the viewport.
     if (window.matchMedia(desktopLayoutQuery).matches && pane) {
       const activationLine = pane.scrollTop + 24;
       for (const section of sections) {
@@ -489,6 +507,9 @@ export default function ApiDocumentationPage() {
     });
   }, [syncActiveSection]);
 
+  // Deep links and back/forward jump instantly to the hash section without adding history
+  // (deferred one frame so section refs and layout are ready). Window scroll covers narrow layouts;
+  // the pane's own onScroll covers desktop.
   useEffect(() => {
     const restoreHashSection = () => {
       const id = sectionIdFromHash(window.location.hash);
@@ -515,6 +536,8 @@ export default function ApiDocumentationPage() {
     };
   }, [clearProgrammaticScroll, scheduleActiveSync, scrollToSection]);
 
+  // Replaces the native anchor jump with scrollToSection: smooth scrolling (unless reduced motion),
+  // the pinned active item and one history entry for the hash.
   function handleSectionClick(event: MouseEvent<HTMLAnchorElement>, id: string) {
     event.preventDefault();
     scrollToSection(id, true);

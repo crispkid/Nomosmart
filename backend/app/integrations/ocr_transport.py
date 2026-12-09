@@ -72,7 +72,7 @@ async def _request(url: str, headers: dict[str, str], content: bytes,
         window.check(attempted=False)
         if max_request_bytes is not None and len(content) > max_request_bytes:
             raise diagnostic_error("ocr_request_too_large", "OCR request exceeds its byte limit", kind="input_limit", attempted=False, status_code=422)
-        client = httpx.AsyncClient(verify=provider_tls(verify), timeout=window.remaining(), trust_env=True, follow_redirects=False)  # CHG-535 RUNTIME535-001
+        client = httpx.AsyncClient(verify=provider_tls(verify), timeout=window.remaining(), trust_env=True, follow_redirects=False)  # CHG-535 RUNTIME535-001: honors the environment proxy settings; TLS keeps the fixed CA bundle.
         # Client construction imports its transports; register filters on emitting loggers,
         # not the root logger (ancestor filters do not filter propagated child records).
         for name in tuple(logging.Logger.manager.loggerDict):
@@ -103,7 +103,7 @@ async def _request(url: str, headers: dict[str, str], content: bytes,
                             error = AppError("ocr_adapter_provider_rejected", "OCR adapter provider rejected the request",
                                              status_code=502, details=details)
                             error.ocr_diagnostics = {"error_kind": "provider_rejected", "phase": "response", "attempted": True}
-                            error.retry_after = parse_retry_after(response.headers.get("Retry-After"))  # CHG-529
+                            error.retry_after = parse_retry_after(response.headers.get("Retry-After"))  # CHG-529: the provider's Retry-After wait, used by the retry policy.
                             raise error
                         if max_response_bytes is None:
                             raw = await response.aread()

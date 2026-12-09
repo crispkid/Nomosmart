@@ -1,3 +1,10 @@
+"""Directory (LDAP/AD) identity sync runs and read-only lists of external groups and their role mappings.
+
+Starting a sync needs `SYSTEM_IDENTITY` edit and reading runs needs `SYSTEM_IDENTITY` view
+(`require_system_permission`); groups and mappings are readable with Identity or People view (CHG-513).
+Run creation, stale-run recovery and worker status live in `services.identity_sync_jobs`; a background
+worker does the sync.
+"""
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -40,9 +47,11 @@ def queue_identity_sync(
 ) -> IdentitySyncRun:
     require_system_permission(context.grants, SYSTEM_IDENTITY, PermissionAction.EDIT)
     settings = request.app.state.settings
+    # Fail timed-out queued/running runs first so a lost worker does not block new runs with 409 forever.
     recovered = recover_stale_identity_runs(session, settings, request_id=request.state.request_id)
     if recovered:
         session.commit()
+    # No worker heartbeat in Redis: answer 503 instead of queuing a run nobody would pick up.
     if not identity_runtime_status(settings)["worker_available"]:
         raise AppError(
             "identity_sync_worker_unavailable",
@@ -59,6 +68,7 @@ def queue_identity_sync(
         )
         session.commit()
     except IntegrityError as exc:
+        # The partial unique index uq_identity_sync_runs_single_active allows one queued or running run.
         session.rollback()
         active = active_identity_run(session)
         raise AppError(
@@ -128,6 +138,7 @@ def list_external_groups(
         .group_by(ExternalGroupUser.external_group_id)
         .subquery()
     )
+    # One row per group: a group maps to at most one role (unique external_group_id in the mapping table).
     rows = session.execute(
         select(
             ExternalGroup,

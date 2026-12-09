@@ -1,4 +1,11 @@
-"""Canonical, content-free graph evidence shared by previews and publication."""
+"""Canonical, content-free graph evidence shared by previews and publication.
+
+`build_graph_projection` derives the expected graph of one document version (project, document, version, active
+chunks, tags; titles and IDs, never chunk text) from PostgreSQL and returns it in a sorted, canonical form whose
+`source_digest` identifies the exact source state. The staging preview (`extraction_pipeline._graph_preview_artifact`),
+submission evidence, Neo4j reconciliation (`graph_reconciliation`) and graph sync jobs all compare against this
+projection, so any change to its shape or to `PROJECTION_VERSION` changes every digest and binding.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -44,6 +51,7 @@ class GraphProjection:
 
     @property
     def source_digest(self) -> str:
+        # content_binding is only added when present, so versions without a content state keep the same digest.
         return digest({"projection_version": PROJECTION_VERSION, "project_id": str(self.project_id),
                        "document_id": str(self.document_id), "version_id": str(self.version_id),
                        "revision": self.revision, "tag_revision": self.tag_revision, "generation": self.project_generation, "graph": self.graph,
@@ -70,6 +78,8 @@ def assignment_properties(link: ChunkTag | DocumentVersionTag) -> dict:
 
 def build_graph_projection(session: Session, project: Project, document: Document, version: DocumentVersion,
                            chunks: list[Chunk] | None = None) -> GraphProjection:
+    # Flush pending changes (application sessions disable autoflush) and use populate_existing below, so the
+    # projection reflects the database rather than stale identity-map objects.
     session.flush()
     if document.project_id != project.id or version.project_id != project.id or version.document_id != document.id:
         raise AppError("graph_scope_mismatch", "Graph source scope does not match", status_code=409)
@@ -115,6 +125,8 @@ def build_graph_projection(session: Session, project: Project, document: Documen
         is_chunk = isinstance(link, ChunkTag)
         edge(link.chunk_id if is_chunk else version.id, "CHUNK_HAS_TAG" if is_chunk else "VERSION_HAS_TAG",
              tag.id, assignment_properties(link))
+    # Bind the version's canonical Markdown state (if any) into the digest, and refuse a content state whose stored hash
+    # no longer matches its text.
     source = session.get(DocumentContentState,version.id)
     content_binding = {"revision":source.content_revision,"canonical_sha256":source.current_sha256} if source else None
     if source and (source.project_id != project.id or source.document_id != document.id or
@@ -126,6 +138,10 @@ def build_graph_projection(session: Session, project: Project, document: Documen
 
 
 def preview_artifact(projection: GraphProjection) -> dict:
+    """Shape a projection as the staging graph preview stored in `version.chunk_strategy["graph_preview"]`.
+
+    Tag node IDs get a `tag:` prefix in the preview; `technical_id` keeps the raw ID.
+    """
     kinds = {"Project": "project", "Document": "document", "DocumentVersion": "version", "Chunk": "chunk", "Tag": "tag"}
     ids = {n["id"]: (f"tag:{n['id']}" if n["type"] == "Tag" else n["id"]) for n in projection.graph["nodes"]}
     nodes = [{"id": ids[n["id"]], "type": kinds[n["type"]], "technical_id": n["id"],
@@ -139,6 +155,7 @@ def preview_artifact(projection: GraphProjection) -> dict:
 
 
 def graph_difference(expected: dict, actual: dict) -> dict:
+    """Missing, extra and changed node IDs and edge keys of `actual` (e.g. Neo4j read-back) versus `expected`."""
     def difference(left: list[dict], right: list[dict], key) -> dict:
         a, b = {key(x): x for x in left}, {key(x): x for x in right}
         return {"missing": sorted(a.keys() - b.keys()), "extra": sorted(b.keys() - a.keys()),

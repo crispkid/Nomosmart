@@ -75,7 +75,7 @@ router = APIRouter(tags=["serving"])
 @router.get("/projects/{project_id}/graph", response_model=ProjectGraphResponse)
 def get_project_graph(project_id: UUID, node_limit: int = Query(default=120, ge=10, le=500), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514: needs the view_graph operation of the member's role template.
     active_ids = _active_version_ids(session, project.id)
     if not active_ids:
         return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit,
@@ -91,7 +91,7 @@ def get_project_graph(project_id: UUID, node_limit: int = Query(default=120, ge=
 @router.get("/projects/{project_id}/graph/neighbors", response_model=ProjectGraphResponse)
 def get_project_graph_neighbors(project_id: UUID, node_id: str, node_limit: int = Query(default=80, ge=10, le=200), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514: needs the view_graph operation of the member's role template.
     active_ids = _active_version_ids(session, project.id)
     if not active_ids:
         return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit)
@@ -103,7 +103,7 @@ def get_project_graph_neighbors(project_id: UUID, node_id: str, node_limit: int 
 @router.get("/projects/{project_id}/graph/paths", response_model=ProjectGraphResponse)
 def get_project_graph_paths(project_id: UUID, source_id: str, target_id: str, max_depth: int = Query(default=4, ge=1, le=8), node_limit: int = Query(default=120, ge=10, le=500), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514: needs the view_graph operation of the member's role template.
     active_ids = _active_version_ids(session, project.id)
     if not active_ids:
         return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit)
@@ -301,7 +301,7 @@ def run_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, cont
     # CHG-435 MTURN435-001..009: mode rule, earlier turns and the (rewritten) search question.
     conversation_mode, turn = chat_test_context(session, get_settings(), project, payload, user_id=context.user_id, conversation_id=conversation_id)
     asked_at = datetime.now(UTC)
-    tuning = resolve_retrieval_tuning(session, project.id, top_k=payload.top_k, top_p=payload.top_p)  # CHG-486
+    tuning = resolve_retrieval_tuning(session, project.id, top_k=payload.top_k, top_p=payload.top_p)  # CHG-486: per-question K and P, else the system defaults.
     citations = (
         _search_document_staging_chunks(session, project.id, requested_ids, turn.search_question, tuning, source_channel="chat_test", actor_user_id=context.user_id)
         if payload.scope_mode == "document_staging"
@@ -358,7 +358,7 @@ def run_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, cont
         token_usage=token_usage,
         latency_ms=latency_ms,
         retrieval_trace={**tuning.trace, "stages_ms": {**tuning.trace.get("stages_ms", {}),
-                         "generation": max(0, int((perf_counter() - provider_started) * 1000))}},  # RTRACE486-001
+                         "generation": max(0, int((perf_counter() - provider_started) * 1000))}},  # RTRACE486-001: the retrieval trace records answer-generation time.
         created_by=context.user_id,
         asked_at=asked_at,
         answered_at=answered_at,
@@ -639,7 +639,7 @@ def delete_project_chat_conversation(
 @router.post("/projects/{project_id}/chat/records/{record_id}/feedback", response_model=ProjectChatRecordResponse)
 def update_project_chat_feedback(project_id: UUID, record_id: UUID, payload: ProjectChatFeedbackPayload, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectChatRecordResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514: needs the chat_test operation of the member's role template.
     record = session.get(ChatRecord, record_id)
     if record is None or record.project_id != project.id or record.created_by != context.user_id:
         raise AppError("chat_record_not_found", "Chat record was not found", status_code=404)
@@ -679,7 +679,7 @@ def update_project_chat_feedback(project_id: UUID, record_id: UUID, payload: Pro
 @router.post("/projects/{project_id}/chat/validation-runs", response_model=ValidationRunResponse, status_code=201)
 def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunCreatePayload, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ValidationRunResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514: needs the chat_test operation of the member's role template.
     if payload.scope_mode == "document_staging":
         selected_ids = _resolve_document_staging_scope(session, project.id, payload.selected_document_version_ids)
         if len(selected_ids) != 1:
@@ -1029,7 +1029,7 @@ def cancel_project_chat_validation_run(
     session: Session = Depends(get_db),
 ) -> ValidationCancellationResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514: needs the chat_test operation of the member's role template.
     run = session.scalar(select(ValidationRun).where(ValidationRun.id == run_id).with_for_update())
     if run is None or run.project_id != project.id:
         raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
@@ -1087,13 +1087,13 @@ def cancel_project_chat_validation_run(
 @router.post("/projects/{project_id}/chat/validation-runs/{run_id}/retry-failed", response_model=ValidationRunResponse)
 def retry_failed_project_chat_validation_items(project_id: UUID, run_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ValidationRunResponse:
     project = _get_scoped_project(session, project_id, context)
-    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
+    require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514: needs the chat_test operation of the member's role template.
     # CHG-520 VAL520-004: the row lock makes concurrent retries take turns; the second sees the queued run.
     run = session.scalar(select(ValidationRun).where(ValidationRun.id == run_id).with_for_update())
     if run is None or run.project_id != project.id:
         raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
     if run.created_by != context.user_id:
-        if session.get(ProjectOwner, (project.id, context.user_id)) is None:  # CHG-535 PERMAPI535-004
+        if session.get(ProjectOwner, (project.id, context.user_id)) is None:  # CHG-535 PERMAPI535-004: a non-Owner gets 404, so another user's run is not revealed.
             raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
         raise AppError("validation_run_forbidden", "Validation run belongs to another user", status_code=403)
     if run.status in {"queued", "running"}:
@@ -1727,7 +1727,7 @@ def _validation_execution_manifest(
         session,
         model=chat_model,
         model_type="Chat",
-        project_id=project.id,  # CHG-510 PRMT510-003
+        project_id=project.id,  # CHG-510 PRMT510-003: includes the project's own Chat prompt layer.
     )
     judge_prompt = (
         resolve_system_prompt(session, model=judge_model, model_type="Judge")
