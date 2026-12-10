@@ -1,5 +1,3 @@
-type OidcConfig = { issuer: string; internalIssuer: string; clientId: string; audience: string; callbackUrl: string; logoutUrl: string };
-
 function authRuntimeConfig() {
   if (typeof window !== "undefined" && window.__NOMOSMART_RUNTIME_CONFIG__) {
     return { ...window.__NOMOSMART_RUNTIME_CONFIG__, oidcInternalIssuerUrl: window.__NOMOSMART_RUNTIME_CONFIG__.oidcIssuerUrl };
@@ -11,18 +9,6 @@ function authRuntimeConfig() {
     oidcInternalIssuerUrl: process.env.FRONTEND_OIDC_INTERNAL_ISSUER_URL ?? process.env.FRONTEND_OIDC_ISSUER_URL ?? "",
     oidcClientId: process.env.FRONTEND_OIDC_CLIENT_ID ?? "nomosmart-frontend",
     oidcAudience: process.env.FRONTEND_OIDC_AUDIENCE ?? "nomosmart-backend",
-  };
-}
-
-export function oidcConfig(): OidcConfig {
-  const runtime = authRuntimeConfig();
-  const origin = runtime.appOrigin.replace(/\/$/, "");
-  return {
-    issuer: runtime.oidcIssuerUrl.replace(/\/$/, ""),
-    internalIssuer: runtime.oidcInternalIssuerUrl.replace(/\/$/, ""),
-    clientId: runtime.oidcClientId,
-    audience: runtime.oidcAudience,
-    callbackUrl: `${origin}/auth/callback`, logoutUrl: `${origin}/login`
   };
 }
 

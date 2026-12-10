@@ -18,6 +18,12 @@ image digests and known limitations.
   (default `/run/nomosmart-worker/heartbeat`), which the Worker creates with mode 0700. Compose and the image default
   are unchanged.
 
+### Removed
+
+- Frontend: the unused routes `/api/auth/login-recovery`, `/api/auth/callback-error`, `/api/auth/logout` and
+  `/api/auth/continue`. Sign-in and sign-out run on the backend. The earlier callback URL `/auth/callback` still returns
+  to the login page with the sign-in failure notice.
+
 ### Dependencies
 
 - Backend image (amd64): Ubuntu packages come from the 2026-12-09 snapshot, including libexpat1 2.6.1-2ubuntu0.9 and

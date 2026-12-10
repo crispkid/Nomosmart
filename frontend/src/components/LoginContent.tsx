@@ -15,7 +15,7 @@ import { useReadResource } from "@/lib/useReadResource";
 import { loginFailureFor, loginFailureKeys, type LoginFailure } from "@/lib/loginFailure";
 
 const noticeKeys: Record<LoginNotice, TranslationKey> = {
-  session_expired: "loginNoticeSessionExpired", logged_out: "loginNoticeLoggedOut", logout_incomplete: "loginNoticeLogoutIncomplete", login_cancelled: "loginNoticeCancelled", account_unavailable: "loginNoticeAccountUnavailable", auth_service_unavailable: "loginNoticeServiceUnavailable", oidc_error: "oidcCallbackError"
+  session_expired: "loginNoticeSessionExpired", logged_out: "loginNoticeLoggedOut", logout_incomplete: "loginNoticeLogoutIncomplete", account_unavailable: "loginNoticeAccountUnavailable", auth_service_unavailable: "loginNoticeServiceUnavailable", oidc_error: "oidcCallbackError"
 };
 type PublicConfig = { mode: "oidc" | "ldap"; display_name: string };
 
@@ -33,7 +33,7 @@ async function readPublicConfig(signal: AbortSignal): Promise<PublicConfig> {
   return await response.json() as PublicConfig;
 }
 
-export default function LoginContent({ notice, loginChecked }: { notice: LoginNotice | null; loginChecked: boolean }) {
+export default function LoginContent({ notice }: { notice: LoginNotice | null }) {
   const { t } = useI18n();
   const { logout } = useAuth();
   const [failure, setFailure] = useState<LoginFailure | null>(null);
@@ -89,7 +89,7 @@ export default function LoginContent({ notice, loginChecked }: { notice: LoginNo
 
   return <main className="login-page">
     <BrowserTitle label={t("workspaceLoginTitle")} />
-    <LoginSessionRedirect shouldProbe={!notice && !loginChecked} />
+    <LoginSessionRedirect shouldProbe={!notice} />
     <section className="login-brand-panel" aria-labelledby="login-title">
       <div className="login-brand"><BrandMark size={28} /><span>NomoSmart</span></div>
       <div className="login-brand-copy">
