@@ -94,7 +94,7 @@ function subscribeMobile(listener: () => void) {
   return () => query.removeEventListener("change", listener);
 }
 /** Mobile layout follows the 768px breakpoint; the server renders the desktop shell. */
-function useMobileLayout(): boolean {
+export function useMobileLayout(): boolean {
   return useSyncExternalStore(subscribeMobile, () => window.matchMedia(mobileQuery).matches, () => false);
 }
 

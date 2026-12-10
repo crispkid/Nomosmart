@@ -6,9 +6,10 @@ import { DropdownSelect } from "@/components/DropdownSelect";
 import { FeedbackField, FeedbackMessage } from "@/components/FeedbackMessage";
 import Link from "next/link";
 import { Modal } from "@/components/Modal";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Archive, ArrowRight, ArrowUpDown, BrainCircuit, Tags, ExternalLink, FileCheck2, Files, FileText, FolderKanban, Layers, LoaderCircle, MoreHorizontal, Plus, RefreshCw, Search, Settings, SlidersHorizontal, UserRound, Workflow, X } from "lucide-react";
 import { AppShell, ForbiddenState, ToneBadge, type BadgeTone } from "@/components/AppShell";
+import { WorkspaceTabList, workspaceTabIds } from "@/components/WorkspaceTabList";
 import { useAuth } from "@/components/AuthProvider";
 import { archiveProject, createProject, getProjectArchiveImpact, getProjectStatusCounts, listModels, listProjectsPage, retryProjectArchiveCleanup, type AIModelResponse, type ApiError, type ProjectArchiveImpactResponse, type ProjectListPage, type ProjectResponse, type ProjectStatusCounts } from "@/lib/api";
 import { formatCount } from "@/lib/numberFormat";
@@ -45,6 +46,9 @@ export default function ProjectsPage() {
   const canCreate = can("Menu", "KnowledgeProjects", "create");
   const canManageModels = can("System", "AI", "view"); // CHG-513: the link to model settings needs view on the System AI area.
   const [activeTab, setActiveTab] = useState<"active" | "archived">("active");
+  // UIFIX552-003: list tabs follow the approval workbench pattern (roving tabIndex, arrow/Home/End keys, tab ↔ panel ids).
+  const tabGroupId = useId();
+  const listTabIds = workspaceTabIds(tabGroupId, activeTab);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [actionError, setError] = useState<ApiError | Error | null>(null);
   const [createError, setCreateError] = useState<ApiError | Error | null>(null);
@@ -402,11 +406,8 @@ export default function ProjectsPage() {
     </div> : undefined}>
       {!canView ? <ForbiddenState /> : <>
         <div className="project-list-bar">
-          <div aria-label={t("projectsTabsLabel")} className="ws-tabs" role="tablist">
-            {tabs.map((tab) => <button aria-selected={activeTab === tab.id} className="ws-tab" key={tab.id} onClick={() => changeTab(tab.id)} role="tab" type="button">
-              {t(tab.labelKey)}{tab.id === "archived" && counts ? <span className="ws-tab-count">{formatCount(counts.deactivated, locale)}</span> : null}
-            </button>)}
-          </div>
+          <WorkspaceTabList active={activeTab} groupId={tabGroupId} label={t("projectsTabsLabel")} onSelect={changeTab} tabs={tabs.map(tab => ({ id: tab.id,
+            label: <>{t(tab.labelKey)}{tab.id === "archived" && counts ? <span className="ws-tab-count">{formatCount(counts.deactivated, locale)}</span> : null}</> }))} />
           <div aria-label={t("projectsStatusFilterLabel")} className="ws-segmented project-status-filter" role="group">
             {statusFilters.map((status) => <button aria-pressed={activeTab === "active" && statusFilter === status} key={status} onClick={() => changeStatusFilter(status)} type="button">
               {t(status === "all" ? "projectsStatusAll" : `projectsDerivedStatus_${status}`)}{statusCount(status) !== null ? <span>{formatCount(statusCount(status) ?? 0, locale)}</span> : null}
@@ -437,7 +438,7 @@ export default function ProjectsPage() {
 
         {activeTab === "archived" ? <p className="project-archived-note" role="note"><Archive aria-hidden="true" size={16} />{t("projectsArchivedNote")}</p> : null}
 
-        <section aria-labelledby="project-list-title" className="panel project-list-panel">
+        <section aria-labelledby={`${listTabIds.tabId} project-list-title`} className="panel project-list-panel" id={listTabIds.panelId} role="tabpanel">
           <div className="panel-header">
             <h2 id="project-list-title">{t("projectsListTitle")}</h2>
             <span aria-live="polite" className="project-result-summary">{loading ? t("loadingData") : format("projectsResultSummary", { first: resultFirst, last: resultLast, total: totalProjects, count: totalProjects })}</span>

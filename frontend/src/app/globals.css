@@ -8993,6 +8993,11 @@ small {
 .login-secondary-entry { display: flex; justify-content: center; padding-top: 16px; border-top: 1px solid var(--border); }
 .login-emergency-link { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--accent-ink); font: inherit; font-size: 13px; font-weight: 500; cursor: pointer; }
 .login-emergency-link:hover:not(:disabled) { text-decoration: underline; text-underline-offset: 4px; }
+/* UIFIX552-002: mobile touch targets are at least 44px (DESIGN.md §5); the toggle fills the 44px input's right edge. */
+@media (max-width: 768px) {
+  .login-password-toggle { top: 0; right: 0; width: 44px; height: 44px; }
+  .login-emergency-link { min-height: 44px; }
+}
 @media (max-width: 1024px) {
   .login-brand-panel { padding: 40px 32px; }
   .login-brand-copy h1 { font-size: 28px; }
@@ -9448,12 +9453,15 @@ small {
 .feedback-notification-row:has(> .feedback-message) { display: block; }
 .feedback-notification-row > .feedback-message { margin: 0; }
 .feedback-notification-row > time { display: block; margin-top: 4px; color: var(--text3); font-size: 12px; }
+/* UIFIX552-004: on the --accent-soft unread background --text3 is 4.30:1 in the light theme; --text2 keeps 12px text at AA. */
+.feedback-notification-row.unread .feedback-notification-meta, .feedback-notification-row.unread > time { color: var(--text2); }
+/* UIFIX552-001: the bottom tab bar shows at 768px and below (57px + max(8px, safe area)); toasts sit 15px above it. */
+@media (max-width: 768px) { .feedback-toast-viewport { bottom: calc(72px + max(8px, env(safe-area-inset-bottom))); } }
 .feedback-notification-more { width: 100%; justify-content: center; margin-top: 12px; }
 @media (max-width: 640px) {
   .feedback-message { flex-wrap: wrap; gap: 8px; padding: 12px; }
   .feedback-message .feedback-actions { width: 100%; padding-left: 28px; }
   .feedback-message button, .feedback-notification-panel :is(button,a) { min-height: 44px; }
-  .feedback-toast-viewport { bottom: max(80px, env(safe-area-inset-bottom)); }
   .feedback-notification-panel { position: fixed; right: 16px; top: 80px; max-height: calc(100dvh - 100px); }
 }
 @media (prefers-reduced-motion: reduce) { .feedback-message *, .feedback-toast, .feedback-notification-panel * { animation: none !important; transition: none !important; } }
