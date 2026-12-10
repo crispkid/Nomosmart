@@ -1,3 +1,18 @@
+"""Session-expired form drafts.
+
+Shortly before an idle session expires, the frontend (`components/AuthProvider.tsx`) saves the
+open form's fields here; after the person signs in again on the same page, it offers to restore
+or discard them. A draft:
+
+- is encrypted, with a context that binds it to its user, return path and form;
+- can only be opened by the same user with the same return path and the random nonce kept in
+  that browser tab (stored here only as a hash);
+- expires after `session_expired_form_draft_ttl_minutes` (0 turns drafts off) and can be
+  restored or discarded once.
+
+Fields whose names look like credentials are refused instead of stored, so passwords and tokens
+never end up in a draft.
+"""
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 import json
@@ -86,6 +101,7 @@ def discard_session_draft(
     return {"status": "discarded"}
 
 
+# A field is refused when its lower-cased name (with "-" read as "_") contains any of these parts.
 SENSITIVE_DRAFT_KEY_PARTS = ("password", "otp", "token", "secret", "credential", "api_key", "apikey", "authorization", "bearer", "pkce", "private_key", "refresh")
 
 
@@ -94,6 +110,7 @@ def _draft_ttl_minutes(session: Session) -> int:
 
 
 def _safe_return_path(value: str) -> str:
+    """Accept only a same-site path other than the sign-in callback."""
     if not value.startswith("/") or value.startswith("//") or value.startswith("/auth/callback"):
         raise AppError("invalid_return_path", "Return path is invalid", status_code=422)
     return value
@@ -104,6 +121,9 @@ def _nonce_hash(value: str) -> str:
 
 
 def _sanitize_draft_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Keep only plain values: strings (cut to 10,000 characters), numbers, booleans, null, and lists
+    of such values (cut to 100 items). Credential-like or nested fields are refused (422).
+    """
     sanitized: dict[str, Any] = {}
     for key, value in payload.items():
         normalized = key.lower().replace("-", "_")
@@ -123,6 +143,11 @@ def _sanitize_draft_payload(payload: dict[str, Any]) -> dict[str, Any]:
 
 
 def _get_matching_draft(session: Session, draft_id: UUID, user_id: UUID, return_path: str, nonce: str) -> SessionExpiredFormDraft:
+    """Return a pending, unexpired draft that belongs to this user, return path and nonce.
+
+    Any mismatch is reported as not found (404), so a guessed draft ID reveals nothing. A draft
+    found expired is marked expired before the 410 is returned.
+    """
     draft = session.get(SessionExpiredFormDraft, draft_id)
     now = datetime.now(UTC)
     if draft is None or draft.user_id != user_id or draft.return_path != _safe_return_path(return_path) or draft.nonce_hash != _nonce_hash(nonce):

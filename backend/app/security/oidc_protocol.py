@@ -1,4 +1,18 @@
-"""OIDC relying party: protocol metadata and server-owned code flows."""
+"""OIDC relying party: protocol metadata and server-owned code flows.
+
+The backend runs the whole authorization code flow; the browser only follows redirects and
+never sees the PKCE verifier or the tokens.
+
+1. `start_flow` stores an `AuthLoginFlow` row (digests of state and nonce, PKCE verifier
+   encrypted), sets a short-lived marker cookie in the browser and returns the provider URL.
+2. `consume_flow` handles the callback: it checks the flow and the marker cookie, marks the
+   flow used, exchanges the code and validates the ID token.
+3. `resolve_oidc_user` maps the token's subject to a synchronized directory person.
+
+The same flow serves normal sign-in (`purpose="login"`) and the fresh sign-in required before
+identity settings change (`reauth`, `candidate`; see `api/routes/protocol_identity.py`).
+The callback route is `api/routes/protocol_auth.py`.
+"""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -24,6 +38,12 @@ from app.security.session_auth import FLOW_COOKIE, digest
 
 
 def safe_return_path(value: str) -> str:
+    """Return a same-site path to open after sign-in, or "/".
+
+    Anything that could leave the site (a scheme, a host, "//", a backslash, control characters)
+    is replaced by "/", and so are the sign-in and API paths themselves, so the redirect after a
+    callback cannot loop back into sign-in or land on an API endpoint.
+    """
     if not value.startswith("/") or value.startswith("//") or "\\" in value or any(ord(c) < 32 for c in value):
         return "/"
     parsed = urlsplit(value)
@@ -37,6 +57,14 @@ def metadata(request: Request, setting: IdentitySetting) -> dict:
 
 
 def metadata_for_settings(settings, setting: IdentitySetting) -> dict:
+    """Fetch the provider's discovery document and check it before use.
+
+    Every advertised endpoint must pass `validate_endpoint` (allowed hosts and addresses), and the
+    document is fetched through the pinned transport without proxies or redirects. The document's
+    issuer must equal the configured issuer exactly, and the provider must support PKCE S256 and
+    the configured client authentication method. A configured `token_url` or `jwks_url` replaces
+    the advertised one.
+    """
     config = configuration(setting).oidc
     if config is None:
         raise AppError("auth_mode_unavailable", "OIDC sign-in is unavailable", status_code=409)
@@ -76,6 +104,7 @@ def callback_uri(request: Request) -> str:
 
 
 def oauth_client(request: Request, session: Session, setting: IdentitySetting) -> OAuth2Client:
+    """Return an OAuth client for this setting; PKCE S256 is always used."""
     config = configuration(setting).oidc
     secret = read_secret(session, request.app.state.settings, setting, "oidc_client_secret")
     if config.client_auth_method != "none" and not secret:
@@ -84,8 +113,16 @@ def oauth_client(request: Request, session: Session, setting: IdentitySetting) -
 
 
 def start_flow(request: Request, response: Response, session: Session, setting: IdentitySetting, *, purpose: str = "login", return_path: str = "/", initiating_session_id: UUID | None = None, user_id: UUID | None = None) -> str:
+    """Begin an authorization code flow and return the provider's authorization URL.
+
+    The database keeps only digests of `state` and `nonce`, and the PKCE verifier encrypted. The
+    browser gets a random marker cookie named after the state. The callback needs both, so an
+    authorization code used in a different browser cannot complete the flow. Re-authentication
+    flows ask the provider for a new login (`prompt=login`, `max_age=0`).
+    """
     document = metadata(request, setting)
     existing = [key for key in request.cookies if key.startswith(FLOW_COOKIE + "_")]
+    # Each open flow has its own marker cookie; limit how many one browser can have at a time.
     if len(existing) >= 4:
         raise AppError("auth_flow_limit", "Too many sign-in attempts are active", status_code=429)
     state, nonce, verifier, marker = (secrets.token_urlsafe(40) for _ in range(4))
@@ -105,6 +142,15 @@ def start_flow(request: Request, response: Response, session: Session, setting: 
 
 
 def consume_flow(request: Request, session: Session, *, state: str, code: str) -> tuple[AuthLoginFlow, IdentitySetting, dict]:
+    """Validate an OIDC callback and return its flow, setting and ID token claims.
+
+    Checks, in order: the flow exists, is unused and has not expired; the browser's marker cookie
+    matches; then the code exchange with the PKCE verifier and the ID token itself (signature by
+    exactly one matching key, an asymmetric algorithm the provider advertises, issuer, audience,
+    nonce, and `azp` when it is present or there are several audiences). Re-authentication also
+    requires `auth_time` within the flow's lifetime, which proves the person really signed in
+    again. `stage` names the step that failed, for the audit log.
+    """
     row = session.scalar(select(AuthLoginFlow).where(AuthLoginFlow.state_digest == digest(state)).with_for_update())
     now = datetime.now(UTC)
     if not state or not code or row is None or row.consumed_at or now >= row.expires_at:
@@ -131,6 +177,7 @@ def consume_flow(request: Request, session: Session, *, state: str, code: str) -
             jwks.raise_for_status()
             stage = "id_token_validation"
             header = jwt.get_unverified_header(id_token)
+            # Asymmetric algorithms only: "none" and HMAC algorithms are never accepted.
             allowed = {"RS256", "ES256", "PS256", "EdDSA"} & set(document.get("id_token_signing_alg_values_supported", []))
             if header.get("alg") not in allowed:
                 raise ValueError("Unsupported signing algorithm")
@@ -146,6 +193,7 @@ def consume_flow(request: Request, session: Session, *, state: str, code: str) -
                 auth_time = claims.get("auth_time")
                 if type(auth_time) is not int or not int(row.created_at.timestamp()) - 5 <= auth_time <= int(now.timestamp()) + 5:
                     raise ValueError("Fresh authentication required")
+            # If the ID token lacks the mapping claim, UserInfo may supply it, but only for the same subject.
             if config.mapping_claim not in claims and document.get("userinfo_endpoint") and tokens.get("access_token"):
                 stage = "userinfo_validation"
                 info = client.get(document["userinfo_endpoint"])
@@ -163,10 +211,19 @@ def consume_flow(request: Request, session: Session, *, state: str, code: str) -
 
 
 def resolve_oidc_user(session: Session, setting: IdentitySetting, claims: dict, *, persist: bool = True) -> User:
+    """Return the NomoSmart user for a verified OIDC identity.
+
+    A stored binding (directory source, issuer, subject) is used first. Without one, the mapping
+    claim must match exactly one synchronized person; on sign-in the binding is then stored, so
+    later sign-ins no longer depend on the claim. Re-authentication passes `persist=False` and
+    never creates a binding. A user who is inactive, disabled locally or disabled in the directory
+    is refused (403) either way.
+    """
     config = configuration(setting)
     if persist:
         from hashlib import sha256
         key = int.from_bytes(sha256(f"{config.directory.source_id}\0{config.oidc.issuer}\0{claims['sub']}".encode()).digest()[:8], "big", signed=True)
+        # Serialize first sign-ins of the same identity, so only one binding is created.
         session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
     binding = session.scalar(select(AuthenticationIdentity).where(AuthenticationIdentity.source_id == config.directory.source_id, AuthenticationIdentity.issuer == config.oidc.issuer, AuthenticationIdentity.subject == claims["sub"]))
     if binding:
@@ -195,6 +252,11 @@ def resolve_oidc_user(session: Session, setting: IdentitySetting, claims: dict, 
 
 
 def discard_failed_flow(request: Request, session: Session, state: str) -> None:
+    """Mark a flow used after the provider returned an error.
+
+    Only the browser that started the flow (matching marker cookie) can do this, so an error
+    callback opened elsewhere cannot cancel someone else's sign-in.
+    """
     row = session.scalar(select(AuthLoginFlow).where(AuthLoginFlow.state_digest == digest(state)).with_for_update())
     if row is None or row.consumed_at or datetime.now(UTC) >= row.expires_at:
         return
