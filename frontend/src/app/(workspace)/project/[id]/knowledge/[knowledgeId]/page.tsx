@@ -12,7 +12,7 @@ import { AlertTriangle, ArrowRight, CheckCircle2, Code2, Edit3, FileText, Histor
 import { DocumentRenameDialog } from "@/components/DocumentRenameDialog";
 import { fileExtension } from "@/lib/documentNames";
 import { AppShell, Panel, StatusToneBadge, useMobileLayout } from "@/components/AppShell";
-import { tabIndexForKey } from "@/lib/workspaceNavigation";
+import { WorkspaceTabList, workspaceTabIds } from "@/components/WorkspaceTabList";
 import { useProjectName } from "@/lib/useProjectName";
 import { CanonicalMarkdownSource } from "@/components/CanonicalMarkdownSource";
 import { useAuth } from "@/components/AuthProvider";
@@ -91,7 +91,7 @@ export default function KnowledgePage() {
   const [mobilePane, setMobilePane] = useState<"source" | "chunks">("source");
   // UIFIX552-003: the pane tabs only show on mobile; there they control the split grid as one tab panel.
   const paneTabsId = useId();
-  const paneTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const paneTabIds = workspaceTabIds(paneTabsId, mobilePane);
   const mobileLayout = useMobileLayout();
   const projectName = useProjectName(apiFetch, params.id, canObserve);
   const tagState = useKnowledgeTagState();
@@ -598,14 +598,9 @@ export default function KnowledgePage() {
         <KnowledgeDetailCompletionGate contentFeedback={contentFeedback} detail={liveDetail} format={format} onRetry={handleRetryStep} onEdit={() => setContentEditor({ versionId: liveDetail!.version.id })} projectId={params.id} retryError={retryError} retryingStep={retryingStep} reviewLocked={mutationLocked} t={t} />
       ) : (
         <>
-      <div aria-label={t("knowledgeDetailMobilePanes")} className="ws-tabs extraction-pane-tabs" role="tablist">
-        {([["source", leftPaneLabel], ["chunks", rightPaneLabel]] as const).map(([pane, label], index, panes) => <button aria-controls={`${paneTabsId}-panel`} aria-selected={mobilePane === pane} className="ws-tab" id={`${paneTabsId}-${pane}`} key={pane} onClick={() => setMobilePane(pane)} onKeyDown={event => {
-          const next = tabIndexForKey(event.key, index, panes.length);
-          if (next === null) return;
-          event.preventDefault(); setMobilePane(panes[next][0]); paneTabRefs.current[next]?.focus();
-        }} ref={node => { paneTabRefs.current[index] = node; }} role="tab" tabIndex={mobilePane === pane ? 0 : -1} type="button">{label}</button>)}
-      </div>
-      <div aria-labelledby={mobileLayout ? `${paneTabsId}-${mobilePane}` : undefined} className={`content-grid split extraction-workspace mobile-pane-${mobilePane}`} id={`${paneTabsId}-panel`} role={mobileLayout ? "tabpanel" : undefined}>
+      <WorkspaceTabList active={mobilePane} className="extraction-pane-tabs" groupId={paneTabsId} label={t("knowledgeDetailMobilePanes")} onSelect={setMobilePane}
+        tabs={[{ id: "source", label: leftPaneLabel }, { id: "chunks", label: rightPaneLabel }]} />
+      <div aria-labelledby={mobileLayout ? paneTabIds.tabId : undefined} className={`content-grid split extraction-workspace mobile-pane-${mobilePane}`} id={paneTabIds.panelId} role={mobileLayout ? "tabpanel" : undefined}>
         {stationMode && viewStation === 3 ? chunkListPanel("select", t("knowledgeDetailChunkResults")) : <Panel
           title={t("contentEditDocumentPanelTitle")}
           action={

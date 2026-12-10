@@ -9,7 +9,7 @@ import { Modal } from "@/components/Modal";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { AlertTriangle, Archive, ArrowRight, ArrowUpDown, BrainCircuit, Tags, ExternalLink, FileCheck2, Files, FileText, FolderKanban, Layers, LoaderCircle, MoreHorizontal, Plus, RefreshCw, Search, Settings, SlidersHorizontal, UserRound, Workflow, X } from "lucide-react";
 import { AppShell, ForbiddenState, ToneBadge, type BadgeTone } from "@/components/AppShell";
-import { tabIndexForKey } from "@/lib/workspaceNavigation";
+import { WorkspaceTabList, workspaceTabIds } from "@/components/WorkspaceTabList";
 import { useAuth } from "@/components/AuthProvider";
 import { archiveProject, createProject, getProjectArchiveImpact, getProjectStatusCounts, listModels, listProjectsPage, retryProjectArchiveCleanup, type AIModelResponse, type ApiError, type ProjectArchiveImpactResponse, type ProjectListPage, type ProjectResponse, type ProjectStatusCounts } from "@/lib/api";
 import { formatCount } from "@/lib/numberFormat";
@@ -48,7 +48,7 @@ export default function ProjectsPage() {
   const [activeTab, setActiveTab] = useState<"active" | "archived">("active");
   // UIFIX552-003: list tabs follow the approval workbench pattern (roving tabIndex, arrow/Home/End keys, tab ↔ panel ids).
   const tabGroupId = useId();
-  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const listTabIds = workspaceTabIds(tabGroupId, activeTab);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [actionError, setError] = useState<ApiError | Error | null>(null);
   const [createError, setCreateError] = useState<ApiError | Error | null>(null);
@@ -406,15 +406,8 @@ export default function ProjectsPage() {
     </div> : undefined}>
       {!canView ? <ForbiddenState /> : <>
         <div className="project-list-bar">
-          <div aria-label={t("projectsTabsLabel")} className="ws-tabs" role="tablist">
-            {tabs.map((tab, index) => <button aria-controls={`${tabGroupId}-panel`} aria-selected={activeTab === tab.id} className="ws-tab" id={`${tabGroupId}-${tab.id}`} key={tab.id} onClick={() => changeTab(tab.id)} onKeyDown={event => {
-              const next = tabIndexForKey(event.key, index, tabs.length);
-              if (next === null) return;
-              event.preventDefault(); changeTab(tabs[next].id); tabRefs.current[next]?.focus();
-            }} ref={node => { tabRefs.current[index] = node; }} role="tab" tabIndex={activeTab === tab.id ? 0 : -1} type="button">
-              {t(tab.labelKey)}{tab.id === "archived" && counts ? <span className="ws-tab-count">{formatCount(counts.deactivated, locale)}</span> : null}
-            </button>)}
-          </div>
+          <WorkspaceTabList active={activeTab} groupId={tabGroupId} label={t("projectsTabsLabel")} onSelect={changeTab} tabs={tabs.map(tab => ({ id: tab.id,
+            label: <>{t(tab.labelKey)}{tab.id === "archived" && counts ? <span className="ws-tab-count">{formatCount(counts.deactivated, locale)}</span> : null}</> }))} />
           <div aria-label={t("projectsStatusFilterLabel")} className="ws-segmented project-status-filter" role="group">
             {statusFilters.map((status) => <button aria-pressed={activeTab === "active" && statusFilter === status} key={status} onClick={() => changeStatusFilter(status)} type="button">
               {t(status === "all" ? "projectsStatusAll" : `projectsDerivedStatus_${status}`)}{statusCount(status) !== null ? <span>{formatCount(statusCount(status) ?? 0, locale)}</span> : null}
@@ -445,7 +438,7 @@ export default function ProjectsPage() {
 
         {activeTab === "archived" ? <p className="project-archived-note" role="note"><Archive aria-hidden="true" size={16} />{t("projectsArchivedNote")}</p> : null}
 
-        <section aria-labelledby={`${tabGroupId}-${activeTab} project-list-title`} className="panel project-list-panel" id={`${tabGroupId}-panel`} role="tabpanel">
+        <section aria-labelledby={`${listTabIds.tabId} project-list-title`} className="panel project-list-panel" id={listTabIds.panelId} role="tabpanel">
           <div className="panel-header">
             <h2 id="project-list-title">{t("projectsListTitle")}</h2>
             <span aria-live="polite" className="project-result-summary">{loading ? t("loadingData") : format("projectsResultSummary", { first: resultFirst, last: resultLast, total: totalProjects, count: totalProjects })}</span>
