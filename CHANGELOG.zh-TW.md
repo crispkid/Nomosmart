@@ -16,6 +16,11 @@
 - Helm：Worker 存活檔改放在 `worker.heartbeatDirectory` 下的子目錄 `heartbeat`（預設
   `/run/nomosmart-worker/heartbeat`），由 Worker 以權限 0700 建立。Compose 與映像預設不變。
 
+### 移除
+
+- 前端：沒有使用的路徑 `/api/auth/login-recovery`、`/api/auth/callback-error`、`/api/auth/logout` 與
+  `/api/auth/continue`。登入與登出都由後端處理。舊的回傳網址 `/auth/callback` 仍會回到登入頁並顯示登入失敗提示。
+
 ### 相依套件
 
 - Backend 映像（amd64）：Ubuntu 套件改用 2026-12-09 的 snapshot，含 libexpat1 2.6.1-2ubuntu0.9 與
