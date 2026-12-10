@@ -4,14 +4,15 @@ import { resourcePageTitle } from "@/lib/browserTitle";
 
 import { contentUpdateFeedback } from "@/lib/contentUpdateFeedback";
 import { FeedbackMessage, FeedbackField } from "@/components/FeedbackMessage";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useParams, useSearchParams } from "next/navigation";
 import { AlertTriangle, ArrowRight, CheckCircle2, Code2, Edit3, FileText, History, Loader2, Lock, MessageSquareText, Network, Pencil, Tags, Trash2 } from "lucide-react";
 import { DocumentRenameDialog } from "@/components/DocumentRenameDialog";
 import { fileExtension } from "@/lib/documentNames";
-import { AppShell, Panel, StatusToneBadge } from "@/components/AppShell";
+import { AppShell, Panel, StatusToneBadge, useMobileLayout } from "@/components/AppShell";
+import { tabIndexForKey } from "@/lib/workspaceNavigation";
 import { useProjectName } from "@/lib/useProjectName";
 import { CanonicalMarkdownSource } from "@/components/CanonicalMarkdownSource";
 import { useAuth } from "@/components/AuthProvider";
@@ -88,6 +89,10 @@ export default function KnowledgePage() {
   const [chunkMenu, setChunkMenu] = useState<{ left: number; top: number } | null>(null);
   // CHG-495 M16: wide screens keep the two panels side by side; at 768px and below one tab shows at a time.
   const [mobilePane, setMobilePane] = useState<"source" | "chunks">("source");
+  // UIFIX552-003: the pane tabs only show on mobile; there they control the split grid as one tab panel.
+  const paneTabsId = useId();
+  const paneTabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const mobileLayout = useMobileLayout();
   const projectName = useProjectName(apiFetch, params.id, canObserve);
   const tagState = useKnowledgeTagState();
   const { documentTagDraft, setDocumentTagDraft, chunkTagDrafts, setChunkTagDrafts, tagBusyKey, tagError } = tagState;
@@ -594,10 +599,13 @@ export default function KnowledgePage() {
       ) : (
         <>
       <div aria-label={t("knowledgeDetailMobilePanes")} className="ws-tabs extraction-pane-tabs" role="tablist">
-        <button aria-selected={mobilePane === "source"} className="ws-tab" onClick={() => setMobilePane("source")} role="tab" type="button">{leftPaneLabel}</button>
-        <button aria-selected={mobilePane === "chunks"} className="ws-tab" onClick={() => setMobilePane("chunks")} role="tab" type="button">{rightPaneLabel}</button>
+        {([["source", leftPaneLabel], ["chunks", rightPaneLabel]] as const).map(([pane, label], index, panes) => <button aria-controls={`${paneTabsId}-panel`} aria-selected={mobilePane === pane} className="ws-tab" id={`${paneTabsId}-${pane}`} key={pane} onClick={() => setMobilePane(pane)} onKeyDown={event => {
+          const next = tabIndexForKey(event.key, index, panes.length);
+          if (next === null) return;
+          event.preventDefault(); setMobilePane(panes[next][0]); paneTabRefs.current[next]?.focus();
+        }} ref={node => { paneTabRefs.current[index] = node; }} role="tab" tabIndex={mobilePane === pane ? 0 : -1} type="button">{label}</button>)}
       </div>
-      <div className={`content-grid split extraction-workspace mobile-pane-${mobilePane}`}>
+      <div aria-labelledby={mobileLayout ? `${paneTabsId}-${mobilePane}` : undefined} className={`content-grid split extraction-workspace mobile-pane-${mobilePane}`} id={`${paneTabsId}-panel`} role={mobileLayout ? "tabpanel" : undefined}>
         {stationMode && viewStation === 3 ? chunkListPanel("select", t("knowledgeDetailChunkResults")) : <Panel
           title={t("contentEditDocumentPanelTitle")}
           action={
