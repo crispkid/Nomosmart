@@ -12,6 +12,7 @@ import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { BrowserTitle } from "@/lib/browserTitle";
 import { apiBaseUrl, safeReturnPath } from "@/lib/oidc";
 import { useReadResource } from "@/lib/useReadResource";
+import { loginFailureFor, loginFailureKeys, type LoginFailure } from "@/lib/loginFailure";
 
 const noticeKeys: Record<LoginNotice, TranslationKey> = {
   session_expired: "loginNoticeSessionExpired", logged_out: "loginNoticeLoggedOut", logout_incomplete: "loginNoticeLogoutIncomplete", login_cancelled: "loginNoticeCancelled", account_unavailable: "loginNoticeAccountUnavailable", auth_service_unavailable: "loginNoticeServiceUnavailable", oidc_error: "oidcCallbackError"
@@ -35,14 +36,17 @@ async function readPublicConfig(signal: AbortSignal): Promise<PublicConfig> {
 export default function LoginContent({ notice, loginChecked }: { notice: LoginNotice | null; loginChecked: boolean }) {
   const { t } = useI18n();
   const { logout } = useAuth();
-  const [error, setError] = useState(false);
+  const [failure, setFailure] = useState<LoginFailure | null>(null);
+  const [configUnavailable, setConfigUnavailable] = useState(false);
+  const [retryingConfig, setRetryingConfig] = useState(false);
   const [busy, setBusy] = useState(false);
   const [emergency, setEmergency] = useState(false);
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [returnTo, setReturnTo] = useState("/");
 
-  // OPT424-035: the public sign-in configuration is a read resource; a failed read shows the login error.
-  const configRead = useReadResource<PublicConfig>(readPublicConfig, "auth-config", true, { onError: () => setError(true) });
+  // OPT424-035: the public sign-in configuration is a read resource. LOGINMSG553-002: a failed read means the sign-in
+  // service cannot be reached, not wrong credentials; the warning stays while a retry runs and clears once a read succeeds.
+  const configRead = useReadResource<PublicConfig>(readPublicConfig, "auth-config", true, { onError: () => setConfigUnavailable(true), onData: () => setConfigUnavailable(false) });
   const config = configRead.data;
   useEffect(() => {
     const timer = window.setTimeout(() => setReturnTo(safeReturnPath(new URL(window.location.href).searchParams.get("returnTo"))), 0);
@@ -53,19 +57,31 @@ export default function LoginContent({ notice, loginChecked }: { notice: LoginNo
     event.preventDefault(); if (busy) return;
     const form = event.currentTarget, fields = new FormData(form);
     setPasswordVisible(false);
-    setBusy(true); setError(false);
+    setBusy(true); setFailure(null);
     try {
       const response = await fetch(`${apiBaseUrl()}/auth/${emergency ? "emergency/login" : "login"}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: fields.get("username"), password: fields.get("password") }), cache: "no-store" });
       form.reset();
-      if (!response.ok) throw new Error("login_failed");
+      if (!response.ok) {
+        const kind = loginFailureFor(response.status);
+        setFailure(kind); setBusy(false);
+        // 409: the sign-in mode changed since the page loaded; read it again so the current method shows.
+        if (response.status === 409) void configRead.reload();
+        return;
+      }
       window.location.replace(returnTo);
-    } catch { setError(true); setBusy(false); }
+    } catch { setFailure("service"); setBusy(false); }
+  }
+
+  async function retryConfig() {
+    setRetryingConfig(true);
+    await configRead.reload();
+    setRetryingConfig(false);
   }
 
   function switchLoginEntry() {
     setEmergency(!emergency);
     setPasswordVisible(false);
-    setError(false);
+    setFailure(null);
   }
 
   // C5: only the method of the configured sign-in mode is shown (or the emergency form when chosen).
@@ -97,12 +113,12 @@ export default function LoginContent({ notice, loginChecked }: { notice: LoginNo
           </div>
           <p>{emergency ? t("protocolEmergencyHelp") : config ? t(config.mode === "ldap" ? "loginDirectoryHelp" : "loginOidcHelp") : t("protocolLoginDescription")}</p>
         </header>
-        {notice || error || emergency ? <div className="login-feedback">
+        {notice || failure || emergency ? <div className="login-feedback">
           {emergency ? <FeedbackMessage tone="warning" announce={false} title={t("loginEmergencyBadge")}>{t("loginEmergencyNotice")}</FeedbackMessage> : null}
           {notice ? <FeedbackMessage tone={notice === "logged_out" ? "success" : "warning"}>{t(noticeKeys[notice])}</FeedbackMessage> : null}
-          {error ? <FeedbackMessage tone="error">{t("protocolLoginFailed")}</FeedbackMessage> : null}
+          {failure ? <FeedbackMessage tone={failure === "credentials" ? "error" : "warning"}>{t(loginFailureKeys[failure])}</FeedbackMessage> : null}
         </div> : null}
-        {passwordForm ? <form key={emergency ? "emergency" : "directory"} className={`login-form${error ? " has-error" : ""}`} onSubmit={signIn} aria-busy={busy}>
+        {passwordForm ? <form key={emergency ? "emergency" : "directory"} className={`login-form${failure === "credentials" ? " has-error" : ""}`} onSubmit={signIn} aria-busy={busy}>
           <div className="login-field">
             <label htmlFor="login-username">{t("protocolUsername")}</label>
             <div className="login-input-wrap">
@@ -121,7 +137,8 @@ export default function LoginContent({ notice, loginChecked }: { notice: LoginNo
             </div>
           </div>
           <button className="login-submit" disabled={busy} type="submit">{t(busy ? "authCheckingSession" : "protocolSignIn")}<ArrowRight aria-hidden size={18} /></button>
-        </form> : config ? <div className="login-oidc-action"><a className="login-submit" href={`/api/auth/start?returnTo=${encodeURIComponent(returnTo)}`}>{t("protocolEnterpriseSignIn")}<ArrowRight aria-hidden size={18} /></a></div> : <p className="login-config-status" role="status">{t("authCheckingSession")}</p>}
+        </form> : config ? <div className="login-oidc-action"><a className="login-submit" href={`/api/auth/start?returnTo=${encodeURIComponent(returnTo)}`}>{t("protocolEnterpriseSignIn")}<ArrowRight aria-hidden size={18} /></a></div> : configUnavailable ? <FeedbackMessage tone="warning" actions={<button aria-busy={retryingConfig} className="action-button secondary" disabled={retryingConfig} onClick={() => { void retryConfig(); }} type="button">{t("retry")}</button>}>{t("loginNoticeServiceUnavailable")}</FeedbackMessage>
+          : <p className="login-config-status" role="status">{t("authCheckingSession")}</p>}
         <p className="login-trust-note"><LockKeyhole aria-hidden size={16} /><span>{t("protocolIdleHelp")}</span></p>
         {notice === "logout_incomplete" ? <button className="action-button secondary login-logout-retry" type="button" onClick={() => { void logout(); }}>{t("logout")}</button> : null}
         <div className="login-secondary-entry">
