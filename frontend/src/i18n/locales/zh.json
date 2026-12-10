@@ -2230,6 +2230,8 @@
   "protocolLoginDescription": "使用組織設定的登入方式，安全進入知識工作區。",
   "protocolIdleHelp": "持續操作會保持登入；閒置 30 分鐘後自動登出。",
   "protocolLoginFailed": "無法完成登入。請確認帳號密碼，或洽系統管理員。",
+  "loginServiceTemporarilyUnavailable": "登入服務暫時無法使用，請稍後再試。",
+  "loginTooManyAttempts": "嘗試次數過多，請稍後再試。",
   "protocolUsername": "帳號",
   "protocolPassword": "密碼",
   "protocolSignIn": "登入",
