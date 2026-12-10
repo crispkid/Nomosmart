@@ -33,7 +33,11 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV NEXT_OUTPUT=standalone
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
-RUN npm run build
+# IMG550-002: COPY keeps the build context's modes; a source unpacked with
+# umask 077 would ship files the runtime user cannot read. Make the files the
+# runner copies readable (directories 0755, existing execute bits kept).
+RUN npm run build \
+  && chmod -R u+rwX,go+rX,go-w .next/standalone .next/static public
 
 # IMG537-004: the runtime starts from the upgraded node image, without the npm
 # repair layers of `base`; npm and npx are removed because nothing runs them.

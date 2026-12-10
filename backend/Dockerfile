@@ -86,7 +86,14 @@ COPY scripts/soft_deleted_residue_cleanup.py ./scripts/soft_deleted_residue_clea
 # IMG537-001: compile with the image's own python3 so processes do not compile
 # at start (the runtime user cannot write bytecode). Hash-based pycs do not
 # depend on file timestamps.
-RUN python3 -m compileall -q --invalidation-mode checked-hash app main.py migrate.py models.py scripts
+# IMG550-001: COPY makes the code root-owned but keeps the build context's
+# modes, so a source unpacked with umask 077 arrives as 0700/0600 and uid
+# 10001 cannot import `app`. Set directories to 0755 and files to 0644 before
+# compiling. Only entries with other modes are touched: changing an unchanged
+# file would still store a second copy of it in this layer.
+RUN find app main.py migrate.py models.py scripts -type d ! -perm 0755 -exec chmod 0755 {} + \
+  && find app main.py migrate.py models.py scripts -type f ! -perm 0644 -exec chmod 0644 {} + \
+  && python3 -m compileall -q --invalidation-mode checked-hash app main.py migrate.py models.py scripts
 
 USER nomosmart
 EXPOSE 8000
