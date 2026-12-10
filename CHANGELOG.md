@@ -23,6 +23,11 @@ image digests and known limitations.
 - Frontend: the unused routes `/api/auth/login-recovery`, `/api/auth/callback-error`, `/api/auth/logout` and
   `/api/auth/continue`. Sign-in and sign-out run on the backend. The earlier callback URL `/auth/callback` still returns
   to the login page with the sign-in failure notice.
+- Frontend: the settings `FRONTEND_OIDC_ISSUER_URL`, `FRONTEND_OIDC_INTERNAL_ISSUER_URL`, `FRONTEND_OIDC_CLIENT_ID`,
+  `FRONTEND_OIDC_AUDIENCE` and `NEXT_PUBLIC_OIDC_*` are no longer read, and the page's runtime configuration no longer
+  contains OIDC fields. OIDC sign-in is configured in the identity settings, as before. Values that are still set have
+  no effect and can be deleted; in Helm, such values under `frontend.env` are now written to the ConfigMap like other
+  frontend settings.
 
 ### Dependencies
 

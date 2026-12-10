@@ -1,19 +1,9 @@
-function authRuntimeConfig() {
-  if (typeof window !== "undefined" && window.__NOMOSMART_RUNTIME_CONFIG__) {
-    return { ...window.__NOMOSMART_RUNTIME_CONFIG__, oidcInternalIssuerUrl: window.__NOMOSMART_RUNTIME_CONFIG__.oidcIssuerUrl };
-  }
-  return {
-    appOrigin: process.env.FRONTEND_APP_ORIGIN ?? "http://127.0.0.1:3000",
-    apiBaseUrl: process.env.FRONTEND_PUBLIC_API_BASE_URL ?? "/api/backend",
-    oidcIssuerUrl: process.env.FRONTEND_OIDC_ISSUER_URL ?? "",
-    oidcInternalIssuerUrl: process.env.FRONTEND_OIDC_INTERNAL_ISSUER_URL ?? process.env.FRONTEND_OIDC_ISSUER_URL ?? "",
-    oidcClientId: process.env.FRONTEND_OIDC_CLIENT_ID ?? "nomosmart-frontend",
-    oidcAudience: process.env.FRONTEND_OIDC_AUDIENCE ?? "nomosmart-backend",
-  };
-}
-
+/** The API base path: from the runtime configuration in the browser, from the environment on the server. */
 export function apiBaseUrl(): string {
-  return authRuntimeConfig().apiBaseUrl.replace(/\/$/, "");
+  const configured = typeof window !== "undefined" && window.__NOMOSMART_RUNTIME_CONFIG__
+    ? window.__NOMOSMART_RUNTIME_CONFIG__.apiBaseUrl
+    : process.env.FRONTEND_PUBLIC_API_BASE_URL ?? "/api/backend";
+  return configured.replace(/\/$/, "");
 }
 
 export function safeReturnPath(value: string | null | undefined): string {

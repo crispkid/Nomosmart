@@ -56,7 +56,7 @@ data:
   {{ $key }}: {{ $value | quote }}
   {{- end }}
   {{- end }}
-  {{- $generatedFrontend := list "NEXT_PUBLIC_APP_ORIGIN" "NEXT_PUBLIC_OIDC_ISSUER_URL" "FRONTEND_APP_ORIGIN" "FRONTEND_OIDC_ISSUER_URL" "FRONTEND_OIDC_INTERNAL_ISSUER_URL" }}
+  {{- $generatedFrontend := list "NEXT_PUBLIC_APP_ORIGIN" "FRONTEND_APP_ORIGIN" }}
   {{- range $key, $value := .Values.frontend.env }}
   {{- if and (not (has $key $generatedFrontend)) (not (hasKey $uploadSettings $key)) }}
   {{ $key }}: {{ $value | quote }}

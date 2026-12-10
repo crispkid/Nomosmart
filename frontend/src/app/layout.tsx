@@ -68,9 +68,6 @@ export default async function RootLayout({ children }: Readonly<{ children: Reac
     feedbackRecentLimit: feedbackInteger(process.env.FRONTEND_FEEDBACK_RECENT_LIMIT, 20, 1, 100),
     appOrigin: process.env.FRONTEND_APP_ORIGIN ?? process.env.NEXT_PUBLIC_APP_ORIGIN ?? "http://127.0.0.1:3000",
     apiBaseUrl: process.env.FRONTEND_PUBLIC_API_BASE_URL ?? process.env.NEXT_PUBLIC_API_BASE_URL ?? "/api/backend",
-    oidcIssuerUrl: process.env.FRONTEND_OIDC_ISSUER_URL ?? process.env.NEXT_PUBLIC_OIDC_ISSUER_URL ?? "",
-    oidcClientId: process.env.FRONTEND_OIDC_CLIENT_ID ?? process.env.NEXT_PUBLIC_OIDC_CLIENT_ID ?? "nomosmart-frontend",
-    oidcAudience: process.env.FRONTEND_OIDC_AUDIENCE ?? process.env.NEXT_PUBLIC_OIDC_AUDIENCE ?? "nomosmart-backend",
   };
   const serializedConfig = JSON.stringify(runtimeConfig).replace(/</g, "\\u003c");
   return (
