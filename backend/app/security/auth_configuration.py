@@ -1,3 +1,19 @@
+"""Stored sign-in configuration and its encrypted connection credentials.
+
+The active configuration is the one `IdentitySetting` row with `is_current`. Every change
+creates a new row with a higher `revision` (a candidate), which
+`api/routes/protocol_identity.py` validates against the live services and then activates.
+
+This module owns:
+
+- the configuration schema (`ProtocolConfiguration`): one directory source (LDAP or AD) that
+  people and groups are synchronized from, and optional OIDC sign-in that is mapped onto the
+  people of that directory;
+- the connection credentials (LDAP bind password, OIDC client secret), stored encrypted in
+  `AuthConnectionSecret` and bound to one setting row and revision;
+- the encryption keyring, so credentials sealed under a previous key remain readable while the
+  key is being rotated.
+"""
 from __future__ import annotations
 
 from datetime import UTC, datetime
@@ -42,6 +58,8 @@ class DirectoryConfiguration(BaseModel):
     page_size: int = Field(default=200, ge=1, le=1000)
     maximum_entries: int = Field(default=100000, ge=1, le=1000000)
 
+    # Attribute names are placed into LDAP search requests, so only plain attribute names (with
+    # optional ";" options) are accepted.
     @field_validator("login_attribute", "object_id_attribute", "group_id_attribute", "employee_attribute", "enabled_attribute")
     @classmethod
     def attribute_names(cls, value: str) -> str:
@@ -51,8 +69,12 @@ class DirectoryConfiguration(BaseModel):
 
     @model_validator(mode="after")
     def secure_transport(self):
+        # The bind password and users' passwords travel over this connection, so every endpoint must be
+        # encrypted: ldaps://, or ldap:// only when StartTLS is mandatory.
         if any(not e.startswith("ldaps://") and not (e.startswith("ldap://") and self.start_tls) for e in self.endpoints):
             raise ValueError("Directory requires LDAPS or mandatory StartTLS")
+        # AD people and groups are keyed by objectGUID because it stays the same when an account is
+        # renamed or moved; the link between a directory person and a NomoSmart user depends on it.
         if self.schema_type == "ad" and (self.object_id_attribute != "objectGUID" or self.group_id_attribute != "objectGUID"):
             raise ValueError("AD identities require objectGUID")
         return self
@@ -64,6 +86,9 @@ class OidcConfiguration(BaseModel):
     client_id: str = Field(min_length=1, max_length=255)
     client_auth_method: Literal["none", "client_secret_basic", "client_secret_post"] = "none"
     scopes: str = "openid profile email"
+    # On the first OIDC sign-in, the ID token claim named by `mapping_claim` must equal the synchronized
+    # person's object ID or employee ID (`mapping_attribute`). After that, the stored
+    # (issuer, subject) binding is used and the claim is no longer needed.
     mapping_claim: str = "directory_id"
     mapping_attribute: Literal["object_id", "employee_id"] = "object_id"
     employee_id_immutable: bool = False
@@ -74,8 +99,14 @@ class OidcConfiguration(BaseModel):
 
     @model_validator(mode="after")
     def openid_scope(self):
+        # The issuer is compared exactly with the discovery document and the ID token `iss`, so a trailing
+        # slash would make every sign-in fail; HTTPS keeps the discovery document and signing keys
+        # authentic.
         if "openid" not in self.scopes.split() or not self.issuer.startswith("https://") or self.issuer.endswith("/"):
             raise ValueError("OIDC requires HTTPS issuer without a trailing slash and openid scope")
+        # Employee IDs are only a safe identity key when the organization never reuses them; otherwise a
+        # new person could be matched to a former employee's account. The administrator must say so
+        # explicitly.
         if self.mapping_attribute == "employee_id" and not self.employee_id_immutable:
             raise ValueError("Employee mapping requires an explicit immutable unique identifier policy")
         return self
@@ -91,11 +122,14 @@ class ProtocolConfiguration(BaseModel):
     sync_scope: Literal["people", "groups", "people_and_groups"] = "people_and_groups"
     sync_schedule: str = "0 2 * * *"
     timezone: str = "Asia/Taipei"
+    # Revision 2 is the server-session sign-in contract. A stored row without it is not used as the
+    # current configuration (`current_setting` refuses it).
     auth_contract_revision: Literal[2] = 2
 
     @field_validator("sync_schedule")
     @classmethod
     def daily_schedule(cls, value: str) -> str:
+        """Only a daily run is supported: "minute hour * * *"."""
         fields = value.split()
         if len(fields) != 5 or fields[2:] != ["*", "*", "*"] or not all(part.isascii() and part.isdecimal() for part in fields[:2]):
             raise ValueError("Choose a daily execution time")
@@ -120,6 +154,7 @@ class ProtocolConfiguration(BaseModel):
 
 
 def current_setting(session: Session) -> IdentitySetting:
+    """Return the active setting; none, or one from an older contract, means sign-in is not set up (503)."""
     row = session.scalar(select(IdentitySetting).where(IdentitySetting.is_current.is_(True)))
     if row is None or row.configuration.get("auth_contract_revision") != 2:
         raise AppError("auth_configuration_required", "Protocol authentication must be initialized", status_code=503)
@@ -127,6 +162,7 @@ def current_setting(session: Session) -> IdentitySetting:
 
 
 def configuration(row: IdentitySetting) -> ProtocolConfiguration:
+    """Validate the stored JSON on every read, so a row changed outside the API is refused (503)."""
     try:
         return ProtocolConfiguration.model_validate(row.configuration)
     except ValueError as exc:
@@ -134,6 +170,13 @@ def configuration(row: IdentitySetting) -> ProtocolConfiguration:
 
 
 def keyring(settings: Settings) -> dict[str, bytes]:
+    """Return every key that can decrypt credentials: the current key and previous keys.
+
+    Previous keys come from a JSON file ({key_id: hex}) kept while the key is rotated. The file must
+    be a regular file (not a link) that only its owner can read, must not redefine the current key
+    ID, and every key must be 32 bytes. Any problem makes credentials unavailable (503) instead of
+    quietly continuing with a partial keyring.
+    """
     keys = {settings.auth_encryption_key_id: settings.auth_encryption_key_bytes}
     if settings.auth_encryption_previous_keys_file:
         path = Path(settings.auth_encryption_previous_keys_file)
@@ -155,12 +198,16 @@ def keyring(settings: Settings) -> dict[str, bytes]:
 
 
 def seal(settings: Settings, value: str, *, context: str) -> tuple[str, str]:
+    """Encrypt with the current key. The all-zero default key is refused, so credentials are never
+    stored under a publicly known key.
+    """
     if settings.auth_encryption_key_bytes == bytes(32):
         raise AppError("auth_key_unavailable", "A non-default authentication encryption key is required", status_code=503)
     return settings.auth_encryption_key_id, EnvelopeCipher(settings.auth_encryption_key_bytes).encrypt(value, context=context)
 
 
 def unseal(settings: Settings, key_id: str, envelope: str, *, context: str) -> str:
+    """Decrypt with the key ID stored beside the envelope; a missing key or a wrong context is a 503."""
     key = keyring(settings).get(key_id)
     if key is None:
         raise AppError("auth_key_unavailable", "Authentication encryption key is unavailable", status_code=503)
@@ -171,6 +218,9 @@ def unseal(settings: Settings, key_id: str, envelope: str, *, context: str) -> s
 
 
 def secret_context(setting: IdentitySetting, purpose: str) -> str:
+    """Return the context bound into a credential's encryption: setting, directory source, revision
+    and purpose. An envelope copied to another setting, revision or purpose cannot be decrypted.
+    """
     source_id = str(configuration(setting).directory.source_id)
     return f"auth-connection:{setting.id}:{source_id}:{setting.revision}:{purpose}"
 
@@ -179,12 +229,15 @@ def read_secret(session: Session, settings: Settings, setting: IdentitySetting, 
     row = session.scalar(select(AuthConnectionSecret).where(AuthConnectionSecret.setting_id == setting.id, AuthConnectionSecret.purpose == purpose))
     if row is None:
         return ""
+    # The row must belong to the setting's directory source and revision; decryption checks the same
+    # binding again through the context.
     if row.source_id != configuration(setting).directory.source_id or row.context_revision != setting.revision:
         raise AppError("auth_secret_invalid", "Authentication credential context is invalid", status_code=503)
     return unseal(settings, row.key_id, row.envelope, context=secret_context(setting, purpose))
 
 
 def store_secret(session: Session, settings: Settings, setting: IdentitySetting, purpose: str, value: str) -> None:
+    """Encrypt and store one credential for this setting; an empty value removes it."""
     if purpose not in {"ldap_bind_password", "oidc_client_secret"}:
         raise ValueError("Unsupported connection secret purpose")
     row = session.scalar(select(AuthConnectionSecret).where(AuthConnectionSecret.setting_id == setting.id, AuthConnectionSecret.purpose == purpose))
@@ -201,10 +254,20 @@ def store_secret(session: Session, settings: Settings, setting: IdentitySetting,
 
 
 def stage_configuration(session: Session, settings: Settings, candidate: ProtocolConfiguration, secrets: dict[str, str], actor_id: UUID | None, *, previous: IdentitySetting | None = None) -> IdentitySetting:
+    """Create a draft setting row (`draft_unvalidated`) from a candidate configuration.
+
+    Credentials that the request does not replace or clear are copied from `previous`: they are
+    decrypted and encrypted again, because the encryption context contains the new row's ID and
+    revision. Only one directory source can exist: the first configuration creates it, and later
+    configurations must keep its ID and schema type. The caller validates and activates the draft
+    (`protocol_identity.validate_candidate` and `activate_candidate`).
+    """
     from app.domain.directory_filters import validate_configured_filter
 
     candidate.directory.user_filter = validate_configured_filter("directory.user_filter", candidate.directory.user_filter)
     candidate.directory.group_filter = validate_configured_filter("directory.group_filter", candidate.directory.group_filter)
+    # The same lock is taken when a candidate is activated and when a session is issued, so revision
+    # numbers and the single directory source are decided by one transaction at a time.
     session.execute(text("SELECT pg_advisory_xact_lock(4873662102)"))
     source = session.get(DirectorySource, candidate.directory.source_id)
     if source is None:

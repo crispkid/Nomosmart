@@ -1,3 +1,24 @@
+"""Identity settings administration: view, change and activate the sign-in configuration.
+
+A wrong sign-in configuration can lock everyone out, so a change takes these steps:
+
+1. Unlock. The editor signs in again: directory password, OIDC re-authentication, or the
+   emergency account's password. This grants a 10-minute `IdentityUnlockGrant` for the current
+   session only (`/reauth/start`, `/reauth/complete`; `/lock` ends it early).
+2. Validate (`/validate`). The candidate is stored as a new setting row and checked against the
+   live directory and OIDC provider. When the sign-in mode or the OIDC settings change, the
+   editor must also sign in once through the candidate itself before it can be activated;
+   otherwise activation evidence is recorded right away.
+3. Activate (`PUT`). The evidence must belong to the same editor and session, be under five
+   minutes old, and match a digest of the exact candidate (configuration and encrypted
+   credentials), so nothing can change between validation and activation. When anything that
+   decides who can sign in changes (all fields except the sync options, time zone and display
+   name, or any credential), every session and unlock grant is revoked and everyone signs in
+   again.
+
+`/identity-bindings` lets an administrator link an OIDC identity to a synchronized person when
+the automatic mapping cannot.
+"""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -37,6 +58,7 @@ def editor(context: IdentityContext) -> None:
 
 
 def unlock(session: Session, context: IdentityContext) -> IdentityUnlockGrant:
+    """Return this session's unexpired unlock grant, or refuse with 423 (sign in again first)."""
     editor(context)
     row = session.scalar(select(IdentityUnlockGrant).where(IdentityUnlockGrant.user_id == context.user_id, IdentityUnlockGrant.session_id == context.principal.session_id, IdentityUnlockGrant.scope == SCOPE, IdentityUnlockGrant.revoked_at.is_(None), IdentityUnlockGrant.expires_at > datetime.now(UTC)).with_for_update())
     if row is None:
@@ -45,6 +67,12 @@ def unlock(session: Session, context: IdentityContext) -> IdentityUnlockGrant:
 
 
 def grant_unlock(request: Request, session: Session, user_id: UUID, auth: AuthSession, *, authenticated_at: datetime) -> IdentityUnlockGrant:
+    """Record a fresh sign-in as a 10-minute unlock grant for the current session.
+
+    The session and permissions are read again here, because the fresh sign-in may have taken
+    place in another request (OIDC callback). Earlier grants of this session are revoked first, and
+    use of the emergency account raises an alert.
+    """
     from app.security.session_auth import principal_from_session
     principal = principal_from_session(request, session)
     latest = resolve_identity_context(session, principal)
@@ -63,6 +91,11 @@ def grant_unlock(request: Request, session: Session, user_id: UUID, auth: AuthSe
 
 
 def candidate_digest(request: Request, session: Session, row: IdentitySetting) -> str:
+    """Return a keyed digest of a candidate's configuration and encrypted credentials.
+
+    Activation compares this with the digest taken at validation, so a candidate whose
+    configuration or credentials changed in between cannot be activated.
+    """
     encrypted = session.scalars(select(AuthConnectionSecret).where(AuthConnectionSecret.setting_id == row.id).order_by(AuthConnectionSecret.purpose)).all()
     material = json.dumps(row.configuration, sort_keys=True, separators=(",", ":")) + "|" + "|".join(f"{secret.purpose}:{secret.key_id}:{secret.envelope}" for secret in encrypted)
     key = hmac.new(request.app.state.settings.auth_encryption_key_bytes, b"auth-candidate-receipt", sha256).digest()
@@ -70,12 +103,18 @@ def candidate_digest(request: Request, session: Session, row: IdentitySetting) -
 
 
 def candidate_evidence(request: Request, session: Session, row: IdentitySetting, auth: AuthSession, user_id: UUID) -> AuthCandidateEvidence:
+    """Record that this editor and session validated this exact candidate; valid for five minutes."""
     proof = AuthCandidateEvidence(id=uuid4(), setting_id=row.id, session_id=auth.id, user_id=user_id, candidate_digest=candidate_digest(request, session, row), expires_at=min(datetime.now(UTC) + timedelta(minutes=5), row.validated_at + timedelta(minutes=5)) if row.validated_at else datetime.now(UTC) + timedelta(minutes=5))
     session.add(proof)
     return proof
 
 
 def needs_canary(previous: IdentitySetting, candidate: IdentitySetting) -> bool:
+    """Return True when the sign-in mode changes, or OIDC stays on with changed settings.
+
+    Such a change can only be proven by a real sign-in through the candidate, so validation alone
+    is not enough to activate it.
+    """
     old, new = configuration(previous), configuration(candidate)
     return old.auth_mode != new.auth_mode or new.auth_mode == "oidc" and old.oidc != new.oidc
 
@@ -133,6 +172,14 @@ def get_settings(request: Request, response: Response, context: IdentityContext 
 
 @router.post("/reauth/start")
 def begin_reauthentication(payload: FreshAuthentication, request: Request, response: Response, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> dict:
+    """Start a fresh sign-in, either to unlock the settings (`current`) or to prove a candidate
+    (`candidate`).
+
+    To unlock, the emergency account confirms its own password. An OIDC configuration returns a
+    provider URL, and the flow finishes in the OIDC callback and `complete_oidc_reauthentication`.
+    A directory configuration checks the password directly. In every case the person who signs
+    in must be the same user as the current session.
+    """
     from app.api.routes.protocol_auth import throttle
     editor(context)
     if payload.purpose not in {"current", "candidate"}:
@@ -180,6 +227,13 @@ def begin_reauthentication(payload: FreshAuthentication, request: Request, respo
 
 
 def complete_oidc_reauthentication(request: Request, session: Session, flow: AuthLoginFlow, setting: IdentitySetting, user: User, claims: dict) -> Response:
+    """Finish an OIDC re-authentication after the callback has validated the ID token.
+
+    For a candidate, the evidence is recorded at once. For an unlock, the result is handed to
+    `finish_reauthentication` through a one-time completion cookie (`COMPLETION_COOKIE`) whose
+    value must match a digest sealed into the flow row, because the unlock is granted by a separate
+    request from the settings page.
+    """
     auth = require_session(request, session)
     if flow.initiating_session_id != auth.id or flow.user_id != auth.user_id or user.id != auth.user_id:
         raise AppError("fresh_authentication_failed", "Fresh authentication identity did not match", status_code=401)
@@ -204,6 +258,11 @@ def complete_oidc_reauthentication(request: Request, session: Session, flow: Aut
 
 @router.post("/reauth/complete")
 def finish_reauthentication(request: Request, response: Response, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> dict:
+    """Turn a completed OIDC re-authentication into an unlock grant (once).
+
+    The completion cookie must match the flow sealed by `complete_oidc_reauthentication`, for the
+    same user and session, before the flow expires; the flow is then marked used.
+    """
     editor(context)
     try:
         flow_id, marker = request.cookies.get(COMPLETION_COOKIE, "").split(":", 1)
@@ -231,6 +290,9 @@ def lock_settings(request: Request, context: IdentityContext = Depends(get_ident
 
 
 def validate_live(request: Request, session: Session, setting: IdentitySetting) -> None:
+    """Check the candidate against the live services: a full directory read, and for OIDC the
+    provider's discovery document and client credential.
+    """
     cfg = configuration(setting)
     directory = LdapDirectory(request.app.state.settings, cfg.directory, read_secret(session, request.app.state.settings, setting, "ldap_bind_password"))
     directory.snapshot("people_and_groups")
@@ -242,6 +304,12 @@ def validate_live(request: Request, session: Session, setting: IdentitySetting) 
 
 @router.post("/validate")
 def validate_candidate(payload: CandidateRequest, request: Request, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> dict:
+    """Stage and validate a candidate configuration.
+
+    `expected_revision` must still be the active revision, so two editors cannot overwrite each
+    other's changes. Credentials are given as operations: `keep` copies the stored value, `replace`
+    sets a new one, `clear` removes it. A failed check rolls the whole candidate back.
+    """
     unlock(session, context)
     previous = current_setting(session)
     if previous.revision != payload.expected_revision:
@@ -260,6 +328,7 @@ def validate_candidate(payload: CandidateRequest, request: Request, context: Ide
     try:
         validate_live(request, session, candidate)
         candidate.validated_at = datetime.now(UTC)
+        # A new OIDC client secret is only proven by a real sign-in, like a change of OIDC settings.
         requires_login = needs_canary(previous, candidate) or payload.configuration.auth_mode == "oidc" and "oidc_client_secret" in changes
         candidate.state = "validated_candidate_requires_login" if requires_login else "validated_candidate"
         if not requires_login:
@@ -274,6 +343,7 @@ def validate_candidate(payload: CandidateRequest, request: Request, context: Ide
 
 @router.put("")
 def activate_candidate(payload: ActivationRequest, request: Request, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> dict:
+    """Make a validated candidate the active configuration."""
     unlock(session, context)
     session.execute(text("SELECT pg_advisory_xact_lock(4873662102)"))
     previous = current_setting(session)
@@ -284,14 +354,17 @@ def activate_candidate(payload: ActivationRequest, request: Request, context: Id
     if not evidence or not hmac.compare_digest(evidence.candidate_digest, candidate_digest(request, session, candidate)):
         raise AppError("identity_candidate_invalid", "Authentication candidate evidence has expired", status_code=409)
     before, after = configuration(previous).model_dump(mode="json"), configuration(candidate).model_dump(mode="json")
+    # These fields do not decide who can sign in; changing only them keeps existing sessions.
     for key in ("sync_enabled", "sync_scope", "sync_schedule", "timezone", "display_name"):
         before.pop(key, None)
         after.pop(key, None)
     sensitive = before != after or any(not hmac.compare_digest(read_secret(session, request.app.state.settings, previous, purpose), read_secret(session, request.app.state.settings, candidate, purpose)) for purpose in ("ldap_bind_password", "oidc_client_secret"))
+    # The previous configuration is kept as last known good, for recovery.
     previous.is_current, previous.is_last_known_good = False, True
     session.flush()
     candidate.is_current = True
     candidate.state = "validated_active_locked"
+    # Sessions are valid only for their `session_revision`; a new value signs everyone out.
     candidate.session_revision = candidate.revision if sensitive else previous.session_revision or previous.revision
     evidence.consumed_at = datetime.now(UTC)
     if sensitive:
@@ -306,6 +379,11 @@ def activate_candidate(payload: ActivationRequest, request: Request, context: Id
 
 @router.post("/identity-bindings")
 def bind_identity(payload: BindingRequest, request: Request, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> dict:
+    """Link an OIDC identity (source, issuer, subject) to a synchronized person.
+
+    The person must match the given directory object ID, and an identity already linked to another
+    user cannot be moved.
+    """
     unlock(session, context)
     current = current_setting(session)
     cfg = configuration(current)

@@ -1,3 +1,18 @@
+"""Runtime secret references: how configuration points at credentials without storing them.
+
+Settings such as model API keys keep a reference, and the value is read from a mounted file only
+when it is needed:
+
+- `compose-secret://NAME` reads `<compose_secret_mount_root>/NAME` (Docker Compose secrets);
+- `k8s-secret://NAME#KEY` reads `<kubernetes_secret_mount_root>/NAME/KEY` (a mounted
+  Kubernetes Secret);
+- `env:NAME` reads an environment variable, outside production only;
+- `vault://` is a retired format; such references must be migrated before this release runs.
+
+In production a reference must also be listed in `runtime_secret_allowed_refs`
+("NAME#KEY" for Kubernetes, the full reference for Compose), so configuration can only name
+secrets that were deliberately mounted for this workload.
+"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -10,6 +25,8 @@ from app.core.config import Settings
 from app.core.errors import AppError
 
 
+# Names and keys become path segments under the mount root, so only Kubernetes-style
+# characters are allowed (no "/"), and "." and ".." are refused.
 _REFERENCE_SEGMENT = frozenset(
     "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-"
 )
@@ -110,6 +127,12 @@ def _allowed_kubernetes_refs(settings: Settings) -> frozenset[str]:
 
 
 def _mounted_secret_file(settings: Settings, reference: RuntimeSecretReference) -> Path:
+    """Return the resolved path of a mounted secret after checking that it is safe to read.
+
+    The resolved target (links followed) must stay under the mount root and be a non-empty,
+    readable regular file; in production it must also not be readable by group or others. Every
+    failure is reported the same way (503), without saying which check failed.
+    """
     if reference.provider == "kubernetes":
         canonical = f"{reference.name}#{reference.key}"
         allowlist = _allowed_kubernetes_refs(settings)
@@ -163,6 +186,7 @@ def validate_runtime_secret_mount(settings: Settings, reference: str) -> None:
 def _read_mounted_secret(settings: Settings, reference: RuntimeSecretReference) -> str:
     target = _mounted_secret_file(settings, reference)
     try:
+        # Secret files are often written with a trailing newline; it is not part of the value.
         value = target.read_text(encoding="utf-8").rstrip("\r\n")
     except (OSError, ValueError) as exc:
         raise AppError("runtime_secret_unavailable", "Mounted runtime secret is unavailable", status_code=503) from exc
@@ -176,6 +200,7 @@ def _read_mounted_secret(settings: Settings, reference: RuntimeSecretReference) 
 
 
 def resolve_runtime_secret(settings: Settings, reference: str) -> str:
+    """Return the secret value for a reference (formats in the module docstring)."""
     if reference.startswith("vault://"):
         raise AppError(
             "legacy_vault_reference_requires_migration",
