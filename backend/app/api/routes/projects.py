@@ -354,6 +354,7 @@ def project_model_change_impact(payload: ProjectModelChangeImpactRequest, contex
 @router.get("/{project_id}", response_model=ProjectResponse)
 def get_project(project_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> Project:
     project = _get_scoped_project(session, project_id, context)
+    # Owners, counts and derived status for the response.
     for key, value in _overview.project_overview(session, project.id).items():  # CHG-495 UIRD-API-002
         setattr(project, key, value)
     return _project_response_projection(session, project, user_id=context.user_id, visible_project_ids=set(context.visible_project_ids), grants=context.grants)

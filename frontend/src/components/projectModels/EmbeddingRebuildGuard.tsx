@@ -10,7 +10,7 @@ import { formatDateTime } from "@/lib/dateFormat";
 import { formatCount } from "@/lib/numberFormat";
 import { useReadResource } from "@/lib/useReadResource";
 
-const RUNNING_POLL_MS = 3000; // D511-11
+const RUNNING_POLL_MS = 3000; // D511-11: progress is polled every 3 s while a rebuild runs; no push channel.
 const IDLE_POLL_MS = 15000;
 
 /** Percent done, kept below 100 until the switch has finished. */

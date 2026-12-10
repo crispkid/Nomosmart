@@ -194,6 +194,7 @@ def _execute_item(session: Session, run: ValidationRun, project: Project, item: 
             return
         answered_at = datetime.now(UTC)
         latency_ms = max(0, int((perf_counter() - started) * 1000))
+        # The retrieval trace records answer-generation time.
         tuning.trace.setdefault("stages_ms", {})["generation"] = max(0, int((perf_counter() - provider_started) * 1000))  # RTRACE486-001
         record = ChatRecord(
             id=uuid4(),

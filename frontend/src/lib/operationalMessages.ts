@@ -8,7 +8,7 @@ type Format = (key: TranslationKey, params: Record<string, string | number>) => 
 
 const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   ...OCR_NATIVE_ERROR_KEYS,
-  // CHG-452 REVDEL452-001/002
+  // CHG-452 REVDEL452-001/002: a document under review cannot be deleted.
   document_review_pending: "documentDeleteReviewPending",
   // CHG-442 REN442-001/004: document names.
   document_title_invalid: "documentTitleInvalid",
@@ -36,7 +36,7 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   model_invocation_rejected: "modelInvocationRejected",
   embedding_dimension_mismatch: "embeddingDimensionMismatch",
   openai_chat_completions_unsupported: "openAiChatCompletionsUnsupported",
-  // CHG-467 REVROUTE467-004/006/010/011
+  // CHG-467 REVROUTE467-004/006/010/011: review routing, self-review and approval administration errors.
   review_route_unavailable: "reviewRouteUnavailableError",
   approval_self_review_forbidden: "approvalSelfReviewForbidden",
   approval_reassign_target_invalid: "approvalReassignTargetInvalid",
@@ -104,13 +104,13 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   project_archived: "apiConflict",
   project_model_configuration_required: "projectsModelConfigurationRequired",
   project_model_pair_required: "projectsModelPairRequired",
-  // CHG-510 TAGM510-003 / PRMT510-002 / PMOD510-004
+  // CHG-510 TAGM510-003 / PRMT510-002 / PMOD510-004: Tagging model, project prompt and model-in-use errors.
   tagging_model_required: "taggingModelRequired",
   project_prompt_owner_only: "projectPromptOwnerOnly",
   prompt_trial_model_required: "promptTrialModelRequired",
   prompt_trial_input_required: "promptTrialInputRequired",
   model_in_use: "modelInUse",
-  // CHG-511 REEMB511-001..011 / MDEP511-003
+  // CHG-511 REEMB511-001..011 / MDEP511-003: Embedding change and vector rebuild errors.
   embedding_rebuild_consent_required: "rebuildConsentRequired",
   embedding_rebuild_blocked_reviews: "rebuildBlockedReviews",
   embedding_rebuild_blocked_processing: "rebuildBlockedProcessing",
@@ -119,12 +119,12 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   embedding_change_single_project_only: "projectSettingsEmbeddingElsewhere",
   embedding_model_unchanged: "embeddingChangeUnchanged",
   project_embedding_rebuild_running: "rebuildLockTitle",
-  // CHG-513 SYSPERM513-004/005
+  // CHG-513 SYSPERM513-004/005: refusals that prevent permission self-escalation.
   permission_matrix_admin_only: "permissionMatrixAdminOnly",
   system_admin_matrix_fixed: "systemAdminMatrixFixed",
   role_exceeds_actor_permissions: "roleExceedsActorPermissions",
   user_exceeds_actor_permissions: "userExceedsActorPermissions",
-  // CHG-514
+  // CHG-514: project role template errors.
   project_role_template_builtin: "projectRoleTemplateBuiltinError",
   project_role_template_in_use: "projectRoleTemplateInUseError",
   project_role_template_inactive: "projectRoleTemplateInactiveError",

@@ -1,3 +1,10 @@
+"""Directory (identity) sync run bookkeeping and Celery runtime heartbeats.
+
+`create_identity_sync_run` queues a run plus an outbox event (identity routes and the worker's scheduled sync);
+the worker executes it in `directory_sync_worker`. `recover_stale_identity_runs` fails runs whose queue or
+heartbeat timed out. The Redis heartbeat keys tell the identity page, health checks and operations status
+whether a Celery worker and Beat are alive.
+"""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -33,6 +40,8 @@ def record_worker_heartbeat(settings: Settings) -> None:
 
 
 def record_beat_heartbeat(settings: Settings) -> None:
+    # Written by the worker task that Beat schedules (record_runtime_heartbeat), so a fresh key means Beat is
+    # scheduling. The TTL covers about three missed beats before the key expires and the status turns unavailable.
     ttl = max(60, settings.identity_sync_heartbeat_seconds * 3)
     _redis(settings).set(settings.celery_global_keyprefix + BEAT_HEARTBEAT_KEY, datetime.now(UTC).isoformat(), ex=ttl)
 
@@ -43,6 +52,7 @@ def identity_runtime_status(settings: Settings) -> dict[str, bool]:
         values = client.mget(settings.celery_global_keyprefix + WORKER_HEARTBEAT_KEY, settings.celery_global_keyprefix + BEAT_HEARTBEAT_KEY)
         return {"worker_available": values[0] is not None, "beat_available": values[1] is not None}
     except RedisError:
+        # Unknown is reported as unavailable.
         return {"worker_available": False, "beat_available": False}
 
 
@@ -53,6 +63,10 @@ def recover_stale_identity_runs(
     now: datetime | None = None,
     request_id: str | None = None,
 ) -> list[UUID]:
+    """Mark queued runs past the queue timeout, and running runs without a recent heartbeat, as failed.
+
+    Frees the single active-run slot so a new sync can be queued; the caller commits.
+    """
     current = now or datetime.now(UTC)
     rows = list(
         session.scalars(
@@ -135,6 +149,8 @@ def create_identity_sync_run(
     now: datetime | None = None,
 ) -> IdentitySyncRun:
     current = now or datetime.now(UTC)
+    # Only one queued or running run may exist; the partial unique index uq_identity_sync_runs_single_active
+    # backs this check against concurrent requests.
     existing = active_identity_run(session, lock=True)
     if existing is not None:
         raise AppError(
@@ -143,6 +159,7 @@ def create_identity_sync_run(
             status_code=409,
             details={"run_id": str(existing.id), "status": existing.status},
         )
+    # The worker task must present this token; it fences off stale or duplicate deliveries of the outbox event.
     lease_token = uuid4()
     from app.security.auth_configuration import configuration, current_setting
     setting = current_setting(session)

@@ -1,4 +1,12 @@
-"""Durable content-index ownership and complete external residue discovery."""
+"""Durable content-index ownership and complete external residue discovery.
+
+Content edits write to their own OpenSearch staging index (`<staging base>-edit-<update id hex>`). Before the first
+external write, document_content_updates calls `persist_index_intent` to commit an ownership intent to the update's
+checkpoint; extraction_pipeline writes the same intent into the index mapping `_meta`. Cleanup
+(content_update_cleanup, soft_deleted_residue_cleanup, staging_retention) uses these helpers to find every index
+of a version and to prove an index is ours before deleting it. Any doubt raises `content_cleanup_protected` (409),
+so data is kept rather than deleted.
+"""
 from __future__ import annotations
 
 import json
@@ -21,6 +29,7 @@ def protected():
 
 
 def index_intent(job, project, version, index_name: str) -> dict:
+    """Ownership record for an edit's staging index; refused unless the job matches this project version."""
     if (job.project_id != project.id or job.document_id != version.document_id
         or job.document_version_id != version.id or job.project_generation != project.work_generation
         or not re.fullmatch(r"[0-9a-f]{64}", job.target_sha256) or job.target_revision < 1):
@@ -40,9 +49,12 @@ def persist_index_intent(session, job, project, version, index_name: str) -> dic
         raise protected()
     intent = index_intent(job, project, version, index_name)
     existing = (job.checkpoint or {}).get("staging_index_intent")
+    # A retry must reproduce the recorded intent exactly; a different one means the job or project state changed.
     if existing is not None and existing != intent:
         raise protected()
     job.checkpoint = {**(job.checkpoint or {}), "staging_index_intent": intent}
+    # Committed first so a crash after the write still leaves a durable record that lets cleanup find the index
+    # (known_index_names) and verify it.
     session.commit()  # Before the first external create/delete/bulk operation.
     return intent
 
@@ -56,7 +68,13 @@ def _scope(intent, project_id, document_id, version_id, index_name):
 
 
 def verify_external_owner(adapter, index_name, project_id, document_id, version_id, *, known=False, intent=None):
-    """Name prefix alone is never proof; unknown empty indices cannot be adopted."""
+    """Name prefix alone is never proof; unknown empty indices cannot be adopted.
+
+    Returns False when the index does not exist, True when it is provably owned by this version: a single concrete
+    index (not an alias), its `_meta` owner record, when present, matching the scope (and `intent`, when given; an
+    index without the record skips this comparison), and no documents from another project/document/version. `known` means the name is recorded in PostgreSQL (known_index_names);
+    only then may an empty index without documents to prove scope be accepted. Raises protected() otherwise.
+    """
     base = adapter.settings.opensearch_url.rstrip("/") + "/" + index_name
     options = {"allow_missing": True, "read_json": True}
     mapping = adapter.request("GET", base+"/_mapping", **options)
@@ -94,6 +112,8 @@ def verify_external_owner(adapter, index_name, project_id, document_id, version_
 
 
 def check_index_references(session, version, index_name):
+    """Refuse deletion while anything else still points at the index: a version's extraction artifact, another
+    version's embedding build, an active manifest, approval evidence, or another version's content update."""
     if (session.scalar(select(DocumentVersion.id).where(
             DocumentVersion.extraction_artifact_uri == "opensearch://"+index_name).limit(1))
         or session.scalar(select(EmbeddingBuild.id).where(EmbeddingBuild.index_name == index_name,
@@ -111,6 +131,8 @@ def check_index_references(session, version, index_name):
 
 
 def known_index_names(session, version_id) -> set[str]:
+    """Every index name PostgreSQL has recorded for the version: embedding builds, staging_index pipeline steps,
+    and content-update checkpoints (including intents whose external write may never have been confirmed)."""
     names = set(session.scalars(select(EmbeddingBuild.index_name).where(
         EmbeddingBuild.document_version_id == version_id).execution_options(yield_per=BATCH_SIZE)))
     pipelines = select(DocumentContentUpdate.pipeline_run_id).where(DocumentContentUpdate.document_version_id == version_id)
@@ -126,6 +148,11 @@ def known_index_names(session, version_id) -> set[str]:
 
 
 def discover_indices(adapter, base_name):
+    """List live indices for a staging base name (hidden and closed included, via expand_wildcards=all).
+
+    Only the base itself or `<base>-edit-<32 hex>` is expected; any other name sharing the prefix cannot be
+    attributed to this version, so the whole discovery is refused rather than filtered.
+    """
     payload = adapter.request("GET", adapter.settings.opensearch_url.rstrip("/")+
         "/_cat/indices/"+base_name+"*?format=json&h=index&expand_wildcards=all", read_json=True)
     if not isinstance(payload, list) or any(not isinstance(row, dict) or not isinstance(row.get("index"), str) for row in payload):

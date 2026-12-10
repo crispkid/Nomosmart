@@ -1,5 +1,13 @@
 "use client";
 
+/**
+ * Raw (canonical) Markdown view of a document version with clickable Chunk ranges.
+ * Text is split into segments at every Chunk mapping boundary; selected Chunks get one
+ * measured enclosure per contiguous range drawn in an overlay behind the text
+ * (KDETAIL-GROUP-003), so a multi-line range is not outlined line by line.
+ * Used by the Knowledge Detail page and ApprovalEvidenceViewer; `source` is the version's
+ * canonical Markdown artifact and `chunks` carry resolved `source_mapping` offsets.
+ */
 import { type CSSProperties, type KeyboardEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   buildMarkdownSourceSegments,
@@ -22,6 +30,7 @@ type SelectionOverlayRect = {
   height: number;
 };
 
+// Lets measure() keep the previous state object, so the layout effect does not re-render for unchanged geometry.
 function sameRects(left: Record<string, SelectionOverlayRect>, right: Record<string, SelectionOverlayRect>) {
   const leftKeys = Object.keys(left);
   const rightKeys = Object.keys(right);
@@ -32,6 +41,7 @@ function sameRects(left: Record<string, SelectionOverlayRect>, right: Record<str
   });
 }
 
+/** Clicking or pressing Enter/Space on a mapped segment reports every Chunk overlapping it, not only the first. */
 export function CanonicalMarkdownSource({
   source,
   chunks,
@@ -46,6 +56,7 @@ export function CanonicalMarkdownSource({
   const segments = useMemo(() => buildMarkdownSourceSegments(source, chunks), [chunks, source]);
   const selected = useMemo(() => new Set(selectedChunkIds), [selectedChunkIds]);
   const selectionGroups = useMemo(() => sourceSelectionGroupsForChunks(chunks, selectedChunkIds), [chunks, selectedChunkIds]);
+  // One overlay per merged contiguous range of each selected Chunk; ranges of different Chunks stay separate.
   const overlaySpecs = useMemo<SelectionOverlaySpec[]>(() => selectionGroups.flatMap((group) => markdownSelectionRanges(group).map((range, index) => ({
     id: `${group.id}-range-${range.start}-${range.end}-${index}`,
     chunkId: group.id,
@@ -55,6 +66,9 @@ export function CanonicalMarkdownSource({
   const sourceRef = useRef<HTMLPreElement>(null);
   const [overlayRects, setOverlayRects] = useState<Record<string, SelectionOverlayRect>>({});
 
+  // Overlay geometry comes from the rendered segment spans. Measured once synchronously so the
+  // first paint is already framed, then re-measured on the next frame after resizes and font loading
+  // (both change line wrapping).
   useLayoutEffect(() => {
     const root = sourceRef.current;
     if (!root) return;
@@ -75,11 +89,13 @@ export function CanonicalMarkdownSource({
           return ids.includes(spec.chunkId) && Number.isFinite(start) && Number.isFinite(end) && start < spec.end && end > spec.start;
         });
         const rects = elements.map((element) => element.getBoundingClientRect()).filter((rect) => rect.width > 0 && rect.height > 0);
+        // Unmeasurable ranges get no rect; their overlay stays hidden (no `is-positioned`).
         if (!rects.length) continue;
         const left = Math.min(...rects.map((rect) => rect.left));
         const top = Math.min(...rects.map((rect) => rect.top));
         const right = Math.max(...rects.map((rect) => rect.right));
         const bottom = Math.max(...rects.map((rect) => rect.bottom));
+        // Bounding box of all spans, converted from viewport to <pre> content coordinates (scroll included).
         next[spec.id] = {
           top: top - rootRect.top + root.scrollTop,
           left: left - rootRect.left + root.scrollLeft,
@@ -112,6 +128,9 @@ export function CanonicalMarkdownSource({
     onSelectChunkIds?.(chunkIds);
   }
 
+  // data-source-start/end/direct follow the same leaf contract as SafeMarkdown, used by
+  // sourceViewPosition, sourceRangeGeometry and manualSourceSelection. data-chunk-ids is the
+  // scroll target queried by the parent pages; data-markdown-start/end feed measure() above.
   return (
     <pre className="canonical-markdown-source" data-canonical-markdown-source="true" ref={sourceRef}>
       <code>

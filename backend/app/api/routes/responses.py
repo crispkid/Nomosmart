@@ -148,6 +148,7 @@ def _stream_chat_test(request: Request, parsed: CreateRequest, payload: ProjectC
     started = perf_counter()
     asked_at = datetime.now(UTC)
     conversation_mode, turn = chat_test_context(session, settings, project, payload, user_id=context.user_id, conversation_id=conversation_id)
+    # Per-question K and P, else the system defaults.
     tuning = resolve_retrieval_tuning(session, project.id, top_k=payload.top_k, top_p=payload.top_p)  # CHG-486
     citations = (
         _search_document_staging_chunks(session, project.id, requested_ids, turn.search_question, tuning, source_channel="chat_test", actor_user_id=context.user_id)
@@ -273,6 +274,7 @@ def _persist_chat_record(
 ) -> None:
     """Write the chat record after the stream, re-checking the conversation under its lock."""
     if retrieval_trace is not None:
+        # The retrieval trace records answer-generation time.
         retrieval_trace.setdefault("stages_ms", {})["generation"] = provider_latency_ms  # RTRACE486-001
 
     with get_session_factory()() as session:

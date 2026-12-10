@@ -41,11 +41,11 @@ export const settingsSections = [
   { id: "ai", labelKey: "settingsAI", panels: ["models", "prompts"] },
   { id: "documents", labelKey: "settingsDocuments", panels: ["upload", "retention", "ocr"] },
   { id: "question_answering", labelKey: "settingsQuestionAnswering", panels: ["routing", "expansion", "subquestions", "retrieval", "rerank"] },
-  // CHG-486 PSET486-001
+  // CHG-486 PSET486-001: every project's settings, managed from System Management.
   { id: "projects", labelKey: "settingsProjectSettings", panels: ["project-settings", "embedding-change"] },
-  // CHG-514 PROLE514-002 / D514-07
+  // CHG-514 PROLE514-002 / D514-07: project role templates in their own section.
   { id: "projectRoles", labelKey: "settingsProjectRoles", panels: ["project-role-templates"] },
-  // CHG-467 REVROUTE467-005/009
+  // CHG-467 REVROUTE467-005/009: the Owner fallback switch and approval administration.
   { id: "approvals", labelKey: "settingsApprovals", panels: ["fallback", "administration"] },
   { id: "apiKeys", labelKey: "settingsApiKeys", panels: ["clients"] },
   { id: "general", labelKey: "settingsGeneral", panels: ["time", "drafts"] },

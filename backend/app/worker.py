@@ -490,6 +490,7 @@ def recover_embedding_rebuilds_task() -> None:
     factory = get_session_factory()
     with factory.begin() as session:
         recover_embedding_rebuilds(session, settings)
+    # Retries the vector and index cleanup that failed after a rebuild.
     retry_rebuild_cleanup(factory, settings)  # CHG-520 REEMB520-002
 
 

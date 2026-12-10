@@ -58,6 +58,7 @@ class ProjectEmbeddingSettingsResponse(BaseModel):
 class ProjectEmbeddingSettingsUpdate(BaseModel):
     embedding_model_id: UUID
     lock_version: int = Field(ge=1)
+    # Consent to rebuild; required when existing vectors use another model.
     embedding_rebuild_consent: EmbeddingRebuildConsent | None = None  # CHG-511 REEMB511-001
 
 

@@ -1,4 +1,11 @@
-"""Deployment-only protocol initialization, explicit migration and recovery."""
+"""Deployment-only protocol initialization, explicit migration and recovery.
+
+Operator CLI (`python -m app.deployment.protocol_bootstrap <action>`, see docs/AUTHENTICATION.zh-TW.md):
+initialize the OIDC/LDAP configuration from a verified directory snapshot, enable or disable the time-limited
+emergency administrator, finalize onboarding, restore the last known good configuration, and re-encrypt stored
+secrets after a key change. `deployment.bootstrap` also calls `initialize` and `emergency_disable`. Each action
+runs in one transaction; handled failures print only an error code, never secrets.
+"""
 from __future__ import annotations
 
 import argparse
@@ -24,6 +31,12 @@ from app.services.directory_sync import reconcile_directory
 
 
 def initialize(session, settings, cfg: ProtocolConfiguration, credentials: dict[str, str], admin_group_id: str, *, migration_bindings: dict | None = None):
+    """Activate the first protocol (contract revision 2) configuration; refuses to run twice.
+
+    The directory must be reachable and contain the chosen administrator group with synchronized people before
+    the configuration becomes current, so a deployment cannot end up with no one able to sign in as admin.
+    Optional migration bindings link legacy users/groups to directory object IDs, each verified in the snapshot.
+    """
     if session.scalar(select(IdentitySetting).where(IdentitySetting.is_current.is_(True), IdentitySetting.configuration["auth_contract_revision"].as_integer() == 2)):
         raise AppError("auth_already_initialized", "Protocol authentication is already initialized", status_code=409)
     staged = stage_configuration(session, settings, cfg, credentials, None)
@@ -36,6 +49,7 @@ def initialize(session, settings, cfg: ProtocolConfiguration, credentials: dict[
         raise AppError("bootstrap_directory_admin_missing", "The selected directory administrator group was not found", status_code=422)
     for binding in (migration_bindings or {}).get("users", []):
         user = session.get(User, UUID(binding["user_id"]))
+        # Normalize AD-style "{GUID}" to the plain UUID form used by the directory snapshot.
         identifier = str(UUID(binding["directory_object_id"].strip("{}")))
         if user is None or identifier not in {p.object_id for p in snapshot.people} or user.directory_object_id and user.directory_object_id != identifier:
             raise AppError("directory_migration_invalid", "A legacy user binding could not be verified", status_code=422)
@@ -55,6 +69,7 @@ def initialize(session, settings, cfg: ProtocolConfiguration, credentials: dict[
     role = session.scalar(select(Role).where(Role.name == "system-admin", Role.is_active.is_(True), Role.deleted_at.is_(None)))
     group = session.scalar(select(ExternalGroup).where(ExternalGroup.directory_source_id == cfg.directory.source_id, ExternalGroup.external_group_id == admin_group_id))
     existing = session.scalar(select(ExternalGroupRoleMapping).where(ExternalGroupRoleMapping.role_id == role.id)) if role else None
+    # Never silently replace an existing system-admin group mapping; an operator must resolve the conflict.
     if role is None or existing and existing.external_group_id != group.id:
         raise AppError("bootstrap_admin_mapping_conflict", "Administrator group mapping requires operator review", status_code=409)
     if existing is None:
@@ -70,6 +85,7 @@ def initialize(session, settings, cfg: ProtocolConfiguration, credentials: dict[
     old = session.scalars(select(IdentitySetting).where(IdentitySetting.is_current.is_(True))).all()
     for row in old:
         row.is_current, row.is_last_known_good = False, True
+    # Flush before marking the new row current: a partial unique index allows only one is_current row.
     session.flush()
     staged.is_current, staged.state, staged.validated_at, staged.session_revision = True, "validated_active_locked", datetime.now(UTC), staged.revision
     add_audit(session, actor_user_id=None, action="deployment.auth.initialize", resource_type="identity_settings", resource_id=staged.id, result="success", request_id=None, summary={"source_id": str(cfg.directory.source_id), "revision": staged.revision, "sync_run_id": str(run.id), "onboarding": True})
@@ -77,6 +93,12 @@ def initialize(session, settings, cfg: ProtocolConfiguration, credentials: dict[
 
 
 def emergency_enable(session, settings, *, password_file: Path) -> None:
+    """Enable the break-glass administrator for `auth_emergency_ttl_seconds` with a new random password.
+
+    The password is written only to `password_file`, which must not exist yet (O_EXCL, mode 0600); it is never
+    printed. Existing sessions of the emergency user are revoked, and an alert plus audit entry are recorded.
+    """
+    # Only after protocol authentication has been initialized.
     current_setting(session)
     username = settings.auth_emergency_username
     row = session.scalar(select(AuthEmergencyAccess).where(AuthEmergencyAccess.username == username).with_for_update())
@@ -107,6 +129,7 @@ def emergency_enable(session, settings, *, password_file: Path) -> None:
 
 
 def emergency_disable(session) -> int:
+    """Remove every emergency credential, deactivate the users and revoke their sessions and unlock grants."""
     now = datetime.now(UTC)
     rows = session.scalars(select(AuthEmergencyAccess).with_for_update()).all()
     for row in rows:
@@ -162,6 +185,8 @@ def main() -> int:
                 old = session.scalar(select(IdentitySetting).where(IdentitySetting.is_last_known_good.is_(True)).order_by(IdentitySetting.revision.desc()).with_for_update())
                 if old is None:
                     raise AppError("auth_recovery_unavailable", "No verified previous configuration is available", status_code=409)
+                # Prove the old configuration still works (secrets decrypt, directory and OIDC metadata reachable)
+                # before switching; then revoke every session and unlock grant.
                 for purpose in ("ldap_bind_password", "oidc_client_secret"):
                     read_secret(session, settings, old, purpose)
                 cfg = configuration(old)
@@ -170,6 +195,7 @@ def main() -> int:
                     from app.security.oidc_protocol import metadata_for_settings
                     metadata_for_settings(settings, old)
                 current.is_current = False
+                # One is_current row at a time (partial unique index).
                 session.flush()
                 old.is_current, old.is_last_known_good = True, False
                 session.execute(update(AuthSession).where(AuthSession.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))
@@ -178,6 +204,8 @@ def main() -> int:
                 add_audit(session, actor_user_id=None, action="deployment.auth.restore", resource_type="identity_settings", resource_id=old.id, result="success", request_id=None, summary={"revision": old.revision})
                 print(json.dumps({"status": "restored", "revision": old.revision, "sessions_revoked": True}))
             elif args.action == "rotate-keys":
+                # Re-seal everything not yet under the active key id; old keys come from the previous-keys file
+                # (auth_encryption_previous_keys_file). Expired login flows are skipped. Safe to re-run.
                 rows = session.scalars(select(AuthConnectionSecret).with_for_update()).all()
                 count = 0
                 for row in rows:

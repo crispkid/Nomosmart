@@ -1,5 +1,12 @@
 "use client";
 
+/**
+ * Graph preview of one document version: document node, its Chunks, chunk/document tags and
+ * reference/supersede links to other documents, rendered with GraphExplorer.
+ * Used by VersionGraphPreview (Knowledge Detail graph dialog, with layout cache scope/binding
+ * and graph edges) and by the approval page graph modal (no reference links).
+ * Node x/y below are only seed positions; useGraphLayout computes the final layout.
+ */
 import { GraphExplorer, type GraphExplorerEdge, type GraphExplorerNode } from "@/components/GraphExplorer";
 import { chunkGraphTitle, type DocumentGraphChunk, type DocumentGraphTag } from "@/lib/documentGraph";
 import { useI18n } from "@/lib/i18nClient";
@@ -10,7 +17,7 @@ type DocumentGraphPreviewProps = {
   documentTags?: DocumentGraphTag[];
   documentTitle?: string;
   graphChunks?: DocumentGraphChunk[];
-  /** CHG-442 REF442-007: resolved references from a chunk to another document. */
+  /** CHG-442 REF442-007 / CHG-446 SUPER446-004: resolved references (or supersedes links) from a chunk to another document. */
   referenceLinks?: Array<{ chunkId: string; targetId: string; title: string; relation?: "references" | "supersedes" }>;
   version?: string;
 };
@@ -19,6 +26,8 @@ function chunkNodeId(chunkId: string) {
   return `chunk-${chunkId.toLowerCase().replaceAll(/[^a-z0-9-]/g, "-")}`;
 }
 
+// Tags merge into one node by id when present, else by case-insensitive trimmed text,
+// so a chunk tag and a document tag with the same identity share a node.
 function tagKey(tag: DocumentGraphTag | string) {
   if (typeof tag !== "string" && tag.id.trim()) return `id:${tag.id.trim()}`;
   const text = typeof tag === "string" ? tag : tag.text;
@@ -29,6 +38,7 @@ function tagNodeId(key: string) {
   return `tag-${key.toLowerCase().replaceAll(/[^a-z0-9-]/g, "-")}`;
 }
 
+// Prefers tag details (with ids and source); plain tag strings are the fallback.
 function chunkTags(chunk: DocumentGraphChunk): DocumentGraphTag[] {
   if (chunk.tagDetails?.length) return chunk.tagDetails.filter((tag) => tag.text.trim());
   return chunk.tags.filter((tag) => tag.trim()).map((tag) => ({ id: "", text: tag }));
@@ -36,6 +46,7 @@ function chunkTags(chunk: DocumentGraphChunk): DocumentGraphTag[] {
 
 const DOCUMENT_CENTER = { x: 530, y: 372 };
 
+// Spreads `count` items evenly over an arc above the document (degrees; -90 is straight up).
 function arcAngle(index: number, count: number, start = -152, end = -28) {
   if (count <= 1) return -90;
   return start + ((end - start) * index) / Math.max(1, count - 1);
@@ -49,6 +60,7 @@ function polarPoint(center: { x: number; y: number }, radius: number, angle: num
   };
 }
 
+// Keeps seed positions inside the canvas margins.
 function boundedPoint(point: { x: number; y: number }) {
   return {
     x: Math.max(74, Math.min(1006, point.x)),
@@ -81,6 +93,8 @@ export function DocumentGraphPreview({ layoutScope, layoutBinding,
   const edges: GraphExplorerEdge[] = [];
   const tagMap = new Map<string, { chunkIds: Set<string>; documentLevel: boolean; tag: DocumentGraphTag; points: { angle: number; x: number; y: number }[] }>();
 
+  // Summary "N chunks" node, visible only below zoom 1.5 where Chunk nodes (semantic layer 3)
+  // are still drawn as hints (see nodeVisibilityAtZoom in graphExplorerModel).
   if (graphChunks.length) {
     const point = boundedPoint(polarPoint(DOCUMENT_CENTER, 230, -90));
     nodes.push({
@@ -144,6 +158,7 @@ export function DocumentGraphPreview({ layoutScope, layoutBinding,
     tagMap.set(key, current);
   });
 
+  // Summary node for tags (semantic layer 4, hints below zoom 2); hidden above zoom 1.99.
   if (tagMap.size) {
     const point = boundedPoint(polarPoint(DOCUMENT_CENTER, 306, -36));
     nodes.push({
@@ -163,6 +178,7 @@ export function DocumentGraphPreview({ layoutScope, layoutBinding,
 
   Array.from(tagMap.entries()).forEach(([key, entry], index) => {
     const id = tagNodeId(key);
+    // Each tag sits on an outer ring at the mean angle of the nodes that carry it.
     const averageAngle = entry.points.length
       ? entry.points.reduce((sum, point) => sum + point.angle, 0) / entry.points.length
       : arcAngle(index, tagMap.size, -142, -38);
@@ -189,6 +205,8 @@ export function DocumentGraphPreview({ layoutScope, layoutBinding,
     });
   });
 
+  // One node per referenced document (shared by several chunks), placed just outside the first
+  // referencing chunk; links whose chunk is not in this preview are skipped.
   const referencedNodes = new Map<string, string>();
   referenceLinks.forEach((link) => {
     const source = nodes.find((node) => node.id === chunkNodeId(link.chunkId));
@@ -199,7 +217,7 @@ export function DocumentGraphPreview({ layoutScope, layoutBinding,
       nodes.push({ id, kind: "document", meta: [], semanticLayer: 2, subtitle: t("graphRelationReferences"), technicalId: link.targetId, title: link.title, x: point.x, y: point.y });
       referencedNodes.set(id, link.title);
     }
-    const supersedes = link.relation === "supersedes"; // CHG-446 SUPER446-004
+    const supersedes = link.relation === "supersedes"; // CHG-446 SUPER446-004: chunk -> superseded document line
     edges.push({ id: `${source.id}-${id}-${supersedes ? "s" : "r"}`, label: t(supersedes ? "graphRelationSupersedes" : "graphRelationReferences"), relation: supersedes ? "supersedes" : "references", source: source.id, target: id });
   });
 

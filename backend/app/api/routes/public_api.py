@@ -510,6 +510,7 @@ def _prepare_public_chat(session: Session, request: Request, client: Integration
     turn, turns = _public_history(session, request, client, project, payload, parsed)
     manifests, manifest_ids, selected_version_ids = _resolve_public_scope(session, project.id, selected_document_ids)
     _public_rewrite(session, request, client, project, payload, parsed, turn, turns)
+    # Per-question K and P, else the system defaults.
     tuning = resolve_retrieval_tuning(session, project.id, top_k=payload.top_k, top_p=payload.top_p)  # CHG-486 TOPKP486-003
     citations = _search_published_chunks(session, project.id, selected_version_ids, turn.search_question, tuning, source_channel="public_api")
     chat_model = _select_chat_model(session, project) if citations else None
@@ -665,6 +666,7 @@ def _write_stream_success(
 
 
 async def _persist_stream_terminal(*args, **kwargs) -> None:
+    # The database writes run in the thread pool, off the event loop.
     await run_blocking(_write_stream_terminal, *args, **kwargs)  # CHG-527 ASYNCDB527-001
 
 

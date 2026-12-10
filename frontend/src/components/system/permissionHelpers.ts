@@ -22,7 +22,7 @@ export const permissionMenuRows = [
   { key: "System.ApiKeys", group: "system", moduleName: "System", functionName: "ApiKeys", labelKey: "systemAreaApiKeys", descriptionKey: "systemAreaApiKeysHelp", actions: ["view", "create", "edit", "delete"] },
   { key: "System.General", group: "system", moduleName: "System", functionName: "General", labelKey: "systemAreaGeneral", descriptionKey: "systemAreaGeneralHelp", actions: ["view", "edit"] },
   { key: "System.Status", group: "system", moduleName: "System", functionName: "Status", labelKey: "systemAreaStatus", descriptionKey: "systemAreaStatusHelp", actions: ["view"] },
-  // CHG-514 D514-07
+  // CHG-514 D514-07: project role templates are their own settings area and permission row.
   { key: "System.ProjectRoles", group: "system", moduleName: "System", functionName: "ProjectRoles", labelKey: "systemAreaProjectRoles", descriptionKey: "systemAreaProjectRolesHelp", actions: ["view", "create", "edit", "delete"] },
 ] as const;
 

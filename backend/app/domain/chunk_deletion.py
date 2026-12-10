@@ -131,6 +131,7 @@ class DeletedCandidate:
     chat_count: int
     validation_item_count: int
     vector_count: int
+    # Chunk references deleted with the chunk.
     reference_count: int = 0  # CHG-454 F454-CHUNKDEL-01
 
 

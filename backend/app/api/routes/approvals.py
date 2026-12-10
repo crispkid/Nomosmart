@@ -171,7 +171,7 @@ def approval_summary(context: IdentityContext = Depends(get_identity_context), s
         pending_manager_review=pending_manager,
         pending_owner_review=pending_owner,
         my_submissions=my_submissions,
-        # CHG-495 UIRD-API-001/003
+        # CHG-495 UIRD-API-001/003: overdue count, last-7-day completions and average wait for the home and report cards.
         pending_overdue=pending_overdue,
         pending_overdue_hours=_insights.PENDING_OVERDUE_HOURS,
         completed_last_7_days=completed,
@@ -1066,6 +1066,7 @@ def _scoped_task(session: Session, task_id: UUID, context: IdentityContext, *, f
     _require_active_project(session, task.project_id)
     if for_decision and task.submitter_id == context.user_id:  # SELFREV471-001/002: never a decision on one's own submission
         raise AppError("approval_self_review_forbidden", "The submitter cannot decide their own submission", status_code=403)
+    # A Project Owner may return a task whose assigned reviewer is unavailable.
     if for_decision and task.review_stage == "manager_review" and task.assignee_user_id != context.user_id and not (
             decision == "reject" and owner_fallback_reject(session, task, context)):  # RET454-002
         raise AppError("approval_assignee_required", "This approval task is assigned to another user", status_code=403)
@@ -1081,6 +1082,7 @@ def _require_active_project(session: Session, project_id: UUID) -> Project:
     if project.status != "active":
         raise AppError("project_archived", "Archived projects cannot be opened or used", status_code=409)
     from app.domain.embedding_rebuild import guard_request
+    # A write request is refused while the project's vectors are rebuilt.
     guard_request(session, project.id)  # CHG-511 REEMB511-004
     return project
 

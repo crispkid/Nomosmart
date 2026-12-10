@@ -37,6 +37,7 @@ def _member_project(session: Session, project_id: UUID, context: IdentityContext
     if project.status == "archived":
         raise AppError("project_archived", "Archived projects cannot be opened or used", status_code=409)
     from app.domain.embedding_rebuild import guard_request
+    # A write request is refused while the project's vectors are rebuilt.
     guard_request(session, project.id)  # CHG-511 REEMB511-004
     return project
 

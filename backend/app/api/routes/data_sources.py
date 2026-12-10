@@ -1,3 +1,11 @@
+"""Project data sources (S3 and HTTP/API services): configuration, connection tests, creation and sync runs.
+
+Every endpoint needs Knowledge Projects view and the project in scope (`get_scoped_project`). Configuring,
+testing and creating also need the "upload" project operation, a manual sync needs "update_source"
+(`require_project_operation`); listing sync runs needs scope only. Live probes are in
+`domain.connection_probes`, scheduling and run state in `domain.data_sync`; the sync itself runs from the outbox.
+Credentials are never echoed or audited: production accepts only mounted Secret references.
+"""
 from __future__ import annotations
 
 import json
@@ -56,6 +64,7 @@ def _lock_enqueue_project(session: Session, project_id: UUID) -> Project:
 def data_source_connection_options(project_id: UUID, request: Request, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> DataSourceConnectionOptions:
     project = _get_scoped_project(session, project_id, context)
     require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "upload", code="project_editor_required", message="Owner or Editor role is required for data source configuration")
+    # CHG-329: a mounted Secret reference is always offered; an inline credential only outside production.
     modes = ["secret_reference"]
     if request.app.state.settings.app_env != "production":
         modes.append("inline")
@@ -92,6 +101,7 @@ def test_data_source_connection(
     try:
         probe = probe_data_source_candidate(request.app.state.settings, payload)
     except AppError as exc:
+        # A failed probe is still audited (commit before re-raising) so failed attempts leave evidence.
         add_audit(session, actor_user_id=context.user_id, action="data_source.connection_test", resource_type="project", resource_id=project.id, result="failed", request_id=request.state.request_id, summary={**_safe_payload_summary(payload), "detail_code": exc.code})
         session.commit()
         raise
@@ -120,6 +130,7 @@ def test_saved_data_source_connection(
     try:
         probe = probe_stored_data_connection(request.app.state.settings, connection)
     except AppError as exc:
+        # Record the failed result on the connection and in the audit log before re-raising the error.
         connection.last_test_status = "failed"
         connection.last_tested_at = datetime.now(UTC)
         connection.last_test_fingerprint = fingerprint
@@ -159,6 +170,8 @@ def create_data_source(
     version_id = uuid4()
     connection_id = uuid4()
     remote_uri = _remote_uri(payload)
+    # Production never stores an inline credential (validation already refused it). The encryption context
+    # binds the ciphertext to this connection id.
     credential_plaintext = _credential_plaintext(payload) if request.app.state.settings.app_env != "production" else None
     encrypted = EnvelopeCipher(request.app.state.settings.encryption_key_bytes).encrypt(credential_plaintext, context=f"data-source-connection:{connection_id}") if credential_plaintext else None
     connection = DataConnection(
@@ -181,6 +194,8 @@ def create_data_source(
         created_at=now,
         updated_at=now,
     )
+    # The data source owns one document; its empty v1.0 draft receives the content of the initial sync run.
+    # Document titles are unique across all projects, so the name is checked under a lock.
     service_title = _title_from_filename(payload.file_name)
     service_title_key = ensure_title_available(session, service_title, visible_project_ids=set(context.visible_project_ids))
     document = Document(
@@ -262,12 +277,15 @@ def queue_data_source_sync(
         raise AppError("data_source_not_found", "Data source was not found", status_code=404)
     linked_document_id = connection.source_identity.get("document_id") if isinstance(connection.source_identity, dict) else None
     document = session.get(Document, UUID(str(linked_document_id))) if linked_document_id else None
+    # A deleted document is never synced (404), also not as the fallback below.
     if document is not None and (document.project_id != project_id or document.is_deleted):  # CHG-520 SYNC520-002
         document = None
+    # Fallback when the linked document is missing: the newest live document of the same service type.
     if document is None:
         document = session.scalar(select(Document).where(Document.project_id == project_id, Document.source_type == f"{connection.service_type.lower()}_service", Document.is_deleted.is_(False)).order_by(Document.created_at.desc()).limit(1))
     if document is None:
         raise AppError("data_source_document_not_found", "Data source document was not found", status_code=404)
+    # Also fails runs whose worker was lost (SYNC520-001), so a crashed run does not answer 409 forever.
     if has_active_sync_run(session, connection.id):
         raise AppError("data_source_sync_already_running", "A sync run is already queued or running for this data source", status_code=409)
     now = datetime.now(UTC)
@@ -307,14 +325,17 @@ def _validate_data_source_payload(payload: DataSourceConnectionPayload, *, setti
     if payload.service_type == "S3" and (not payload.host or not payload.region):
         raise AppError("s3_connection_config_required", "S3 data source requires endpoint and region", status_code=422)
     if payload.service_type == "S3":
+        # The endpoint is stored and returned in plain metadata, so it must not carry credentials or a query.
         s3_endpoint = urlparse(payload.host)
         if s3_endpoint.scheme not in {"http", "https"} or not s3_endpoint.hostname or s3_endpoint.username or s3_endpoint.password or s3_endpoint.query:
             raise AppError("s3_connection_endpoint_invalid", "S3 endpoint must be an HTTP(S) URL without credentials or query parameters", status_code=422)
+    # Only an HTTP/API source without authentication may have no credential.
     credential_required = payload.service_type != "HTTP_API" or payload.auth_mode in {"bearer", "api_key_header"}
     if credential_required and not (payload.credential or payload.credential_secret_ref):
         raise AppError("data_source_credential_required", "Data source requires a credential or secret reference", status_code=422)
     if payload.credential and payload.credential_secret_ref:
         raise AppError("data_source_credential_ambiguous", "Provide a mounted Secret reference or a credential, not both", status_code=422)
+    # OPT424-022: refuse (422) rather than silently drop a plaintext credential in production.
     if settings is not None and settings.app_env == "production" and payload.credential:
         raise AppError(
             "plaintext_data_source_credential_forbidden",
@@ -328,6 +349,7 @@ def _validate_data_source_payload(payload: DataSourceConnectionPayload, *, setti
         validate_runtime_secret_mount(settings, payload.credential_secret_ref)
     if payload.schedule_mode == "cron" and not _valid_five_field_cron(payload.cron_expression or ""):
         raise AppError("data_source_cron_invalid", "Data source schedule must be a five-field cron expression", status_code=422)
+    # A connection test of an HTTP/API source may omit the file name; creation always needs one.
     if isinstance(payload, DataSourceConnectionTestPayload) and payload.service_type == "HTTP_API" and not payload.file_name:
         return
     try:
@@ -347,6 +369,8 @@ def _validate_http_source_payload(payload: DataSourceConnectionPayload) -> None:
         raise AppError("http_source_url_invalid", "HTTP/API source URL is invalid", status_code=422)
     if payload.auth_mode == "api_key_header" and not payload.api_key_header_name:
         raise AppError("http_source_header_required", "HTTP/API source API key header name is required", status_code=422)
+    # Extra headers are stored and returned in plain connection metadata, so credential-like names are refused
+    # (credentials go through the credential or Secret reference) and CR/LF is refused against header injection.
     for header_name in payload.headers:
         lowered = header_name.lower().replace("_", "-")
         if lowered in {"authorization", "cookie", "set-cookie"} or any(part in lowered for part in ("api-key", "token", "secret", "password", "credential")) or not re.match(r"^[A-Za-z0-9_-]+$", header_name):
@@ -393,6 +417,7 @@ def _source_identity(payload: DataSourceConnectionPayload, remote_uri: str, docu
 
 
 def _safe_payload_summary(payload: DataSourceConnectionPayload) -> dict[str, object]:
+    """Audit summary: only shape and flags, never the host, bucket, URL, header values or credentials."""
     return {
         "service_type": payload.service_type,
         "host_configured": bool(payload.host),
@@ -411,6 +436,8 @@ def _safe_payload_summary(payload: DataSourceConnectionPayload) -> dict[str, obj
 
 
 def _credential_plaintext(payload: DataSourceConnectionPayload) -> str | None:
+    """S3 credentials are stored as compact sorted JSON: either the JSON object given, or the username as
+    access key with the credential as secret key. Other services store the credential as given."""
     if not payload.credential:
         return None
     if payload.service_type != "S3":

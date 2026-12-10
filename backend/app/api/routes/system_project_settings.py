@@ -85,12 +85,14 @@ class ProjectSettingsBatch(BaseModel):
     llm_model_id: UUID | None = None
     embedding_model_id: UUID | None = None
     ocr_model_id: UUID | None = None
+    # The Tagging model, set together with the other models.
     tagging_model_id: UUID | None = None  # CHG-510 TAGM510-002
     # CHG-510 PMOD510-005 (D510-16): optional record that the administrator confirmed the listed impacts.
     impact_acknowledged: bool | None = None
     acknowledged_impacts: list[Annotated[str, StringConstraints(min_length=1, max_length=80)]] = Field(default_factory=list, max_length=20)
     user_id: UUID | None = None
     role: str | None = None
+    # The member's role template; a role alone maps to its built-in template.
     role_template_id: UUID | None = None  # CHG-514 D514-08
     rerank_enabled: bool | None = None
 
@@ -187,6 +189,7 @@ def _apply(session: Session, payload: ProjectSettingsBatch, project_id: UUID, *,
         raise AppError("project_not_found", "Project was not found", status_code=404)
     if project.status != "active":
         raise AppError("project_archived", "Archived projects cannot be changed", status_code=409)
+    # No change while the project's vectors are rebuilt.
     require_project_not_rebuilding(session, project.id)  # CHG-511 REEMB511-004
     if payload.action == "set_models":
         return _set_models(session, project, payload, actor=actor, request_id=request_id)

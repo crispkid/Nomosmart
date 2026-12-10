@@ -19,6 +19,7 @@ from app.db.models import Chunk, ChunkReference, Document, DocumentVersion
 OWNER = "chunk-references-v1"
 
 
+# SUPERSEDES edges are synchronized like REFERENCES.
 RELATION_LABELS = {"references": "REFERENCES", "supersedes": "SUPERSEDES"}  # CHG-446 SUPER446-004
 
 

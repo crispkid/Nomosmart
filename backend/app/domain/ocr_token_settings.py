@@ -1,4 +1,12 @@
-"""Versioned OCR output budgets; legacy page snapshots remain readable."""
+"""Versioned OCR output budgets; legacy page snapshots remain readable.
+
+Two policies live here. `output-v1` (OCRTokenSettings: per-page and per-document output tokens) belongs to the
+retired page-image OCR path; its snapshots are only read back to show older runs (documents route). The current
+`output-document-v2` (NativeOCRTokenSettings: per-request and per-document output tokens) is loaded from
+system_parameters when a native PDF OCR job is created (document_imports), frozen into the version's OCR snapshot,
+and re-validated from it by ocr_native. Each snapshot carries a content hash, so a tampered or mixed snapshot is
+rejected. system routes and system_parameter_store use these types to show and update the settings.
+"""
 from dataclasses import dataclass
 from hashlib import sha256
 import json
@@ -44,6 +52,7 @@ class OCRTokenSettings:
 
 
 def from_snapshot(snapshot):
+    """Read an `output-v1` snapshot: None if it has no budget keys at all, an error if it has only some of them."""
     if not any(key in snapshot for key in SNAPSHOT_KEYS):
         return None  # Existing paid/historical work retains its original policy.
     if (not all(key in snapshot for key in SNAPSHOT_KEYS)
@@ -72,6 +81,7 @@ def load_settings(session):
     return from_rows(rows)
 
 
+# Native PDF OCR (output-document-v2): the per-page key is replaced by a per-request key; the document budget is shared.
 REQUEST_KEY = "ocr_request_max_output_tokens"
 NATIVE_KEYS = (REQUEST_KEY, DOCUMENT_KEY)
 NATIVE_POLICY = "output-document-v2"
@@ -100,12 +110,15 @@ class NativeOCRTokenSettings:
                 "ocr_token_settings_hash": self.content_hash}
 
     def request_limit(self, remaining):
+        """Smaller of the request setting and the remaining document budget; ocr_native also caps it at the
+        model's max_output_tokens (REL426-020)."""
         if type(remaining) is not int or remaining <= 0:
             raise AppError("ocr_document_output_budget_exhausted", "OCR document output budget is exhausted", status_code=422)
         return min(self.request, remaining)
 
 
 def native_from_snapshot(snapshot):
+    """Unlike from_snapshot there is no legacy case: a native OCR snapshot without the v2 keys is invalid."""
     if (not all(key in snapshot for key in NATIVE_SNAPSHOT_KEYS)
             or snapshot["ocr_token_budget_basis"] != "output"
             or snapshot["ocr_token_budget_policy"] != NATIVE_POLICY):
@@ -127,6 +140,7 @@ def native_from_rows(rows, *, defaults=False):
 
 
 def legacy_page_from_rows(rows, *, defaults=False):
+    """Value of the retired per-page setting; the system settings route still shows it but refuses changes."""
     row = next((row for row in rows if row.key == PAGE_KEY), None)
     value = getattr(row, "default_value" if defaults else "value", None)
     if (row is None or row.value_type != "integer" or row.unit != "output_tokens"

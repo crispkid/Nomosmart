@@ -1,5 +1,12 @@
 "use client";
 
+/**
+ * Read-only source evidence for an approval task: the document (reading view or raw canonical
+ * Markdown) beside the list of Chunks, with two-way selection between them.
+ * Used only by app/(workspace)/approve/[approvalTaskId]/page.tsx, which passes the version's
+ * knowledge detail data: markdown_text, markdown_artifact_reason_code, original_file,
+ * document_tags and Chunks with resolved source mappings. Both views render `markdownText`.
+ */
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Code2, FileText } from "lucide-react";
@@ -45,6 +52,8 @@ function chunkTypeClass(type: EvidenceChunk["type"]) {
   return type === "text" ? "" : ` chunk-type-${type}`;
 }
 
+// Rule-sourced tags are hidden, as in Knowledge Detail (visibleTagDetails); plain tag strings
+// from older data are shown with source "legacy".
 function visibleTags(chunk: EvidenceChunk): EvidenceTag[] {
   if (chunk.tagDetails?.length) return chunk.tagDetails.filter((tag) => tag.source !== "rule");
   return chunk.tags.map((tag, index) => ({
@@ -73,6 +82,7 @@ export function ApprovalEvidenceViewer({
   markdownArtifactReasonCode?: string | null;
   documentTags?: KnowledgeTagResponse[];
 }) {
+  // `documentLayout` and `sourceText` are accepted from the page but not read here.
   const { t, format, locale } = useI18n();
   const [view, setView] = useState<"original" | "markdown">("original");
   const [selectedChunkIds, setSelectedChunkIds] = useState<string[]>([]);
@@ -81,17 +91,24 @@ export function ApprovalEvidenceViewer({
   const [sourceLocationError, setSourceLocationError] = useState(false);
   const articleViewerRef = useRef<HTMLDivElement>(null);
   const chunkListRef = useRef<HTMLDivElement>(null);
+  // Set when the selection came from a click in the source itself: the source is already in view,
+  // so only the Chunk list scrolls. Consumed by the next run of the source-scroll effect.
   const skipNextSourceScrollRef = useRef(false);
+  // Chunks without mappings stay selectable but cannot be located (the scroll effect shows the error).
   const displayChunks = useMemo(() => chunks.map((chunk, index) => ({ ...chunk, sourceAnchor: chunk.sourceAnchor || `approval-live-chunk-${index}`, sourceMappings: chunk.sourceMappings ?? [] })), [chunks]);
   const selectedChunks = useMemo(() => displayChunks.filter((chunk) => selectedChunkIds.includes(chunk.id)), [displayChunks, selectedChunkIds]);
   const selectedSourceGroups = useMemo(() => sourceSelectionGroupsForChunks(displayChunks, selectedChunkIds), [displayChunks, selectedChunkIds]);
   const rememberSourcePosition = useSourceViewPosition(articleViewerRef, view, markdownText, selectedChunkIds.length);
   function changeView(next: "original" | "markdown") {
     if (next === view) return;
+    // Must run before the view switches: it reads the reading position from the current DOM
+    // (only when nothing is selected; otherwise the selection scroll takes over).
     rememberSourcePosition();
     setView(next);
   }
 
+  // Scrolls the source pane to the first selected Chunk after the view has rendered (next frame);
+  // also re-runs on a view switch. A Chunk that cannot be found in the DOM shows the location error.
   useEffect(() => {
     const firstSelected = selectedChunks[0];
     if (!firstSelected) return;
@@ -110,6 +127,7 @@ export function ApprovalEvidenceViewer({
       }
       const viewerRect = viewer.getBoundingClientRect();
       const targetRect = target.getBoundingClientRect();
+      // Centers the target vertically in the scroll container.
       const top = viewer.scrollTop + targetRect.top - viewerRect.top - (viewer.clientHeight - targetRect.height) / 2;
       setSourceLocationError(false);
       viewer.scrollTo({ behavior: sourceSelectionScrollBehavior(), top: Math.max(0, top) });
@@ -131,6 +149,7 @@ export function ApprovalEvidenceViewer({
     return () => cancelAnimationFrame(animationFrame);
   }, [chunkScrollRequest]);
 
+  // Chunk card click: single selection, clicking the selected card again clears it.
   function selectChunk(chunkId: string) {
     const nextSelection = toggleSingleChunkSelection(selectedChunkIds, chunkId);
     setSelectedChunkIds(nextSelection);
@@ -141,6 +160,7 @@ export function ApprovalEvidenceViewer({
     setSourceScrollSequence((sequence) => sequence + 1);
   }
 
+  // Source click: selects every Chunk overlapping the clicked range and scrolls the list to the first.
   function selectMarkdownChunks(chunkIds: string[]) {
     if (!chunkIds.length) return;
     skipNextSourceScrollRef.current = true;

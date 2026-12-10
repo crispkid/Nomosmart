@@ -171,7 +171,7 @@ export type ChunkReferenceItem = {
   id: string; chunk_id: string; chunk_index: number | null; raw_text: string; start_offset: number | null; end_offset: number | null;
   normalized_name: string; status: "resolved" | "unresolved" | "external"; target_document_id: string | null; target_title: string | null;
   source: "rule" | "manual"; is_deleted: boolean; lock_version: number;
-  /** CHG-446 SUPER446-003 */
+  /** CHG-446 SUPER446-003: the relation kind, a reference or a supersede. */
   relation_type?: "references" | "supersedes";
 };
 export type ChunkReferenceSummary = { total: number; resolved: number; unresolved: number; external: number };
@@ -396,7 +396,7 @@ export type LifecycleImpactResponse = {
   impacted_reference_count: number;
   impacted_active_version_count: number;
   requires_confirmation: boolean;
-  /** CHG-452 REVDEL452-002 */
+  /** CHG-452 REVDEL452-002: pending reviews that block deletion. */
   pending_review_count?: number;
 };
 

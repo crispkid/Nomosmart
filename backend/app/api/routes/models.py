@@ -384,6 +384,7 @@ def _normalized_config(
 ) -> dict[str, object]:
     normalized = dict(config or {})
     _reject_secret_like_config(normalized)
+    # Retry settings must be in range and exist only on Tagging, OCR and Embedding models.
     if (field := validate_retry_config(model_type, normalized)) is not None:  # CHG-529 RLRETRY529-002
         raise AppError("model_config_invalid", "Retry settings must be whole numbers in range, and only Tagging, OCR and Embedding models have them",
                        status_code=422, details={"field": field})
@@ -526,6 +527,7 @@ def _current_model_dependencies(*, session: Session, model: AIModel) -> list[dic
                     Project.llm_model_id == model.id,
                     Project.embedding_model_id == model.id,
                     Project.ocr_model_id == model.id,
+                    # A project's Tagging model is a dependency, as for Chat.
                     Project.tagging_model_id == model.id,  # CHG-510 TAGM510-004
                 ),
             )

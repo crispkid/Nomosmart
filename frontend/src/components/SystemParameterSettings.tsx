@@ -31,7 +31,7 @@ const fields: Record<Section, { panel: string; title: TranslationKey; fields: Fi
       { key: "ocr_document_max_tokens", label: "ocrDocumentTokenSettingLabel", help: "ocrDocumentTokenSettingHelp", min: 1, max: 2147483647 }
     ] }
   ],
-  // CHG-445 ROUTE445-005
+  // CHG-445 ROUTE445-005: the question answering settings tab.
   question_answering: [
     { panel: "routing", title: "settingsReferenceRouting", fields: [
       { key: "reference_routing_enabled", label: "referenceRoutingEnabledLabel", help: "referenceRoutingEnabledHelp", kind: "boolean" },
@@ -41,12 +41,12 @@ const fields: Record<Section, { panel: string; title: TranslationKey; fields: Fi
       { key: "reference_expansion_enabled", label: "referenceExpansionEnabledLabel", help: "referenceExpansionEnabledHelp", kind: "boolean" },
       { key: "reference_expansion_max_chunks", label: "referenceExpansionMaxChunksLabel", help: "referenceExpansionMaxChunksHelp", min: 0, max: 10, zero: true }
     ] },
-    // CHG-450 SUBQ450-004
+    // CHG-450 SUBQ450-004: sub-question splitting switch and limit.
     { panel: "subquestions", title: "settingsSubquestions", fields: [
       { key: "subquestion_enabled", label: "subquestionEnabledLabel", help: "subquestionEnabledHelp", kind: "boolean" },
       { key: "subquestion_max", label: "subquestionMaxLabel", help: "subquestionMaxHelp", min: 1, max: 5 }
     ] },
-    // CHG-486 TOPKP486-001 / RERANK486-002
+    // CHG-486 TOPKP486-001 / RERANK486-002: retrieval K and P, then the rerank switch, model and minimum score.
     { panel: "retrieval", title: "settingsRetrievalDepth", fields: [
       { key: "retrieval_top_k", label: "retrievalTopKLabel", help: "retrievalTopKHelp", min: 1, max: 20 },
       { key: "retrieval_top_p", label: "retrievalTopPLabel", help: "retrievalTopPHelp", min: 0.1, max: 1, kind: "decimal", step: 0.05 }
@@ -57,7 +57,7 @@ const fields: Record<Section, { panel: string; title: TranslationKey; fields: Fi
       { key: "retrieval_rerank_min_score", label: "rerankMinScoreLabel", help: "rerankMinScoreHelp", min: 0, max: 1, kind: "decimal", step: 0.05 }
     ] }
   ],
-  // CHG-467 REVROUTE467-005
+  // CHG-467 REVROUTE467-005: Project Owners review when no manager is available.
   approvals: [
     { panel: "fallback", title: "settingsApprovalFallback", fields: [
       { key: "approval_owner_fallback_enabled", label: "approvalOwnerFallbackLabel", help: "approvalOwnerFallbackHelp", kind: "boolean" }
@@ -85,7 +85,7 @@ export default function SystemParameterSettings({ section, onDirtyChange }: {
   const restoredDraft = useRef<Partial<Record<Key, string>> | null>(null);
   const { guard, state, blocked } = useOperationGuard(`system.parameters:${currentUser?.user_id}:${section}`, operationGuards);
   const dirty = keys.some(key => draft[key] !== baseline[key]);
-  const editable = can("System", settingsSectionAreas[section], "edit"); // CHG-513 SYSPERM513-002
+  const editable = can("System", settingsSectionAreas[section], "edit"); // CHG-513 SYSPERM513-002: edit follows the permission of this section's own area.
   useEffect(() => { onDirtyChange(dirty); return () => onDirtyChange(false); }, [dirty, onDirtyChange]);
   // OPT424-035: the editor is keyed by section; it reloads only on an explicit reload. Earlier values
   // stay visible while reloading or after a failed reload.

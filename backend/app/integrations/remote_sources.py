@@ -1,3 +1,10 @@
+"""HTTP/API data source client with SSRF protection.
+
+Used by `domain.data_sync` (fetch a remote file) and `domain.connection_probes` (test a connection). Every request
+resolves the host once, rejects internal addresses unless the host or network is explicitly allowed in settings
+(`http_source_allowed_hostnames` / `http_source_allowed_networks`), then connects to the pinned IP while sending the
+original Host header and TLS SNI. Redirects, environment proxies and oversized bodies are refused.
+"""
 from __future__ import annotations
 
 import ipaddress
@@ -25,6 +32,8 @@ class HTTPRemoteSourceClient:
         pinned_url, host_header, sni_hostname = _pinned_http_target(url, allowed_hosts=allowed_hosts, allowed_networks=allowed_networks)
         request_headers = {**(headers or {}), "host": host_header}
         try:
+            # trust_env=False: an environment proxy would resolve the name itself and bypass the pinned address.
+            # follow_redirects=False: a redirect target has not been checked.
             with httpx.Client(verify=verify_tls, timeout=timeout_seconds, follow_redirects=False, trust_env=False) as client:
                 with client.stream("GET", pinned_url, headers=request_headers, extensions={"sni_hostname": sni_hostname}) as response:
                     if 300 <= response.status_code < 400:
@@ -39,6 +48,7 @@ class HTTPRemoteSourceClient:
                     content_length = int(length_header) if length_header and length_header.isdigit() else None
                     if max_bytes is not None and content_length is not None and content_length > max_bytes:
                         raise AppError("sync_file_too_large", "HTTP/API source exceeds the configured size limit", status_code=413)
+                    # Content-Length can be absent or wrong, so the limit is also enforced while streaming.
                     body = bytearray()
                     chunk_size = min(65536, max_bytes + 1) if max_bytes is not None else 65536
                     for chunk in response.iter_bytes(chunk_size=max(1, chunk_size)):
@@ -66,6 +76,7 @@ class HTTPRemoteSourceClient:
         try:
             with httpx.Client(verify=verify_tls, timeout=timeout_seconds, follow_redirects=False, trust_env=False) as client:
                 response = client.head(pinned_url, headers=request_headers, extensions={"sni_hostname": sni_hostname})
+                # Servers without HEAD support: fall back to a one-byte ranged GET instead of downloading the body.
                 if response.status_code in {405, 501}:
                     request_headers["range"] = "bytes=0-0"
                     with client.stream("GET", pinned_url, headers=request_headers, extensions={"sni_hostname": sni_hostname}) as streamed:
@@ -87,6 +98,12 @@ def _guard_http_url(url: str, *, allowed_hosts: frozenset[str] = frozenset(), al
 
 
 def _pinned_http_target(url: str, *, allowed_hosts: frozenset[str] = frozenset(), allowed_networks: tuple = ()) -> tuple[str, str, str]:
+    """Validate `url` and return (URL with the resolved IP, Host header, SNI hostname).
+
+    Connecting to the IP that was checked prevents DNS rebinding between the check and the connection.
+    The host is refused if any resolved address is internal, not only the pinned first one, so DNS answers that
+    mix public and internal addresses are refused too.
+    """
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
         raise AppError("http_source_url_invalid", "HTTP/API source URL is invalid", status_code=422)

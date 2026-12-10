@@ -1,3 +1,11 @@
+"""Integration clients: the API keys external systems use for the public API, with their project scopes.
+
+System administration only: `require_system_permission(SYSTEM_API_KEYS, ...)` with view to read, create to
+create, edit to change, rotate, activate or deactivate, and delete to revoke. Keys come from
+`domain.integration_api_keys`; only the hash and prefix are stored and the plaintext key is returned once, on
+create and rotate. Revoking is terminal and DELETE also only revokes, so the record and usage log stay.
+Writes lock the row and check `lock_version` (409 `stale_lock_version` on a concurrent change).
+"""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -46,11 +54,13 @@ def list_integration_clients(
     session: Session = Depends(get_db),
 ) -> IntegrationClientPage:
     require_system_permission(context.grants, SYSTEM_API_KEYS, PermissionAction.VIEW)
+    # The cursor carries a hash of the filters; reusing it with other filters is refused (cursor_filter_conflict).
     filters = {"status": status, "project_id": str(project_id) if project_id else None, "name": name, "expiry": expiry}
     filter_hash = cursor_filter_hash(filters)
     statement = select(IntegrationClient)
     if project_id is not None:
         statement = statement.join(IntegrationClientProjectScope).where(IntegrationClientProjectScope.project_id == project_id)
+    # `status` matches the stored status; expiry is a separate filter (effective_status is computed per read).
     if status:
         statement = statement.where(IntegrationClient.status == status)
     if name and name.strip():
@@ -150,6 +160,7 @@ def update_integration_client(
     _assert_lock(client, payload.lock_version)
     if client.status == "revoked":
         raise AppError("integration_client_revoked", "Revoked API keys cannot be edited", status_code=409)
+    # model_fields_set tells "field sent as null" (clear it) from "field not sent" (keep it).
     next_valid_from = payload.valid_from if "valid_from" in payload.model_fields_set else client.valid_from
     next_expires_at = payload.expires_at if "expires_at" in payload.model_fields_set else client.expires_at
     _validate_lifecycle(next_valid_from, next_expires_at)
@@ -267,6 +278,7 @@ def delete_integration_client(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> IntegrationClientResponse:
+    # DELETE is a soft delete: it revokes the key and keeps the record (same as POST .../revoke).
     payload = IntegrationClientLifecyclePayload(lock_version=lock_version, reason="delete")
     return _set_client_status(client_id, "revoked", payload, request, context, session, required_action=PermissionAction.DELETE)
 
@@ -317,6 +329,7 @@ def _set_client_status(
         raise AppError("integration_client_revoked", "Revoked API keys cannot be reactivated", status_code=409)
     if client.status == "revoked":
         # CHG-535 PERMAPI535-003: revoking again keeps who revoked it, when and why; nothing changes.
+        # The rollback releases the row lock; no audit row is written.
         session.rollback()
         return _client_response(session, client)
     if status == "active" and client.expires_at is not None and client.expires_at <= now:
@@ -391,6 +404,7 @@ def _client_response(session: Session, client: IntegrationClient, *, project_ids
 
 
 def _effective_status(client: IntegrationClient) -> str:
+    """Status as of now: expiry and valid-from are applied at read time and never written back to `status`."""
     now = datetime.now(UTC)
     if client.status == "revoked":
         return "revoked"
@@ -407,6 +421,7 @@ def _assert_lock(client: IntegrationClient, lock_version: int) -> None:
 
 
 def _validate_project_ids(session: Session, project_ids: list[UUID]) -> list[UUID]:
+    """De-duplicate in request order; a key needs at least one scope and every project must exist and be active."""
     unique_ids = list(dict.fromkeys(project_ids))
     if not unique_ids:
         raise AppError("integration_client_project_scope_required", "At least one project scope is required", status_code=422)
@@ -429,6 +444,7 @@ def _validate_lifecycle(valid_from: datetime | None, expires_at: datetime | None
 
 
 def _rate_limit_config(requests_per_minute: int | None) -> dict[str, int]:
+    """Default 60 requests per minute when none is given (updates call this only when a value is sent)."""
     return {"requests_per_minute": int(requests_per_minute or 60)}
 
 

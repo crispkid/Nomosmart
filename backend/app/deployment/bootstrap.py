@@ -221,6 +221,7 @@ def _database_check(settings: Settings, *, probe: bool = False) -> BootstrapChec
 def _bootstrap_evidence_check(settings: Settings) -> BootstrapCheck:
     release_id = _release_id(settings)
     try:
+        # Reuses the per-process probe pool instead of a new engine.
         with probe_engine(settings).connect() as connection:  # CHG-535 PROBE535-001
             row = connection.execute(
                 text(

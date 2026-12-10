@@ -1,3 +1,11 @@
+"""Change events and notifications for cross-project document references.
+
+When a source document is updated, deactivated, reactivated or deleted (document routes and `data_sync`),
+`create_source_reference_events` records one DocumentReferenceEvent per active linked reference and notifies the
+target project's owners, owner/editor members and the target document's creator. Detached references get nothing.
+Target projects are never changed automatically; the notification only invites a review or sync. Rows are added
+to the caller's session; the caller commits.
+"""
 from __future__ import annotations
 
 from datetime import UTC, datetime

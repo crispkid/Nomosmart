@@ -1,3 +1,12 @@
+"""Cross-project document references and copies (`DocumentReference`), their source picker and change events.
+
+A "reference" links a target-project document to one source document version; a "copy" is an independent
+document. Both create a target document and version whose text is the source version's canonical Markdown.
+Reads need Knowledge Projects view and the project in scope (`get_scoped_project`); writes also need the target
+project's "references" operation (`_require_target_reference_write`); sources must be in the caller's scope.
+Copy work is in `domain.reference_copy`; names in `domain.document_names`. Not the textual chunk references
+of routes/chunk_references.py.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -53,6 +62,7 @@ def list_project_document_references(project_id: UUID, context: IdentityContext 
 @router.get("/projects/{project_id}/reference-sources", response_model=list[ReferenceSourceProjectResponse])
 def list_project_reference_sources(project_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> list[ReferenceSourceProjectResponse]:
     target_project = _get_scoped_project(session, project_id, context)
+    # REF-004: the caller's own project scope decides which sources are listed; there is no global reference grant.
     visible_project_ids = set(context.visible_project_ids)
     projects = list(session.scalars(select(Project).where(Project.id.in_(visible_project_ids), Project.id != target_project.id, Project.status == "active").order_by(Project.name)))
     # CHG-524 QBATCH524-004: documents, versions, owners and existing references in one query each.
@@ -61,6 +71,7 @@ def list_project_reference_sources(project_id: UUID, context: IdentityContext = 
         for document in session.scalars(select(Document).where(Document.project_id.in_([project.id for project in projects]), Document.is_deleted.is_(False)).order_by(Document.title)):
             documents_by_project.setdefault(document.project_id, []).append(document)
     versions_by_document = _eligible_source_versions_by_document(session, [document.id for documents in documents_by_project.values() for document in documents])
+    # Only documents with an active or inactive version can be referenced, so the others are not listed.
     listed = [document for documents in documents_by_project.values() for document in documents if versions_by_document.get(document.id)]
     owners = _rows_by_id(session, User, {document.created_by for document in listed if document.created_by})
     duplicates = {(reference.source_project_id, reference.source_document_id): reference for reference in session.scalars(
@@ -150,6 +161,8 @@ def import_project_document_references(
     if payload.mode == "reference" and len(payload.items) != 1:
         raise AppError("reference_mode_single_document", "Reference mode accepts exactly one source document", status_code=422)
     results: list[DocumentReferenceImportResult] = []
+    # Each item commits on its own; a failed item is rolled back and reported, the others are kept.
+    # A duplicate-title error carries its details so the client can ask for another name for that copy.
     for item in payload.items:
         try:
             source_document, source_project, source_version = _source_triplet(session, item.source_document_id, item.source_version_id, context)
@@ -185,6 +198,8 @@ def import_project_document_references(
 def detach_document_reference(reference_id: UUID, request: Request, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> DocumentReference:
     reference = _scoped_reference(session, reference_id, context)
     _require_target_reference_write(session, reference.target_project_id, context)
+    # Detaching keeps the target document and its versions; it only stops tracking the source and closes
+    # the reference's open events and notifications.
     now = datetime.now(UTC)
     reference.status = "detached"
     reference.reference_mode = "detached"
@@ -203,6 +218,7 @@ def detach_document_reference(reference_id: UUID, request: Request, context: Ide
 def request_document_reference_sync(reference_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> DocumentReferenceEvent:
     reference = _scoped_reference(session, reference_id, context)
     _require_target_reference_write(session, reference.target_project_id, context)
+    # Only records a sync request event; the target gets a new version only through the update endpoint.
     latest_active = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == reference.source_document_id, DocumentVersion.status == "active").order_by(desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision), desc(DocumentVersion.created_at)).limit(1))
     event = DocumentReferenceEvent(
         id=uuid4(),
@@ -235,6 +251,7 @@ def update_document_reference_version(
     source_document, source_project, source_version = _source_triplet(session, reference.source_document_id, payload.source_version_id, context)
     if source_version.document_id != reference.source_document_id:
         raise AppError("reference_source_mismatch", "Selected source version does not belong to the referenced document", status_code=422)
+    # Same source version: answer with the current target state instead of starting another extraction.
     if source_version.id == reference.source_version_id:
         target_document = session.get(Document, reference.target_document_id)
         target_version = _latest_target_version(session, reference.target_document_id)
@@ -306,6 +323,7 @@ def impacted_reference_projects(source_document_id: UUID, context: IdentityConte
     if source_document is None:
         raise AppError("source_document_not_found", "Source document was not found", status_code=404)
     _get_scoped_project(session, source_document.project_id, context)
+    # Scope is checked on the source project only; the counts include target projects the caller cannot see.
     rows = session.execute(
         select(DocumentReference.target_project_id, func.count())
         .where(DocumentReference.source_document_id == source_document.id, DocumentReference.status == "active")
@@ -347,6 +365,12 @@ def _create_reference_document(
     title: str | None = None,
     visible_project_ids: set[UUID] | None = None,
 ) -> tuple[Document, DocumentVersion, PipelineRun | None, DocumentReference | None]:
+    """Create the target document and its first version; only "reference" mode also creates the link row.
+
+    A reference always keeps the source title and is exempt from the title-uniqueness check (CHG-442 G2-A);
+    a copy is an independent document, so its (optionally new) title must be available.
+    """
+    # One reference per (target project, source project, source document); a unique constraint backs this (D524-03).
     if mode == "reference" and _duplicate_reference(session, target_project.id, source_project.id, source_document.id) is not None:
         raise AppError("document_reference_duplicate", "Document reference already exists in target project", status_code=409)
     source_type = "project_reference" if mode == "reference" else "project_copy"
@@ -416,9 +440,14 @@ def _create_next_reference_version(
     settings,
     mode: str = "reference",
 ) -> tuple[DocumentVersion, PipelineRun | None]:
+    """Queue a new target version built from the source version's canonical Markdown (direct text, no OCR).
+
+    "copy" mode also copies the source chunks and tags into the target and marks those pipeline steps done.
+    """
     if source_version.status != "active" and not old_version_confirmed:
         raise AppError("old_version_confirmation_required", "Selected source version is not active and requires confirmation", status_code=422)
     latest = _latest_target_version(session, target_document.id)
+    # A version still in progress (extraction, confirmation or review) blocks a second one; updates never overlap.
     working = session.scalar(
         select(DocumentVersion.id)
         .where(
@@ -496,6 +525,8 @@ def _create_next_reference_version(
 
 
 def _source_triplet(session: Session, source_document_id: UUID, source_version_id: UUID | None, context: IdentityContext) -> tuple[Document, Project, DocumentVersion]:
+    """Resolve and authorize the source: it must be in the caller's scope, in an active project, and the version
+    (default: latest active, else latest) must belong to that document and be active or inactive."""
     source_document = session.get(Document, source_document_id)
     if source_document is None or source_document.is_deleted:
         raise AppError("source_document_not_found", "Source document was not found", status_code=404)
@@ -617,7 +648,8 @@ def _next_document_code(session: Session, project_id: UUID) -> str:
 
 def _require_target_reference_write(session: Session, target_project_id: UUID, context: IdentityContext) -> None:
     _get_scoped_project(session, target_project_id, context)
-    # CHG-514: the target project's role template must allow cross-project references.
+    # CHG-514: the target project's role template must allow cross-project references. The 403 code still
+    # names Owner/Editor because existing endpoints keep their error codes (D514-05).
     if has_project_operation(session, target_project_id, context.user_id, "references"):
         return
     raise AppError("project_reference_role_required", "Owner or Editor role on the target project is required for this operation", status_code=403)

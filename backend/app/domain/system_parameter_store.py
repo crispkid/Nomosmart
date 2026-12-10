@@ -19,10 +19,12 @@ SECTIONS = {
     # CHG-445 ROUTE445-004: reference routing and reference expansion for published-scope answers.
     "question_answering": ("reference_routing_enabled", "reference_routing_max_documents",
                            "reference_expansion_enabled", "reference_expansion_max_chunks",
+                           # Sub-question splitting switch and limit.
                            "subquestion_enabled", "subquestion_max",  # CHG-450 SUBQ450-004
-                           # CHG-486 TOPKP486-001 / RERANK486-002
+                           # CHG-486 TOPKP486-001 / RERANK486-002: retrieval K, P and minimum score; rerank switch and model.
                            "retrieval_top_k", "retrieval_top_p", "retrieval_rerank_min_score",
                            "retrieval_rerank_enabled", "retrieval_rerank_model_id"),
+    # Project Owners review when no manager is available.
     "approvals": ("approval_owner_fallback_enabled",),  # CHG-467 REVROUTE467-005
 }
 BOOLEAN_KEYS = ("reference_routing_enabled", "reference_expansion_enabled", "subquestion_enabled", "approval_owner_fallback_enabled",
@@ -56,6 +58,7 @@ def validate(values, *, deployment_limit=None):
         if model_id is not None and not _is_uuid(model_id):
             errors["retrieval_rerank_model_id"] = "model_id_invalid"
         elif values.get("retrieval_rerank_enabled") is True and model_id is None:
+            # The switch cannot be turned on without a rerank model.
             errors["retrieval_rerank_model_id"] = "rerank_model_required"  # RERANK486-002
     key = "session_expired_form_draft_ttl_minutes"
     if key in values and (type(values[key]) is not int or values[key] != 0 and not 5 <= values[key] <= 120):

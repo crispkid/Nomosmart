@@ -1,3 +1,10 @@
+"""Queued Neo4j synchronization of a published document version's graph.
+
+`enqueue_graph_sync` (called from review publication and the compatibility routes) records a GraphSyncJob plus an
+outbox event carrying the graph binding of the source at request time. The worker dispatches the event to
+`execute_graph_sync_job`, which claims the job with a token and lease, runs `graph_reconciliation.synchronize_graph`
+against that binding, and records completion or failure with audit and owner notifications.
+"""
 from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
@@ -30,6 +37,8 @@ def enqueue_graph_sync(
     parent_job_id: UUID | None = None,
 ) -> GraphSyncJob:
     now = datetime.now(UTC)
+    # Locks the scope and fails early unless the version is published; the binding stored in the outbox payload
+    # lets the worker refuse to sync if the source changed after this request.
     projection = locked_projection(session, project_id, document_id, document_version_id)
     project = session.get(Project, project_id)
     project_generation = project.work_generation if project is not None else 0
@@ -66,6 +75,12 @@ def enqueue_graph_sync(
 
 
 def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID) -> None:
+    """Claim, run and settle one graph sync job; safe to call again for a duplicate or redelivered task.
+
+    Rows are always locked project first, then job, to keep one lock order (no deadlock between attempts). The claim is
+    committed before the (slow) Neo4j work, and every later write re-locks the job and checks the claim token, so
+    a worker whose lease expired and was taken over cannot overwrite the newer attempt's result.
+    """
     now = datetime.now(UTC)
     job = session.get(GraphSyncJob, job_id)
     if job is None:
@@ -76,6 +91,7 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
     if job is None or job.status == "completed":
         return
     if job.status == "running" and job.lease_expires_at is not None and job.lease_expires_at > now:
+        # Another worker holds a live lease; an expired lease falls through and is reclaimed.
         return
     if job.status not in {"queued", "running"}:
         return
@@ -97,6 +113,7 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
     job.error_message = None
     session.commit()
 
+    # Re-lock after the claim commit: the project may have been archived or moved to a new work generation since.
     project = session.scalar(select(Project).where(Project.id == project_id).with_for_update().execution_options(populate_existing=True))
     job = session.scalar(select(GraphSyncJob).where(GraphSyncJob.id == job_id).with_for_update().execution_options(populate_existing=True))
     if job is None or job.claim_token != claim_token:
@@ -130,6 +147,7 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
     try:
         if document is None or version is None or not chunks:
             raise AppError("graph_sync_resource_not_ready", _SAFE_FAILURE_MESSAGE, status_code=409)
+        # The binding captured at enqueue time; synchronize_graph fails with graph_source_changed if it differs now.
         event = session.scalar(select(OutboxEvent).where(OutboxEvent.topic == GRAPH_SYNC_TOPIC,
             OutboxEvent.aggregate_id == job.id).order_by(OutboxEvent.created_at.desc()))
         binding = (event.payload or {}).get("graph_binding") if event is not None else None
@@ -147,6 +165,7 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
             return
         failed.status = "failed"
         failed.error_code = error_code(exc, "graph_sync_failed")
+        # Fixed text: exception details stay out of the stored job.
         failed.error_message = _SAFE_FAILURE_MESSAGE
         failed.completed_at = datetime.now(UTC)
         failed.claim_token = None

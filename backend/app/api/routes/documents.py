@@ -2108,6 +2108,7 @@ def _llm_tags(
     """Ask the Tagging model. Returns the result and the success usage record for the caller to add once it holds its locks
     (CHG-527 D527-04: adding it earlier would take row locks in another order than graph synchronization)."""
     from app.domain.extraction_pipeline import resolve_tagging_model
+    # The project's Tagging model, else the system default; fails closed without one.
     model = resolve_tagging_model(session, project)  # CHG-510 TAGM510-003
     prompt = resolve_system_prompt(session, model=model, model_type="Tagging", project_id=project.id)
     if end_transaction:

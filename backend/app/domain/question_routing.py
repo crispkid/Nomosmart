@@ -46,6 +46,7 @@ class RoutingDecision:
     document_ids: list[UUID] = field(default_factory=list)
     status: str = "skipped"
     other_names: list[str] = field(default_factory=list)  # CHG-446: named documents not in the system
+    # Standalone sub-questions, each searched separately.
     sub_questions: list[str] = field(default_factory=list)  # CHG-450 SUBQ450-001
 
 
