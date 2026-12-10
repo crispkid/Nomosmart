@@ -36,7 +36,7 @@ anyio = { path = "vendor/anyio/4.14.2+nomosmart.2/anyio-4.14.2+nomosmart.2-py3-n
 python-multipart = { path = "vendor/python-multipart/0.0.32+nomosmart.1/python_multipart-0.0.32+nomosmart.1-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
-addopts = "-q --cov=app --cov-report=term-missing --cov-report=json:coverage.json"
+addopts = "-q -rs --cov=app --cov-report=term-missing --cov-report=json:coverage.json"
 testpaths = ["tests"]
 
 [tool.coverage.run]
