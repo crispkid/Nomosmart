@@ -19,6 +19,17 @@ from app.security.auth_configuration import current_setting
 SESSION_COOKIE = "__Host-nomosmart_session"
 FLOW_COOKIE = "__Host-nomosmart_auth_flow"
 
+# CHG-567 ACCTEND567-001/002: why a session was revoked (auth_sessions.revoke_reason, V076). A session revoked
+# because its account was disabled answers user_disabled while the account stays unavailable.
+REVOKE_LOGOUT = "logout"
+REVOKE_USER_DISABLED = "user_disabled"
+REVOKE_DIRECTORY_DISABLED = "directory_disabled"
+REVOKE_EMERGENCY_DISABLED = "emergency_disabled"
+REVOKE_EMERGENCY_REISSUED = "emergency_reissued"
+REVOKE_AUTH_SETTINGS_CHANGED = "auth_settings_changed"
+REVOKE_AUTH_SETTINGS_RESTORED = "auth_settings_restored"
+ACCOUNT_REVOKE_REASONS = frozenset({REVOKE_USER_DISABLED, REVOKE_DIRECTORY_DISABLED, REVOKE_EMERGENCY_DISABLED})
+
 
 def digest(value: str) -> str:
     return sha256(value.encode()).hexdigest()
@@ -66,17 +77,24 @@ def validate_session_secret(settings, session: Session, raw: str, *, lock: bool 
     return validate_session_row(settings, session, row)
 
 
+def account_unavailable(user: User | None) -> bool:
+    return user is None or not user.is_active or user.locally_disabled or not user.directory_enabled
+
+
 def validate_session_row(settings, session: Session, row: AuthSession | None) -> AuthSession:
     """Apply the same session state checks after a trusted ID or secret lookup."""
     now = datetime.now(UTC)
+    # ACCTEND567-002: report the account state only while the account is still unavailable; a re-enabled
+    # person's old session stays ended and answers session_expired like any other revoked session.
+    if row is not None and row.revoked_at and row.revoke_reason in ACCOUNT_REVOKE_REASONS and account_unavailable(session.get(User, row.user_id)):
+        raise AppError("user_disabled", "User account is unavailable", status_code=403)
     if row is None or row.revoked_at or now >= session_expiration(row, settings.auth_session_idle_seconds):
         raise AppError("session_expired", "Sign-in has expired", status_code=401)
     current = current_setting(session)
     # Scheduling-only revisions do not change the authenticated security contract.
     if row.config_revision != (current.session_revision or current.revision):
         raise AppError("session_revoked", "Sign-in has been revoked", status_code=401)
-    user = session.get(User, row.user_id)
-    if user is None or not user.is_active or user.locally_disabled or not user.directory_enabled:
+    if account_unavailable(session.get(User, row.user_id)):
         raise AppError("user_disabled", "User account is unavailable", status_code=403)
     if row.login_method == "emergency":
         emergency = session.get(AuthEmergencyAccess, row.user_id)
@@ -93,7 +111,7 @@ def issue_session(request: Request, response: Response, session: Session, user: 
     if expected_setting_id is not None and current.id != expected_setting_id:
         raise AppError("session_revoked", "Authentication configuration has changed", status_code=401)
     user = session.scalar(select(User).where(User.id == user.id).with_for_update().execution_options(populate_existing=True))
-    if user is None or not user.is_active or user.locally_disabled or not user.directory_enabled:
+    if account_unavailable(user):
         raise AppError("user_disabled", "User account is unavailable", status_code=403)
     row = AuthSession(id=uuid4(), secret_digest=digest(raw), csrf_digest=digest(csrf_token(raw)), user_id=user.id, login_method=method, config_revision=current.session_revision or current.revision, authenticated_at=now, last_activity_at=now, emergency_expires_at=emergency_expires_at)
     session.add(row)
@@ -105,7 +123,8 @@ def issue_session(request: Request, response: Response, session: Session, user: 
 
 def revoke_session(session: Session, row: AuthSession) -> None:
     now = datetime.now(UTC)
-    row.revoked_at = now
+    if row.revoked_at is None:  # CHG-567: logging out an already-ended session keeps when and why it ended
+        row.revoked_at, row.revoke_reason = now, REVOKE_LOGOUT
     session.execute(update(IdentityUnlockGrant).where(IdentityUnlockGrant.session_id == str(row.id), IdentityUnlockGrant.revoked_at.is_(None)).values(revoked_at=now))
 
 

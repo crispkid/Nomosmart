@@ -25,6 +25,7 @@ from app.db.models import AuthConnectionSecret, AuthEmergencyAccess, AuthLoginFl
 from app.db.session import get_session_factory
 from app.integrations.ldap_directory import LdapDirectory
 from app.security.auth_configuration import ProtocolConfiguration, configuration, current_setting, read_secret, seal, stage_configuration, store_secret, unseal
+from app.security.session_auth import REVOKE_AUTH_SETTINGS_RESTORED, REVOKE_EMERGENCY_DISABLED, REVOKE_EMERGENCY_REISSUED
 from app.services.audit import add_audit
 from app.services.auth_alerts import emergency_alert
 from app.services.directory_sync import reconcile_directory
@@ -119,7 +120,7 @@ def emergency_enable(session, settings, *, password_file: Path) -> None:
     row.password_verifier = PasswordHasher().hash(password)
     row.activated_at = datetime.now(UTC)
     row.active_until = row.activated_at + timedelta(seconds=settings.auth_emergency_ttl_seconds)
-    session.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).values(revoked_at=row.activated_at))
+    session.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).values(revoked_at=row.activated_at, revoke_reason=REVOKE_EMERGENCY_REISSUED))
     fd = os.open(password_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     with os.fdopen(fd, "w") as handle:
         handle.write(password + "\n")
@@ -136,7 +137,7 @@ def emergency_disable(session) -> int:
         row.password_verifier, row.active_until = None, None
         user = session.get(User, row.user_id)
         user.is_active = False
-        session.execute(update(AuthSession).where(AuthSession.user_id == row.user_id, AuthSession.revoked_at.is_(None)).values(revoked_at=now))
+        session.execute(update(AuthSession).where(AuthSession.user_id == row.user_id, AuthSession.revoked_at.is_(None)).values(revoked_at=now, revoke_reason=REVOKE_EMERGENCY_DISABLED))
         session.execute(update(IdentityUnlockGrant).where(IdentityUnlockGrant.user_id == row.user_id, IdentityUnlockGrant.revoked_at.is_(None)).values(revoked_at=now))
         emergency_alert(session, action="disabled", actor_user_id=row.user_id)
         add_audit(session, actor_user_id=None, action="deployment.emergency.disable", resource_type="user", resource_id=row.user_id, result="success", request_id=None, summary={"credential_removed": True})
@@ -198,7 +199,7 @@ def main() -> int:
                 # One is_current row at a time (partial unique index).
                 session.flush()
                 old.is_current, old.is_last_known_good = True, False
-                session.execute(update(AuthSession).where(AuthSession.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))
+                session.execute(update(AuthSession).where(AuthSession.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC), revoke_reason=REVOKE_AUTH_SETTINGS_RESTORED))
                 session.execute(update(IdentityUnlockGrant).where(IdentityUnlockGrant.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))
                 emergency_alert(session, action="restored")
                 add_audit(session, actor_user_id=None, action="deployment.auth.restore", resource_type="identity_settings", resource_id=old.id, result="success", request_id=None, summary={"revision": old.revision})
