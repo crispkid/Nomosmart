@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.core.errors import AppError
 from app.db.models import AuthSession, ExternalGroup, ExternalGroupRoleMapping, ExternalGroupUser, IdentitySyncRun, User
 from app.integrations.ldap_directory import DirectorySnapshot
+from app.security.session_auth import REVOKE_DIRECTORY_DISABLED
 from app.services.role_memberships import acquire_identity_membership_lock, reconcile_external_role_memberships
 
 
@@ -42,13 +43,13 @@ def reconcile_directory(session: Session, run: IdentitySyncRun, snapshot: Direct
             row.ldap_dn, row.auth_source, row.last_synced_at = person.dn, snapshot.schema_type, now
             if was_active and not row.is_active:
                 run.users_disabled += 1
-                session.execute(update(AuthSession).where(AuthSession.user_id == row.id, AuthSession.revoked_at.is_(None)).values(revoked_at=now))
+                session.execute(update(AuthSession).where(AuthSession.user_id == row.id, AuthSession.revoked_at.is_(None)).values(revoked_at=now, revoke_reason=REVOKE_DIRECTORY_DISABLED))
         for identifier, row in users.items():
             if identifier not in incoming:
                 if row.is_active:
                     run.users_disabled += 1
                 row.directory_enabled, row.is_active, row.last_synced_at = False, False, now
-                session.execute(update(AuthSession).where(AuthSession.user_id == row.id, AuthSession.revoked_at.is_(None)).values(revoked_at=now))
+                session.execute(update(AuthSession).where(AuthSession.user_id == row.id, AuthSession.revoked_at.is_(None)).values(revoked_at=now, revoke_reason=REVOKE_DIRECTORY_DISABLED))
         session.flush()
         by_dn = {row.ldap_dn.casefold(): row for row in users.values() if row.ldap_dn}
         for person in snapshot.people:

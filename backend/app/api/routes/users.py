@@ -12,6 +12,7 @@ from app.db.models import AuthSession, IdentityUnlockGrant, Role, RolePermission
 from app.db.session import get_db
 from app.security.context import IdentityContext, get_identity_context
 from app.security.effective_permissions import user_grants, user_is_system_admin
+from app.security.session_auth import REVOKE_USER_DISABLED
 from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, MENU_MODULE, SYSTEM_IDENTITY, SYSTEM_PEOPLE, SYSTEM_PROJECT_SETTINGS, PermissionAction, grants_within, has_system_permission, require_menu_permission, require_system_permission
 from app.services.audit import add_audit
 
@@ -156,7 +157,7 @@ def update_user_status(
     user.is_active = payload.is_active and user.directory_enabled
     if not user.is_active:
         now = datetime.now(UTC)
-        session.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).values(revoked_at=now))
+        session.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.revoked_at.is_(None)).values(revoked_at=now, revoke_reason=REVOKE_USER_DISABLED))
         session.execute(update(IdentityUnlockGrant).where(IdentityUnlockGrant.user_id == user.id, IdentityUnlockGrant.revoked_at.is_(None)).values(revoked_at=now))
     add_audit(
         session,

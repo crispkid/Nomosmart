@@ -37,6 +37,8 @@ export default function LoginContent({ notice }: { notice: LoginNotice | null })
   const { t } = useI18n();
   const { logout } = useAuth();
   const [failure, setFailure] = useState<LoginFailure | null>(null);
+  // CHG-567: a refusal that repeats the notice already shown (account unavailable) is not printed twice.
+  const shownFailure = failure && !(notice && noticeKeys[notice] === loginFailureKeys[failure]) ? failure : null;
   const [configUnavailable, setConfigUnavailable] = useState(false);
   const [retryingConfig, setRetryingConfig] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -62,7 +64,8 @@ export default function LoginContent({ notice }: { notice: LoginNotice | null })
       const response = await fetch(`${apiBaseUrl()}/auth/${emergency ? "emergency/login" : "login"}`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ username: fields.get("username"), password: fields.get("password") }), cache: "no-store" });
       form.reset();
       if (!response.ok) {
-        const kind = loginFailureFor(response.status);
+        const body = response.status === 403 ? await response.json().catch(() => ({})) as { code?: unknown } : {};
+        const kind = loginFailureFor(response.status, body.code);
         setFailure(kind); setBusy(false);
         // 409: the sign-in mode changed since the page loaded; read it again so the current method shows.
         if (response.status === 409) void configRead.reload();
@@ -113,10 +116,10 @@ export default function LoginContent({ notice }: { notice: LoginNotice | null })
           </div>
           <p>{emergency ? t("protocolEmergencyHelp") : config ? t(config.mode === "ldap" ? "loginDirectoryHelp" : "loginOidcHelp") : t("protocolLoginDescription")}</p>
         </header>
-        {notice || failure || emergency ? <div className="login-feedback">
+        {notice || shownFailure || emergency ? <div className="login-feedback">
           {emergency ? <FeedbackMessage tone="warning" announce={false} title={t("loginEmergencyBadge")}>{t("loginEmergencyNotice")}</FeedbackMessage> : null}
           {notice ? <FeedbackMessage tone={notice === "logged_out" ? "success" : "warning"}>{t(noticeKeys[notice])}</FeedbackMessage> : null}
-          {failure ? <FeedbackMessage tone={failure === "credentials" ? "error" : "warning"}>{t(loginFailureKeys[failure])}</FeedbackMessage> : null}
+          {shownFailure ? <FeedbackMessage tone={shownFailure === "credentials" ? "error" : "warning"}>{t(loginFailureKeys[shownFailure])}</FeedbackMessage> : null}
         </div> : null}
         {passwordForm ? <form key={emergency ? "emergency" : "directory"} className={`login-form${failure === "credentials" ? " has-error" : ""}`} onSubmit={signIn} aria-busy={busy}>
           <div className="login-field">

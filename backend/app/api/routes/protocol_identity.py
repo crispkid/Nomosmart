@@ -44,7 +44,7 @@ from app.security.auth_configuration import ProtocolConfiguration, configuration
 from app.security.context import IdentityContext, get_identity_context, resolve_identity_context
 from app.security.oidc_protocol import metadata, oauth_client, start_flow
 from app.security.permissions import SYSTEM_IDENTITY, PermissionAction, require_system_permission
-from app.security.session_auth import digest, require_session
+from app.security.session_auth import REVOKE_AUTH_SETTINGS_CHANGED, digest, require_session
 from app.services.audit import add_audit
 
 
@@ -368,7 +368,7 @@ def activate_candidate(payload: ActivationRequest, request: Request, context: Id
     candidate.session_revision = candidate.revision if sensitive else previous.session_revision or previous.revision
     evidence.consumed_at = datetime.now(UTC)
     if sensitive:
-        session.execute(update(AuthSession).where(AuthSession.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))
+        session.execute(update(AuthSession).where(AuthSession.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC), revoke_reason=REVOKE_AUTH_SETTINGS_CHANGED))
         session.execute(update(IdentityUnlockGrant).where(IdentityUnlockGrant.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))
     else:
         session.execute(update(IdentityUnlockGrant).where(IdentityUnlockGrant.session_id == context.principal.session_id, IdentityUnlockGrant.revoked_at.is_(None)).values(revoked_at=datetime.now(UTC)))

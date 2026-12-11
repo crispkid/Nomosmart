@@ -27,7 +27,11 @@ class AuthenticationIdentity(UUIDPrimaryKeyMixin, TimestampMixin, Base):
 
 class AuthSession(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "auth_sessions"
-    __table_args__ = (CheckConstraint("login_method IN ('oidc','ldap','emergency')", name="auth_session_login_method"),)
+    __table_args__ = (
+        CheckConstraint("login_method IN ('oidc','ldap','emergency')", name="auth_session_login_method"),
+        # CHG-567 ACCTEND567-001 (V076): why the session was revoked; NULL for active sessions and older rows.
+        CheckConstraint("revoke_reason IS NULL OR revoke_reason IN ('logout','user_disabled','directory_disabled','emergency_disabled','emergency_reissued','auth_settings_changed','auth_settings_restored')", name="auth_session_revoke_reason"),
+    )
     secret_digest: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     csrf_digest: Mapped[str] = mapped_column(String(64), nullable=False)
     user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
@@ -36,6 +40,7 @@ class AuthSession(UUIDPrimaryKeyMixin, Base):
     authenticated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    revoke_reason: Mapped[str | None] = mapped_column(String(32))
     emergency_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     upstream_ciphertext: Mapped[str | None] = mapped_column(Text)
     upstream_key_id: Mapped[str | None] = mapped_column(String(80))

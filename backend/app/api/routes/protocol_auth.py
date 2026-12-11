@@ -81,6 +81,7 @@ def session_state(request: Request, response: Response, session: Session = Depen
     raw = request.cookies.get(SESSION_COOKIE, "")
     row = session.scalar(select(AuthSession).where(AuthSession.secret_digest == digest(raw))) if raw and len(raw) <= 200 else None
     valid = False
+    reason = None
     if row:
         try:
             validate_session_row(request.app.state.settings, session, row)  # CHG-535 AUTHFIX535-003: one session read
@@ -88,9 +89,11 @@ def session_state(request: Request, response: Response, session: Session = Depen
         except AppError as exc:
             if exc.code not in {"session_expired", "session_revoked", "user_disabled"}:
                 raise
+            # CHG-567 ACCTEND567-003: the only reason disclosed is that this session's own account is unavailable.
+            reason = "account_unavailable" if exc.code == "user_disabled" else None
     # No account/profile information is returned here. The token also permits an
     # expired/disabled browser session to execute its own CSRF-protected logout.
-    return {"authenticated": valid, "csrf_token": csrf_token(raw) if row else None, "idle_expires_at": session_expiration(row, request.app.state.settings.auth_session_idle_seconds).isoformat() if row else None, "mode": row.login_method if valid else None}
+    return {"authenticated": valid, "csrf_token": csrf_token(raw) if row else None, "idle_expires_at": session_expiration(row, request.app.state.settings.auth_session_idle_seconds).isoformat() if row else None, "mode": row.login_method if valid else None, "reason": reason}
 
 
 @router.get("/oidc/config")

@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.3",
-  "required_version": "075",
+  "required_version": "076",
   "targets": {
     "SQL": {
-      "file": "V075__lookup_indexes.sql",
-      "checksum": -676671939,
-      "sha256": "9bfe70ff4c5873fd9a8f656daa94c62ce7b1f10d2c8d0e44df8b7620c68d1392"
+      "file": "V076__auth_session_revoke_reason.sql",
+      "checksum": 1639485671,
+      "sha256": "bbaaca39fb3cc7613cf523ecdb5692c662929272b475d7e618a8a8658b38d1c1"
     }
   }
 }

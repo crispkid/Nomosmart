@@ -18,7 +18,7 @@ import { captureSessionDraft, randomDraftNonce } from "@/lib/sessionDrafts";
 import { formatPersonName } from "@/lib/personName";
 import { isProtectedApplicationPage } from "@/lib/applicationRoutes";
 
-type SessionState = { authenticated: boolean; csrf_token: string | null; idle_expires_at: string | null };
+type SessionState = { authenticated: boolean; csrf_token: string | null; idle_expires_at: string | null; reason?: "account_unavailable" | null };
 type DraftPointer = { draftId: string; nonce: string; returnPath: string };
 type AuthValue = {
   /** @deprecated Token installation is retired; callers must sign in through the server. */
@@ -119,7 +119,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setDeadline(state.authenticated ? state.idle_expires_at : null);
       if (!state.authenticated) {
         setCurrentUser(null); setApplicationAccess("checking"); setAuthReady(true); setConnectionFailed(false);
-        if (isProtectedApplicationPage(window.location.pathname)) expire();
+        // CHG-567 ACCTEND567-004: a session ended by disabling the account says so instead of "expired".
+        if (isProtectedApplicationPage(window.location.pathname)) {
+          if (state.reason === "account_unavailable") login("account_unavailable"); else expire();
+        }
         return;
       }
       const response = await apiFetch(`${apiBaseUrl()}/auth/me`);
@@ -135,7 +138,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       if (!closing.current) { setConnectionFailed(true); setAuthError(t("authLoadFailed")); }
     } finally { setChecking(false); }
-  }, [apiFetch, expire, t]);
+  }, [apiFetch, expire, login, t]);
 
   useEffect(() => {
     (window as Window & { __NOMOSMART_AUTH_HYDRATED__?: boolean }).__NOMOSMART_AUTH_HYDRATED__ = true;

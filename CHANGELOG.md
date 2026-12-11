@@ -12,6 +12,8 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+Database migration target: **076** (new migration V076).
+
 ### Changed
 
 - Helm: the Worker keeps its liveness file in the subdirectory `heartbeat` of `worker.heartbeatDirectory`
@@ -33,6 +35,10 @@ image digests and known limitations.
 
 ### Fixed
 
+- Sign-in: when an administrator, a directory synchronization or the end of emergency access disables an account,
+  the person's open pages now go to the login page with the notice that the account is disabled or not
+  synchronized, instead of "session expired". Signing in with the right password to such an account shows the same
+  notice instead of the credentials message.
 - Frontend: when a session expires, unsent changes to the OCR output token limits in the system parameters are
   kept with the other unsent fields and can be restored after signing in again.
 
