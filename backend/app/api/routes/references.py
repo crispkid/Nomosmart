@@ -323,10 +323,11 @@ def impacted_reference_projects(source_document_id: UUID, context: IdentityConte
     if source_document is None:
         raise AppError("source_document_not_found", "Source document was not found", status_code=404)
     _get_scoped_project(session, source_document.project_id, context)
-    # Scope is checked on the source project only; the counts include target projects the caller cannot see.
+    # Only target projects the caller can see are listed (CHG-563); the total count is in the lifecycle impact.
     rows = session.execute(
         select(DocumentReference.target_project_id, func.count())
-        .where(DocumentReference.source_document_id == source_document.id, DocumentReference.status == "active")
+        .where(DocumentReference.source_document_id == source_document.id, DocumentReference.status == "active",
+               DocumentReference.target_project_id.in_(set(context.visible_project_ids)))
         .group_by(DocumentReference.target_project_id)
     ).all()
     return ImpactedReferenceProjectsResponse(source_document_id=source_document.id, projects=[ImpactedReferenceProject(target_project_id=project_id, reference_count=int(count)) for project_id, count in rows])
