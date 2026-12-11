@@ -1,9 +1,6 @@
 export type RuntimeConfig = {
   appOrigin: string;
   apiBaseUrl: string;
-  oidcIssuerUrl: string;
-  oidcClientId: string;
-  oidcAudience: string;
   authLogoutTimeoutMs?: number;
   uploadWaitNoticeMs?: number;
   feedbackToastDurationMs?: number;
@@ -22,9 +19,6 @@ declare global {
 const defaults: RuntimeConfig = {
   appOrigin: "http://127.0.0.1:3000",
   apiBaseUrl: "/api/backend",
-  oidcIssuerUrl: "",
-  oidcClientId: "nomosmart-frontend",
-  oidcAudience: "nomosmart-backend",
 };
 
 export function runtimeConfig(): RuntimeConfig {

@@ -20,6 +20,9 @@
 
 - 前端：沒有使用的路徑 `/api/auth/login-recovery`、`/api/auth/callback-error`、`/api/auth/logout` 與
   `/api/auth/continue`。登入與登出都由後端處理。舊的回傳網址 `/auth/callback` 仍會回到登入頁並顯示登入失敗提示。
+- 前端：不再讀取 `FRONTEND_OIDC_ISSUER_URL`、`FRONTEND_OIDC_INTERNAL_ISSUER_URL`、`FRONTEND_OIDC_CLIENT_ID`、
+  `FRONTEND_OIDC_AUDIENCE` 與 `NEXT_PUBLIC_OIDC_*`，頁面的執行期設定也不再包含 OIDC 欄位。OIDC 登入照舊在身分設定中設定。
+  仍保留的這些值不會有作用，可以刪除；Helm 的 `frontend.env` 若仍有這些值，現在會和其他前端設定一樣寫入 ConfigMap。
 
 ### 相依套件
 
