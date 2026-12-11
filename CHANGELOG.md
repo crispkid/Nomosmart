@@ -31,6 +31,11 @@ image digests and known limitations.
   no effect and can be deleted; in Helm, such values under `frontend.env` are now written to the ConfigMap like other
   frontend settings.
 
+### Fixed
+
+- Frontend: when a session expires, unsent changes to the OCR output token limits in the system parameters are
+  kept with the other unsent fields and can be restored after signing in again.
+
 ### Dependencies
 
 - Backend image (amd64): Ubuntu packages come from the 2026-12-09 snapshot, including libexpat1 2.6.1-2ubuntu0.9 and
