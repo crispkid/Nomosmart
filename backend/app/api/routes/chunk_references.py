@@ -31,7 +31,9 @@ router = APIRouter(prefix="/projects/{project_id}/documents/{document_id}/versio
 def _editable(session: Session, project, version, context: IdentityContext) -> bool:
     """UI flag only, read without locks; mutations enforce the same rules in `_mutation_scope`.
 
-    It also reports "publishing" as locked, a state `_ensure_tag_mutable` does not list.
+    It also lists "publishing", which `_ensure_tag_mutable` does not: no code sets a version to that status (a
+    published version goes from "approved" straight to "active", both locked on both sides), so the two agree in
+    every reachable state (CHG-562 D562-03).
     """
     if project.id not in set(context.visible_project_ids) or not has_project_operation(session, project.id, context.user_id, "edit_content"):
         return False
