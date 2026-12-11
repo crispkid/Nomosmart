@@ -72,7 +72,8 @@ def verify_external_owner(adapter, index_name, project_id, document_id, version_
 
     Returns False when the index does not exist, True when it is provably owned by this version: a single concrete
     index (not an alias), its `_meta` owner record, when present, matching the scope (and `intent`, when given; an
-    index without the record skips this comparison), and no documents from another project/document/version. `known` means the name is recorded in PostgreSQL (known_index_names);
+    index without the record skips this comparison: edit indices created before the record existed have none;
+    the name, scope and foreign-document checks still apply, CHG-562 D562-01), and no documents from another project/document/version. `known` means the name is recorded in PostgreSQL (known_index_names);
     only then may an empty index without documents to prove scope be accepted. Raises protected() otherwise.
     """
     base = adapter.settings.opensearch_url.rstrip("/") + "/" + index_name
