@@ -51,6 +51,7 @@
 
 | 版本 | 移轉目標 | Checksum（Flyway） | 新增的移轉 |
 | --- | --- | --- | --- |
+| 0.6.4 | 076 | `1639485671` | V076 |
 | 0.6.3 | 075 | `-676671939` | 無 |
 | 0.6.2 | 075 | `-676671939` | V075 |
 | 0.6.1 | 074 | `211231438` | 無 |
@@ -71,6 +72,20 @@
 「—」表示該版的移轉契約對基線與一般移轉各列一組 checksum，請以該版安裝包內的移轉契約為準。
 
 ## 各版注意事項
+
+### 升級到 0.6.4（從 0.6.3）
+
+- 執行一個移轉 V076：在 `auth_sessions` 新增可為空的欄位 `revoke_reason`，記錄 Session 結束的原因。`MIGRATION_REQUIRED_VERSION` 設為 `076`、
+  `MIGRATION_REQUIRED_CHECKSUM` 設為 `1639485671`（安裝包內的 Compose 範本與 Helm values 已帶入）。這個欄位沒有預設值，資料表不會重寫；升級前已結束的 Session 原因為空。
+- **由安裝工具建立的 Helm 部署**要分兩次升級，V076 才會執行；見[通用步驟](#通用步驟)第 4 步。
+- **版本回復。** V076 執行後，要回到 0.6.3 必須還原升級前的資料庫副本，並搭配 0.6.3 的映像與設定。請在升級前先備好這份副本。
+  升級後才發布的文件，回復後要重新發布（見[通用步驟](#通用步驟)的版本回復）。
+- **已停用的帳號。** 帳號仍停用期間，因帳號停用而結束的 Session 會回 `403 user_disabled`（原為 `401 session_expired`），
+  `GET /api/v1/auth/session` 也會多一個欄位 `reason`（`"account_unavailable"` 或 `null`）。把所有 `401` 當成「重新登入」處理的用戶端，請一併處理這個 `403`。
+- **沒有作用的前端設定。** 不再讀取 `FRONTEND_OIDC_ISSUER_URL`、`FRONTEND_OIDC_INTERNAL_ISSUER_URL`、`FRONTEND_OIDC_CLIENT_ID`、
+  `FRONTEND_OIDC_AUDIENCE` 與 `NEXT_PUBLIC_OIDC_*`。可以從 `nomosmart.env` 與 Helm values 的 `frontend.env` 刪除；保留也不會有影響。OIDC 登入照舊在身分設定中設定。
+- **Helm Worker 心跳。** Worker 的存活檔改寫在 `worker.heartbeatDirectory` 下的子目錄 `heartbeat`（預設 `/run/nomosmart-worker/heartbeat`）。
+  設定值與探針指令不變，不需要任何操作。Compose 不變。
 
 ### 升級到 0.6.3（從 0.6.2）
 

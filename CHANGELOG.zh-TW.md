@@ -11,10 +11,15 @@
 
 ## [未發佈]
 
-資料庫移轉目標：**076**（新增移轉 V076）。
+## [0.6.4]
+
+資料庫移轉目標：**076**（新增移轉 V076）。新的移轉目標、Helm 分兩次升級與版本回復，請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.4 說明。
 
 ### 變更
 
+- 登入：登入頁在無法連到登入服務時直接說明並提供「重試」按鈕；登入失敗時，服務問題與嘗試次數過多會和帳號密碼錯誤分開顯示。
+- API：因帳號停用而結束的 Session，在帳號仍停用期間回 `403 user_disabled`（原為 `401 session_expired`）；`GET /api/v1/auth/session` 新增欄位 `reason`（`"account_unavailable"` 或 `null`）。其他 Session 回應不變。
+- 映像：Backend 與 Frontend 映像在建置時設定應用程式檔案權限，從檔案權限較嚴格的 checkout 建置的映像也能正常啟動。
 - Helm：Worker 存活檔改放在 `worker.heartbeatDirectory` 下的子目錄 `heartbeat`（預設
   `/run/nomosmart-worker/heartbeat`），由 Worker 以權限 0700 建立。Compose 與映像預設不變。
 - API：`GET /api/v1/document-reference-events/impacted-projects` 只列出呼叫者有權限存取的目標專案，回應格式不變。
@@ -31,6 +36,7 @@
 
 - 登入：管理員、目錄同步或緊急存取結束停用帳號時，此人開著的頁面會到登入頁並顯示「此帳號已停用或尚未同步」，不再顯示「登入狀態已過期」。以正確密碼登入這類帳號時也顯示同一則提示，不再顯示帳密訊息。
 - 前端：登入狀態到期時，系統參數中尚未儲存的 OCR 輸出 token 上限會和其他未儲存欄位一起保留，重新登入後可以還原。
+- 前端（行動版與無障礙）：寬度 768px 以下時通知會在底部導覽列上方；行動版的「顯示密碼」與緊急登入連結可點範圍加大；專案頁的分頁與行動版文件詳情的分頁支援方向鍵、Home 與 End；未讀通知的時間與狀態文字對比提高。
 
 ### 相依套件
 

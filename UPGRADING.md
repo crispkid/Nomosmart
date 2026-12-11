@@ -67,6 +67,7 @@ missing after the rollback; publish them again.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.4 | 076 | `1639485671` | V076 |
 | 0.6.3 | 075 | `-676671939` | none |
 | 0.6.2 | 075 | `-676671939` | V075 |
 | 0.6.1 | 074 | `211231438` | none |
@@ -88,6 +89,29 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.6.4 (from 0.6.3)
+
+- One migration, V076, adds the nullable column `revoke_reason` to `auth_sessions`, which records why a session
+  ended. Set `MIGRATION_REQUIRED_VERSION` to `076` and `MIGRATION_REQUIRED_CHECKSUM` to `1639485671` (the Compose
+  template and Helm values in the package already carry them). The column has no default, so the table is not
+  rewritten; sessions that ended before the upgrade keep an empty reason.
+- **Helm deployments created by the protocol installer** upgrade in two steps so that V076 runs; see step 4 of
+  [General steps](#general-steps).
+- **Rollback.** After V076 has run, going back to 0.6.3 means restoring the database copy taken before the upgrade
+  together with the 0.6.3 images and configuration. Take that copy before upgrading. Documents published after the
+  upgrade must be published again after the rollback (see [Rollback](#general-steps)).
+- **Disabled accounts.** While an account stays disabled, a session that ended because the account was disabled
+  now answers `403 user_disabled` instead of `401 session_expired`, and `GET /api/v1/auth/session` returns the new
+  field `reason` (`"account_unavailable"` or `null`). Clients that treat any `401` as "sign in again" should also
+  handle this `403`.
+- **Frontend settings without effect.** `FRONTEND_OIDC_ISSUER_URL`, `FRONTEND_OIDC_INTERNAL_ISSUER_URL`,
+  `FRONTEND_OIDC_CLIENT_ID`, `FRONTEND_OIDC_AUDIENCE` and `NEXT_PUBLIC_OIDC_*` are no longer read. You can delete
+  them from `nomosmart.env` and from `frontend.env` in Helm values; leaving them in place does no harm. OIDC sign-in
+  stays configured in the identity settings.
+- **Helm Worker heartbeat.** The Worker now writes its liveness file in the subdirectory `heartbeat` of
+  `worker.heartbeatDirectory` (default `/run/nomosmart-worker/heartbeat`). The value and the probe command are
+  unchanged; no action is needed. Compose is unchanged.
 
 ### Upgrading to 0.6.3 (from 0.6.2)
 
