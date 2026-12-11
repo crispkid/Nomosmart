@@ -15,6 +15,7 @@
 
 - Helm：Worker 存活檔改放在 `worker.heartbeatDirectory` 下的子目錄 `heartbeat`（預設
   `/run/nomosmart-worker/heartbeat`），由 Worker 以權限 0700 建立。Compose 與映像預設不變。
+- API：`GET /api/v1/document-reference-events/impacted-projects` 只列出呼叫者有權限存取的目標專案，回應格式不變。
 
 ### 移除
 

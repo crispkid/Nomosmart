@@ -17,6 +17,8 @@ image digests and known limitations.
 - Helm: the Worker keeps its liveness file in the subdirectory `heartbeat` of `worker.heartbeatDirectory`
   (default `/run/nomosmart-worker/heartbeat`), which the Worker creates with mode 0700. Compose and the image default
   are unchanged.
+- API: `GET /api/v1/document-reference-events/impacted-projects` lists only the target projects the caller can
+  access. The response format is unchanged.
 
 ### Removed
 
