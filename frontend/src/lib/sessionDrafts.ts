@@ -1,4 +1,7 @@
-const sensitiveParts = ["password", "otp", "token", "secret", "credential", "api_key", "apikey", "authorization", "bearer", "pkce", "private_key", "refresh"];
+const sensitiveParts = ["password", "otp", "secret", "credential", "api_key", "apikey", "authorization", "bearer", "pkce", "private_key", "refresh", "csrf", "session_id", "verifier"];
+// CHG-566: "token" is sensitive only as a whole word (access_token, csrf_token, token_ttl). Plural counts such as the OCR
+// output token limits are ordinary settings and are kept in the draft.
+const sensitiveWords = ["token"];
 
 type CapturedSessionDraft = {
   formKey: string;
@@ -43,6 +46,8 @@ export function captureSessionDraft(): CapturedSessionDraft | null {
 }
 
 function isSensitiveField(key: string, field?: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement): boolean {
-  const haystack = `${key} ${field?.name ?? ""} ${field?.id ?? ""} ${field instanceof HTMLInputElement ? field.type : ""}`.toLowerCase().replace(/-/g, "_");
-  return sensitiveParts.some((part) => haystack.includes(part));
+  const haystack = `${key} ${field?.name ?? ""} ${field?.id ?? ""} ${field instanceof HTMLInputElement ? field.type : ""}`
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().replace(/-/g, "_");
+  const words = haystack.split(/[^a-z0-9]+/);
+  return sensitiveParts.some((part) => haystack.includes(part)) || sensitiveWords.some((word) => words.includes(word));
 }

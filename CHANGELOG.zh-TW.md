@@ -25,6 +25,10 @@
   `FRONTEND_OIDC_AUDIENCE` 與 `NEXT_PUBLIC_OIDC_*`，頁面的執行期設定也不再包含 OIDC 欄位。OIDC 登入照舊在身分設定中設定。
   仍保留的這些值不會有作用，可以刪除；Helm 的 `frontend.env` 若仍有這些值，現在會和其他前端設定一樣寫入 ConfigMap。
 
+### 修正
+
+- 前端：登入狀態到期時，系統參數中尚未儲存的 OCR 輸出 token 上限會和其他未儲存欄位一起保留，重新登入後可以還原。
+
 ### 相依套件
 
 - Backend 映像（amd64）：Ubuntu 套件改用 2026-12-09 的 snapshot，含 libexpat1 2.6.1-2ubuntu0.9 與
