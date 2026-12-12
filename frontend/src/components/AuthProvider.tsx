@@ -67,14 +67,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const operationGuards = useMemo(() => createOperationGuardRegistry(identity), [identity]);
   useLayoutEffect(() => () => operationGuards.clear(), [operationGuards]);
 
-  const login = useCallback((notice: string) => {
+  const login = useCallback((notice: string | null) => {
     if (closing.current) return;
     closing.current = true;
     generation.current += 1;
     clearGraphLayoutSession();
     const path = safeReturnPath(`${window.location.pathname}${window.location.search}`);
     const target = new URL("/login", window.location.origin);
-    target.searchParams.set("notice", notice);
+    if (notice) target.searchParams.set("notice", notice);
     target.searchParams.set("returnTo", path);
     window.location.replace(target.pathname + target.search);
   }, []);
@@ -120,8 +120,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (!state.authenticated) {
         setCurrentUser(null); setApplicationAccess("checking"); setAuthReady(true); setConnectionFailed(false);
         // CHG-567 ACCTEND567-004: a session ended by disabling the account says so instead of "expired".
+        // CHG-571 LOGINNOTICE571-001: without a csrf_token the server holds no session for this browser
+        // (first visit, or the cookie is gone), so nothing expired: open the sign-in page without a notice.
         if (isProtectedApplicationPage(window.location.pathname)) {
-          if (state.reason === "account_unavailable") login("account_unavailable"); else expire();
+          if (state.reason === "account_unavailable") login("account_unavailable");
+          else if (state.csrf_token) expire();
+          else login(null);
         }
         return;
       }
