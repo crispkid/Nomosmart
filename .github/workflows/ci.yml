@@ -50,6 +50,8 @@ jobs:
       - run: uv sync --frozen
       - run: uv run python -m compileall -q main.py models.py migrate.py app scripts
       - run: uv run python -c "import main, app.worker; print(main.app.title)"
+      # LINT574-001: pyflakes and bugbear rules, configured in pyproject.toml; same pinned version as the harness.
+      - run: uvx ruff@0.17.6 check --no-cache .
 
   deploy:
     runs-on: ubuntu-24.04

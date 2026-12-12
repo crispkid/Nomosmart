@@ -85,7 +85,7 @@ async def _body(request):
             raise ValueError()
         return value
     except (ValueError, UnicodeError, RecursionError):
-        raise AppError("invalid_system_parameters", "Invalid settings payload", status_code=422)
+        raise AppError("invalid_system_parameters", "Invalid settings payload", status_code=422) from None
 
 
 @router.get("/parameters", response_model=SystemParametersPayload)

@@ -695,7 +695,7 @@ def _tag_chunks(session,settings,project,version,job,token):
         if not batch:
             return
         _fence(session,job.id,token,settings)
-        for chunk,original,links,input_sha in batch:
+        for chunk,_original,links,input_sha in batch:
             copy_links(chunk,links,everything=True)
             chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"tag_receipt":{**receipt_base,"input_sha256":input_sha}}
         # Unchanged chunks keep their references; changed ones are read again by the rules.
