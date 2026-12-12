@@ -1,0 +1,98 @@
+{{- /*
+CHG-580 GATEWAY580-001: Gateway API routes, an alternative to the Ingress objects. The routes
+attach to Gateway listeners the operator runs; TLS, the onboarding allowlist and request size
+limits are configured on that Gateway. Rules mirror the Ingress objects: the Public API prefix
+to Backend (with the Public API read timeout), the document upload prefix and every
+ingress.hosts path.
+*/ -}}
+{{- if and .Values.gatewayApi .Values.gatewayApi.enabled -}}
+{{- include "nomosmart.onboardingAllowlistGuard" . -}}
+{{- if not .Values.gatewayApi.parentRefs -}}
+{{- fail "gatewayApi.parentRefs must name at least one Gateway listener" -}}
+{{- end -}}
+{{- $hostnames := .Values.gatewayApi.hostnames | default list -}}
+{{- if not $hostnames -}}
+{{- range .Values.ingress.hosts -}}
+{{- $hostnames = append $hostnames .host -}}
+{{- end -}}
+{{- end -}}
+{{- $paths := (first .Values.ingress.hosts).paths -}}
+{{- range .Values.ingress.hosts -}}
+{{- if ne (toJson .paths) (toJson $paths) -}}
+{{- fail "gatewayApi routes use one path list for every host; give every ingress.hosts entry the same paths" -}}
+{{- end -}}
+{{- end -}}
+{{- $publicApi := eq (include "nomosmart.publicApiEnabled" .) "true" -}}
+{{- $timeout := 600 -}}
+{{- if hasKey .Values.ingress "publicApi" -}}
+{{- if hasKey .Values.ingress.publicApi "readTimeoutSeconds" -}}
+{{- $timeout = .Values.ingress.publicApi.readTimeoutSeconds -}}
+{{- end -}}
+{{- end -}}
+{{- range $paths -}}
+{{- if eq .service "keycloak" -}}
+{{- fail "Keycloak ingress targets were removed; use the application service and configure external OIDC separately" -}}
+{{- end -}}
+{{- if not (has .pathType (list "Prefix" "Exact")) -}}
+{{- fail (printf "gatewayApi routes support pathType Prefix or Exact, not %s (path %s)" .pathType .path) -}}
+{{- end -}}
+{{- $path := trimSuffix "/" .path -}}
+{{- if or (eq $path "/api/backend/projects") (hasPrefix "/api/backend/projects/" $path) -}}
+{{- fail "the document upload route owns /api/backend/projects; remove overlapping explicit ingress.hosts paths" -}}
+{{- end -}}
+{{- if and $publicApi (or (eq .path "/api/public/v1") (hasPrefix "/api/public/v1/" .path)) -}}
+{{- fail "the Public API route owns /api/public/v1; remove conflicting paths from ingress.hosts" -}}
+{{- end -}}
+{{- end -}}
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ include "nomosmart.fullname" . }}
+  labels:
+    {{- include "nomosmart.labels" . | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml .Values.gatewayApi.parentRefs | nindent 4 }}
+  hostnames:
+    {{- toYaml $hostnames | nindent 4 }}
+  rules:
+    {{- if $publicApi }}
+    - matches:
+        - path: {type: PathPrefix, value: /api/public/v1}
+      backendRefs:
+        - name: {{ include "nomosmart.fullname" . }}-backend
+          port: {{ .Values.backend.service.port }}
+      timeouts:
+        request: {{ printf "%vs" $timeout | quote }}
+    {{- end }}
+    - matches:
+        - path: {type: PathPrefix, value: /api/backend/projects}
+      backendRefs:
+        - name: {{ include "nomosmart.fullname" . }}-frontend
+          port: {{ .Values.frontend.service.port }}
+    {{- range $paths }}
+    - matches:
+        - path: {type: {{ ternary "PathPrefix" "Exact" (eq .pathType "Prefix") }}, value: {{ .path | quote }}}
+      backendRefs:
+        - name: {{ include "nomosmart.fullname" $ }}-{{ .service }}
+          port: {{ (index $.Values .service).service.port }}
+    {{- end }}
+{{- with .Values.gatewayApi.httpsRedirectParentRefs }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ printf "%s-https-redirect" (include "nomosmart.fullname" $ | trunc 48 | trimSuffix "-") }}
+  labels:
+    {{- include "nomosmart.labels" $ | nindent 4 }}
+spec:
+  parentRefs:
+    {{- toYaml . | nindent 4 }}
+  hostnames:
+    {{- toYaml $hostnames | nindent 4 }}
+  rules:
+    - filters:
+        - type: RequestRedirect
+          requestRedirect: {scheme: https, statusCode: 301}
+{{- end }}
+{{- end }}

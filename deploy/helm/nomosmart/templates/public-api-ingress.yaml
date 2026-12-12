@@ -1,23 +1,19 @@
-{{- if eq (include "nomosmart.publicApiEnabled" .) "true" -}}
+{{- if and .Values.ingress.enabled (eq (include "nomosmart.publicApiEnabled" .) "true") -}}
 {{- $timeout := 600 -}}
 {{- if hasKey .Values.ingress "publicApi" -}}
 {{- if hasKey .Values.ingress.publicApi "readTimeoutSeconds" -}}
 {{- $timeout = .Values.ingress.publicApi.readTimeoutSeconds -}}
 {{- end -}}
 {{- end -}}
-{{- $annotations := deepCopy (.Values.ingress.annotations | default dict) -}}
+{{- $annotations := .Values.ingress.annotations | default dict -}}
 {{/* Rewrites/regex/SSL passthrough would violate the exact public namespace. */}}
 {{- range $key := list "nginx.ingress.kubernetes.io/rewrite-target" "nginx.ingress.kubernetes.io/use-regex" "nginx.ingress.kubernetes.io/ssl-passthrough" "nginx.ingress.kubernetes.io/configuration-snippet" "nginx.ingress.kubernetes.io/server-snippet" -}}
 {{- if hasKey $annotations $key -}}
 {{- fail (printf "public API ingress cannot inherit %s; resolve the conflicting ingress configuration before enabling it" $key) -}}
 {{- end -}}
 {{- end -}}
-{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-buffering" "off" -}}
-{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-next-upstream" "off" -}}
-{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-read-timeout" (printf "%v" $timeout) -}}
-{{- if ne .Values.bootstrap.deploymentPhase "operational" -}}
-{{- $_ := set $annotations "nginx.ingress.kubernetes.io/whitelist-source-range" .Values.bootstrap.onboardingAdminAllowCidr -}}
-{{- end -}}
+{{- $nginx := dict "nginx.ingress.kubernetes.io/proxy-buffering" "off" "nginx.ingress.kubernetes.io/proxy-next-upstream" "off" "nginx.ingress.kubernetes.io/proxy-read-timeout" (printf "%v" $timeout) -}}
+{{- $rendered := include "nomosmart.ingressAnnotations" (dict "root" . "nginx" $nginx) -}}
 {{- range .Values.ingress.hosts -}}
 {{- range .paths -}}
 {{- if or (eq .path "/api/public/v1") (hasPrefix "/api/public/v1/" .path) -}}
@@ -31,8 +27,10 @@ metadata:
   name: {{ printf "%s-public-api" (include "nomosmart.fullname" . | trunc 52 | trimSuffix "-") }}
   labels:
     {{- include "nomosmart.labels" . | nindent 4 }}
+  {{- with $rendered }}
   annotations:
-    {{- toYaml $annotations | nindent 4 }}
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}

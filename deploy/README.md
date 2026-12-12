@@ -37,6 +37,28 @@ If a local platform has unreliable DNS, optional `podHostAliases` can provide op
 
 Helm merges nested label maps when applying values. When selecting a custom ingress proxy, explicitly override every retained default selector key (including `app.kubernetes.io/name`) to match that proxy, or deliberately remove an unused key while retaining restrictive selectors. Check the rendered NetworkPolicy against the actual proxy labels; adding a new selector key does not replace the default labels.
 
+### Ingress controller or Gateway API
+
+Choose how traffic reaches the application:
+
+| Setting | Use it when | What the chart configures |
+| --- | --- | --- |
+| `ingress.profile: ingress-nginx` (default) | Your cluster runs ingress-nginx, or a controller that reads its annotations | Three Ingress objects with the HTTPS redirect, the onboarding allowlist, the document upload body size, and the Public API without buffering plus its read timeout |
+| `ingress.profile: generic` | Any other Ingress controller | The same three Ingress objects with only your `ingress.annotations` and `ingress.className` |
+| `gatewayApi.enabled: true` | Your cluster runs a Gateway API implementation (`gateway.networking.k8s.io/v1`) | HTTPRoutes attached to `gatewayApi.parentRefs`; the Public API rule carries its read timeout |
+
+With `generic` or Gateway API, configure these on your controller or Gateway:
+
+- **HTTPS:** TLS on the listener or entry point, and the HTTP-to-HTTPS redirect on the controller. For Gateway API, `gatewayApi.httpsRedirectParentRefs` adds a 301 redirect route for plain-HTTP listeners.
+- **Request size:** allow document uploads up to `ingress.documentUpload.requestMaxSizeMiB` (default: Backend file limit + 1 MiB) on `/api/backend/projects`. Frontend and Backend also enforce this limit themselves.
+- **Streaming and timeout:** do not buffer or retry responses on `/api/public/v1`, and allow `ingress.publicApi.readTimeoutSeconds` (default 600) for a response. The Public API route carries `timeouts.request`, but not every Gateway API implementation applies it (Traefik v3.7 accepts and ignores it); set the timeout on the Gateway in that case.
+- **Onboarding allowlist:** while `bootstrap.deploymentPhase` is `onboarding` or `factory_acceptance`, allow only `bootstrap.onboardingAdminAllowCidr`. The chart refuses to render these entries in those phases until you set `bootstrap.onboardingAllowlistEnforcedBy: controller`.
+- **NetworkPolicy:** set `networkPolicy.ingressController` to the labels of your controller's or Gateway's proxy Pods.
+
+Controllers that read ingress-nginx annotations may honor only some of them. For example, Traefik v3.7's ingress-nginx provider applies the allowlist and the HTTPS redirect but not `proxy-body-size`. Check each item above on the controller you use.
+
+Gateway API routes use the hosts and paths in `ingress.hosts` (every host needs the same paths; `pathType` `Prefix` or `Exact`), or `gatewayApi.hostnames` when set. To move an existing installation, enable `gatewayApi` next to the Ingress objects, check traffic through the Gateway, then set `ingress.enabled: false`. Production values need either an Ingress with TLS or Gateway API routes.
+
 
 | Path | Supported input and lifecycle |
 | --- | --- |

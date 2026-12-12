@@ -17,7 +17,50 @@
 {{- $enabled = .Values.ingress.publicApi.enabled -}}
 {{- end -}}
 {{- end -}}
-{{- if and .Values.ingress.enabled $enabled -}}true{{- else -}}false{{- end -}}
+{{- $gateway := and .Values.gatewayApi .Values.gatewayApi.enabled -}}
+{{- if and (or .Values.ingress.enabled $gateway) $enabled -}}true{{- else -}}false{{- end -}}
+{{- end -}}
+
+{{/* CHG-580 INGRESS580-001: which controller annotations the Ingress objects carry.
+Omitted (also in older --reuse-values releases) means ingress-nginx, the earlier behavior. */}}
+{{- define "nomosmart.ingressProfile" -}}
+{{- default "ingress-nginx" .Values.ingress.profile -}}
+{{- end -}}
+
+{{/* Annotations for one Ingress: the operator's ingress.annotations, plus, for the
+ingress-nginx profile only, the HTTPS redirect (unless the operator set it), the given
+per-Ingress keys and the onboarding allowlist outside the operational phase.
+Call with (dict "root" $ "nginx" (dict ...)). */}}
+{{- define "nomosmart.ingressAnnotations" -}}
+{{- $root := .root -}}
+{{- $annotations := deepCopy ($root.Values.ingress.annotations | default dict) -}}
+{{- if eq (include "nomosmart.ingressProfile" $root) "ingress-nginx" -}}
+{{- if not (hasKey $annotations "nginx.ingress.kubernetes.io/ssl-redirect") -}}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/ssl-redirect" "true" -}}
+{{- end -}}
+{{- range $key, $value := .nginx -}}
+{{- $_ := set $annotations $key $value -}}
+{{- end -}}
+{{- if ne $root.Values.bootstrap.deploymentPhase "operational" -}}
+{{- $_ := set $annotations "nginx.ingress.kubernetes.io/whitelist-source-range" $root.Values.bootstrap.onboardingAdminAllowCidr -}}
+{{- end -}}
+{{- end -}}
+{{- if $annotations -}}
+{{- toYaml $annotations -}}
+{{- end -}}
+{{- end -}}
+
+{{/* CHG-580 ALLOWLIST580-001: the chart enforces bootstrap.onboardingAdminAllowCidr only through
+ingress-nginx annotations. Any other entry (generic Ingress profile or Gateway API routes) outside
+the operational phase needs the operator to confirm the controller enforces it. */}}
+{{- define "nomosmart.onboardingAllowlistGuard" -}}
+{{- $gateway := and .Values.gatewayApi .Values.gatewayApi.enabled -}}
+{{- $generic := and .Values.ingress.enabled (ne (include "nomosmart.ingressProfile" .) "ingress-nginx") -}}
+{{- if and (ne .Values.bootstrap.deploymentPhase "operational") (or $gateway $generic) -}}
+{{- if ne (default "chart" .Values.bootstrap.onboardingAllowlistEnforcedBy) "controller" -}}
+{{- fail (printf "bootstrap.deploymentPhase %s restricts access to %s, which the chart enforces only with ingress.profile ingress-nginx; enforce it on your Ingress controller or Gateway and set bootstrap.onboardingAllowlistEnforcedBy=controller" .Values.bootstrap.deploymentPhase .Values.bootstrap.onboardingAdminAllowCidr) -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/* Per-file settings are authoritative; the finite transport envelope is separate.

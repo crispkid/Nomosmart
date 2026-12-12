@@ -375,6 +375,115 @@
         "env"
       ]
     },
+    "gatewayApi": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "parentRefs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "namespace": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sectionName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "group": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "httpsRedirectParentRefs": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "name"
+            ],
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "namespace": {
+                "type": "string",
+                "minLength": 1
+              },
+              "sectionName": {
+                "type": "string",
+                "minLength": 1
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "group": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "hostnames": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "required": [
+        "enabled"
+      ],
+      "if": {
+        "properties": {
+          "enabled": {
+            "const": true
+          }
+        },
+        "required": [
+          "enabled"
+        ]
+      },
+      "then": {
+        "properties": {
+          "parentRefs": {
+            "minItems": 1
+          }
+        },
+        "required": [
+          "parentRefs"
+        ]
+      }
+    },
     "migration": {
       "type": "object",
       "properties": {
@@ -474,6 +583,13 @@
               "::/0"
             ]
           }
+        },
+        "onboardingAllowlistEnforcedBy": {
+          "type": "string",
+          "enum": [
+            "chart",
+            "controller"
+          ]
         },
         "finalize": {
           "type": "object",
@@ -730,6 +846,13 @@
         },
         "tls": {
           "type": "array"
+        },
+        "profile": {
+          "type": "string",
+          "enum": [
+            "ingress-nginx",
+            "generic"
+          ]
         }
       },
       "required": [
@@ -1284,16 +1407,6 @@
               }
             }
           },
-          "ingress": {
-            "properties": {
-              "enabled": {
-                "const": true
-              },
-              "tls": {
-                "minItems": 1
-              }
-            }
-          },
           "bootstrap": {
             "properties": {
               "deploymentPhase": {
@@ -1763,7 +1876,40 @@
               }
             }
           }
-        }
+        },
+        "anyOf": [
+          {
+            "properties": {
+              "ingress": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  },
+                  "tls": {
+                    "minItems": 1
+                  }
+                }
+              }
+            }
+          },
+          {
+            "properties": {
+              "gatewayApi": {
+                "properties": {
+                  "enabled": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "enabled"
+                ]
+              }
+            },
+            "required": [
+              "gatewayApi"
+            ]
+          }
+        ]
       }
     },
     {

@@ -1,15 +1,12 @@
 {{- if .Values.ingress.enabled -}}
 {{- $limit := include "nomosmart.documentUploadRequestMiB" . -}}
-{{- $annotations := deepCopy (.Values.ingress.annotations | default dict) -}}
+{{- $annotations := .Values.ingress.annotations | default dict -}}
 {{- range $key := list "nginx.ingress.kubernetes.io/rewrite-target" "nginx.ingress.kubernetes.io/use-regex" "nginx.ingress.kubernetes.io/ssl-passthrough" "nginx.ingress.kubernetes.io/configuration-snippet" "nginx.ingress.kubernetes.io/server-snippet" -}}
 {{- if hasKey $annotations $key -}}
 {{- fail (printf "document upload ingress cannot inherit %s; resolve the conflicting ingress configuration" $key) -}}
 {{- end -}}
 {{- end -}}
-{{- $_ := set $annotations "nginx.ingress.kubernetes.io/proxy-body-size" $limit -}}
-{{- if ne .Values.bootstrap.deploymentPhase "operational" -}}
-{{- $_ := set $annotations "nginx.ingress.kubernetes.io/whitelist-source-range" .Values.bootstrap.onboardingAdminAllowCidr -}}
-{{- end -}}
+{{- $rendered := include "nomosmart.ingressAnnotations" (dict "root" . "nginx" (dict "nginx.ingress.kubernetes.io/proxy-body-size" $limit)) -}}
 {{- range .Values.ingress.hosts -}}
 {{- range .paths -}}
 {{- $path := trimSuffix "/" .path -}}
@@ -24,8 +21,10 @@ metadata:
   name: {{ printf "%s-document-upload" (include "nomosmart.fullname" . | trunc 47 | trimSuffix "-") }}
   labels:
     {{- include "nomosmart.labels" . | nindent 4 }}
+  {{- with $rendered }}
   annotations:
-    {{- toYaml $annotations | nindent 4 }}
+    {{- . | nindent 4 }}
+  {{- end }}
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}
