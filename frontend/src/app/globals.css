@@ -8935,8 +8935,9 @@ small {
   font-size: 13px;
 }
 
-.auth-session-modal { position: fixed; inset: 0; z-index: var(--z-session-modal); display: grid; place-items: center; padding: 24px; background: var(--overlay); }
-.auth-session-modal section { width: min(460px, 100%); display: grid; gap: 14px; padding: 22px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 18px 50px var(--shadow-color); color: var(--text); }
+/* CHG-576 MODAL576-001: the draft-restore prompt uses the shared Modal; its backdrop stays above other dialogs. */
+.auth-session-backdrop { z-index: var(--z-session-modal); }
+.auth-session-modal { width: min(460px, 100%); display: grid; gap: 14px; padding: 22px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: 0 18px 50px var(--shadow-color); color: var(--text); }
 .auth-session-modal h2 { margin: 0; font-size: 20px; }
 .auth-session-modal p { margin: 0; color: var(--text2); line-height: 1.6; }
 .auth-session-modal footer { display: flex; justify-content: flex-end; gap: 10px; }

@@ -177,10 +177,11 @@ export default function SystemManagementWorkspace({
   const apiKeyActions = createApiKeyActions(apiKeyState, { apiFetch, t, format, modal, setModal, setModalError, setModalQueryMessage, systemReadScope, readScopeNow: () => systemReadScopeRef.current, cacheProjects, readSystemSection, reloadSystemSection, runModalMutation, sectionReady });
   const systemReadEpoch = useRef({ version: 0 });
   const systemReadVersions = useRef<Record<string, number>>({});
+  const startedReadKeys = useRef<{ users?: string; roles?: string }>({});
   // The factory only creates handlers; ref-reading dependencies run in events, not during render.
   // eslint-disable-next-line react-hooks/refs
   const promptActions = createPromptActions(promptState, { apiFetch, canEditModels, errorMessage, format, liveModels, locale, localize, promptBlocked, promptGuard, promptOperation, reloadSystemSection, setReadState, systemReadScope, systemReadVersions, t });
-  const { requestPromptLeave, renderPromptFeedback, handlePromptDialogKey, renderPromptEditor } = promptActions;
+  const { requestPromptLeave, renderPromptFeedback, handlePromptEscape, renderPromptEditor } = promptActions;
   const systemReadStates = useRef<Record<string, SystemReadState>>({});
   const mappingRows = useRef<Awaited<ReturnType<typeof listExternalGroupMappings>>>([]);
   const groupRows = useRef<ExternalGroupResponse[]>([]);
@@ -236,8 +237,14 @@ export default function SystemManagementWorkspace({
       return false;
     }
   }
+  // CHG-576 SYSREADS576-001: the parameters of the last users and roles reads that were started, so the
+  // debounced filter effects skip a read the page entry already started with the same parameters.
+  const usersReadKey = JSON.stringify([systemReadScope, userQuery, userSourceFilter, userPage, userPageSize]);
+  const rolesReadKey = JSON.stringify([systemReadScope, roleQuery, roleStatusFilter, rolePage, rolePageSize]);
   function cacheProjects(rows: ProjectResponse[]) { setLiveProjects(current => [...new Map([...current, ...rows].map(row => [row.id, row])).values()]); }
   async function reloadSystemSection(section: string, current: () => boolean = () => true): Promise<boolean | null> {
+    if (section === "users") startedReadKeys.current.users = usersReadKey;
+    if (section === "roles") startedReadKeys.current.roles = rolesReadKey;
     switch (section) {
       case "users": return readSystemSection(section, signal => listUsersPage(apiFetch, { signal, q: userQuery, authSource: userSourceFilter === "all" ? undefined : userSourceFilter, offset: (userPage - 1) * userPageSize, limit: userPageSize }), page => {
         cacheUsers(page.items); setUserTableIds(page.items.map(row => row.id)); setUserTotal(page.total);
@@ -380,14 +387,16 @@ export default function SystemManagementWorkspace({
   useEffect(() => {
     if (!canViewSystemManagement || activeSection !== "people") return;
     const versions = systemReadVersions.current;
-    const timer = setTimeout(() => { void reloadSystemSection("users"); }, 300);
+    // CHG-576 SYSREADS576-001: skip the read when the page entry already started this exact page of users.
+    const timer = setTimeout(() => { if (startedReadKeys.current.users !== usersReadKey) void reloadSystemSection("users"); }, 300);
     return () => { clearTimeout(timer); versions.users = (versions.users ?? 0) + 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, apiFetch, systemReadScope, canViewSystemManagement, userQuery, userSourceFilter, userPage, userPageSize]);
   useEffect(() => {
     if (!canViewSystemManagement || activeSection !== "people") return;
     const versions = systemReadVersions.current;
-    const timer = setTimeout(() => { void reloadSystemSection("roles"); }, 300);
+    // CHG-576 SYSREADS576-001: same for the roles page (and its per-role member reads).
+    const timer = setTimeout(() => { if (startedReadKeys.current.roles !== rolesReadKey) void reloadSystemSection("roles"); }, 300);
     return () => { clearTimeout(timer); versions.roles = (versions.roles ?? 0) + 1; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeSection, apiFetch, systemReadScope, canViewSystemManagement, roleQuery, roleStatusFilter, rolePage, rolePageSize]);
@@ -590,26 +599,14 @@ export default function SystemManagementWorkspace({
           {activeSection === "projectRoles" ? <ProjectRoleTemplatesPanel /> : null}
         </div>
       </div>
-      {activePromptEditor ? <div className="system-modal-backdrop" onKeyDown={handlePromptDialogKey} onMouseDown={(event) => { if (event.target === event.currentTarget) requestPromptLeave(() => setPromptEditorOpen(false)); }} role="presentation">
-        <section ref={promptDialogRef} aria-labelledby="system-prompt-editor-title" aria-modal="true" className="system-prompt-modal" role="dialog">
+      {activePromptEditor ? <Modal backdropClassName="system-modal-backdrop" dialogRef={promptDialogRef} onEscape={handlePromptEscape} onBackdropMouseDown={() => requestPromptLeave(() => setPromptEditorOpen(false))} aria-labelledby="system-prompt-editor-title" className="system-prompt-modal">
           <header><span><MessageSquareText size={20} /></span><div className="system-prompt-title-row"><h2 id="system-prompt-editor-title">{t("systemPromptEditor")}</h2><div className="system-prompt-badges"><StateBadge tone={activePromptEditor.prompt_scope === "global" ? "green" : "gold"}>{promptScopeLabel(activePromptEditor)}</StateBadge><StateBadge>{activePromptEditor.model_type}</StateBadge><StateBadge tone={activePromptEditor.is_active ? "green" : "gray"}>{activePromptEditor.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge></div></div><button aria-label={t("systemPromptCloseEditor")} autoFocus className="modal-close-button" disabled={promptSaving} onClick={() => requestPromptLeave(() => setPromptEditorOpen(false))} type="button"><X size={18} /></button></header>
           {renderPromptFeedback()}
           {promptLeave ? <FeedbackConfirm title={t("contentEditUnsaved")} cancelLabel={t("continueEditing")} confirmLabel={t("discardAndClose")} onCancel={() => { setPromptLeave(null); promptFocusRef.current?.focus(); }} onConfirm={() => { const action = promptLeave; setPromptLeave(null); setPromptDraft(promptBaseline); action(); }}>{promptOperation.phase === "unknown" ? t("feedbackUnknownCloseHelp") : undefined}</FeedbackConfirm> : null}
           <div inert={Boolean(promptLeave)}>{renderPromptEditor(activePromptEditor)}</div>
-        </section>
-      </div> : null}
+      </Modal> : null}
       {apiKeyOneTime && !modal ? <ApiKeyOneTimeDialog apiKey={apiKeyOneTime} dialogRef={apiKeyDialogRef} format={format} onClose={() => setApiKeyOneTime(null)} t={t} /> : null}
-      {modal ? <div className="system-modal-backdrop" onKeyDown={(event) => {
-        if (event.key === "Escape" && !submitting) { event.stopPropagation(); if (discardModal === modal) setDiscardModal(null); else closeModal(); }
-        if (event.key === "Tab") {
-          const dialog = systemDialogRef.current;
-          const controls = Array.from(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),select:not(:disabled),textarea:not(:disabled),a[href],[tabindex="0"]') ?? []).filter(control => control.getClientRects().length && !control.closest('[inert]'));
-          const first = controls[0], last = controls.at(-1);
-          if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-          else if (!event.shiftKey && (document.activeElement === last || !dialog?.contains(document.activeElement))) { event.preventDefault(); first?.focus(); }
-        }
-      }} onMouseDown={(event) => { if (event.target === event.currentTarget && !submitting) closeModal(); }} role="presentation">
-        <section ref={systemDialogRef} aria-labelledby="system-crud-modal-title" aria-modal="true" onChangeCapture={() => setDirtyModal(modal)} className={`system-reauth-modal system-crud-modal${modal.type === "role-users" ? " role-user-modal" : modal.type === "model-delete" ? " model-delete-modal" : modal.type === "role-delete" ? " role-delete-modal" : ""}`} role={modal.type === "role-delete" ? "alertdialog" : "dialog"}>
+      {modal ? <Modal backdropClassName="system-modal-backdrop" dialogRef={systemDialogRef} onEscape={() => { if (submitting) return; if (discardModal === modal) setDiscardModal(null); else closeModal(); }} onBackdropMouseDown={() => { if (!submitting) closeModal(); }} aria-labelledby="system-crud-modal-title" onChangeCapture={() => setDirtyModal(modal)} className={`system-reauth-modal system-crud-modal${modal.type === "role-users" ? " role-user-modal" : modal.type === "model-delete" ? " model-delete-modal" : modal.type === "role-delete" ? " role-delete-modal" : ""}`} role={modal.type === "role-delete" ? "alertdialog" : "dialog"}>
           <header><span>{modal.type === "api-key-create" || modal.type === "api-key-manage" ? <KeyRound size={20} /> : modal.type === "model-delete" || modal.type === "role-delete" ? <Trash2 size={20} /> : <Settings2 size={20} />}</span><div><small>{t("labelSystemManagement")}</small><h2 id="system-crud-modal-title">{modal.type === "user" ? t("systemUserDetails") : modal.type === "role" ? (modal.role ? (modal.role.isActive === false ? t("systemRoleDetails") : t("systemEditRole")) : t("systemAddRole")) : modal.type === "role-users" ? t("systemManualRoleUsers") : modal.type === "mapping" ? t("systemRoleMappingTitle") : modal.type === "role-delete" ? t("systemDeleteLocalRole") : modal.type === "model" ? (modal.model ? t("systemEditAiModel") : t("systemAddAiModel")) : modal.type === "model-delete" ? t("systemDeleteModelTitle") : modal.type === "api-key-create" ? t("systemApiKeyCreateTitle") : modal.type === "api-key-manage" ? t("systemApiKeyManageTitle") : localize(modal.title)}</h2></div><button aria-label={t("close")} className="modal-close-button" disabled={submitting} onClick={closeModal} type="button"><X size={18} /></button></header>
           {discardModal === modal ? <FeedbackConfirm title={t("contentEditUnsaved")} cancelLabel={t("continueEditing")} confirmLabel={t("discardAndClose")} onCancel={() => { setDiscardModal(null); systemDialogRef.current?.querySelector<HTMLButtonElement>(".modal-close-button")?.focus(); }} onConfirm={() => { setDiscardModal(null); setDirtyModal(null); setModal(null); }} /> : null}
           {modalFeedbackError ? <FeedbackMessage tone={modalOperation.phase === "unknown" || modalOperation.phase === "read_failed" ? "warning" : "error"} actions={modalOperation.phase === "unknown" || modalOperation.phase === "read_failed" ? <button type="button" className="action-button secondary" disabled={modalOperation.checking} onClick={() => void queryModalOutcome()}>{t(modalOperation.phase === "read_failed" ? "feedbackReloadResult" : "feedbackQueryOutcome")}</button> : undefined}><strong>{localize(modalFeedbackError)}</strong>{modalQueryMessage ? <p>{modalQueryMessage}</p> : null}{modalReadback ? <p>{modalReadback}</p> : null}</FeedbackMessage> : null}
@@ -623,8 +620,7 @@ export default function SystemManagementWorkspace({
           {modal.type === "api-key-create" ? renderApiKeyCreateForm() : null}
           {modal.type === "api-key-manage" ? renderApiKeyManageForm(modal) : null}
           {modal.type === "confirm" ? <div className="system-crud-form"><p>{localize(modal.message)}</p><footer><button className="action-button secondary" disabled={submitting} onClick={closeModal} type="button">{t("cancel")}</button><button className="action-button danger" disabled={submitting || modalBlocked} onClick={() => { void runModalMutation(modal.run, () => {}, modal.successTitle); }} type="button">{localize(modal.actionLabel)}</button></footer></div> : null}
-        </section>
-      </div> : null}
+      </Modal> : null}
     </section>
   );
 }

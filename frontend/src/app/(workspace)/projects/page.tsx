@@ -101,7 +101,10 @@ export default function ProjectsPage() {
   const countsRead = useReadResource<ProjectStatusCounts>(readCounts, countsVersion, canView, { keepData: true });
   const counts = countsRead.data;
   const readModels = useCallback((signal: AbortSignal) => listModels(apiFetch, undefined, signal), [apiFetch]);
-  const modelsRead = useReadResource<AIModelResponse[]>(readModels, "project-create-models", canCreate, {
+  // CHG-576 LAZYMODELS576-001: the model list is read the first time "Add project" opens, not on every visit;
+  // it is kept for later openings in this visit.
+  const [createRequested, setCreateRequested] = useState(false);
+  const modelsRead = useReadResource<AIModelResponse[]>(readModels, "project-create-models", canCreate && createRequested, {
     keepData: true,
     onData: (modelRows) => {
       const isEligible = (model: AIModelResponse) => model.is_active && !model.deleted_at;
@@ -384,6 +387,7 @@ export default function ProjectsPage() {
   function openCreate() {
     setCreateError(null);
     setNameInvalid(false);
+    setCreateRequested(true);
     setIsCreateOpen(true);
   }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useModalFocus } from "@/components/useModalFocus";
+import { Modal } from "@/components/Modal";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { BrowserTitle } from "@/lib/browserTitle";
@@ -46,13 +46,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [currentUser, setCurrentUser] = useState<CurrentUser | null>(null);
   const [applicationAccess, setApplicationAccess] = useState<AuthValue["applicationAccess"]>("checking");
   const [authReady, setAuthReady] = useState(false);
-  const [authError, setAuthError] = useState<string | null>(null);
+  // CHG-576 AUTHPROBE576-001: the failure is kept as a flag and worded at render time, so the probe does not
+  // depend on the translation function and switching the language never repeats it.
+  const [authFailed, setAuthFailed] = useState(false);
+  const authError = authFailed ? t("authLoadFailed") : null;
   const [deadline, setDeadline] = useState<string | null>(null);
   const [connectionFailed, setConnectionFailed] = useState(false);
   const [checking, setChecking] = useState(false);
   const [restorePrompt, setRestorePrompt] = useState<DraftPointer | null>(null);
-  // Focus stays in the prompt; Escape must not discard or restore a draft implicitly.
-  const restoreDialogRef = useModalFocus(Boolean(restorePrompt), () => undefined);
   const csrf = useRef<string | null>(null);
   const closing = useRef(false);
   const generation = useRef(0);
@@ -138,11 +139,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         csrf.current = user.csrf_token ?? state.csrf_token;
         setDeadline(user.idle_expires_at ?? state.idle_expires_at);
       } else throw new Error("session_profile_failed");
-      setAuthReady(true); setConnectionFailed(false); setAuthError(null);
+      setAuthReady(true); setConnectionFailed(false); setAuthFailed(false);
     } catch {
-      if (!closing.current) { setConnectionFailed(true); setAuthError(t("authLoadFailed")); }
+      if (!closing.current) { setConnectionFailed(true); setAuthFailed(true); }
     } finally { setChecking(false); }
-  }, [apiFetch, expire, login, t]);
+  }, [apiFetch, expire, login]);
 
   useEffect(() => {
     (window as Window & { __NOMOSMART_AUTH_HYDRATED__?: boolean }).__NOMOSMART_AUTH_HYDRATED__ = true;
@@ -262,7 +263,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [applicationAccess, isProtected, pathname, ready, router]);
   return <AuthContext.Provider value={value}><GraphLayoutSession identity={ready ? identity : null}><FeedbackProvider currentUser={currentUser} enabled={Boolean(ready)}>
     {!isProtected ? children : connectionFailed ? <AuthConnectionRecovery busy={checking} failed onRetry={() => { void probe(); }} /> : applicationAccess === "denied" ? <ApplicationAccessDenied /> : ready ? children : <><BrowserTitle label={t("authCheckingSession")} /><main className="auth-loading" role={authError ? "alert" : "status"}>{authError || t("authCheckingSession")}</main></>}
-    {restorePrompt ? <div ref={restoreDialogRef as React.RefObject<HTMLDivElement>} className="auth-session-modal" role="dialog" aria-modal="true" aria-labelledby="draft-restore-title"><section><h2 id="draft-restore-title">{t("restoreDraftTitle")}</h2><p>{t("restoreDraftHelp")}</p><footer><button className="action-button secondary" onClick={() => { void finishDraft(false); }} type="button">{t("discardDraft")}</button><button className="action-button" onClick={() => { void finishDraft(true); }} type="button">{t("restoreDraft")}</button></footer></section></div> : null}
+    {/* Focus stays in the prompt; Escape must not discard or restore a draft implicitly (CHG-576 MODAL576-001: shared Modal). */}
+    {restorePrompt ? <Modal backdropClassName="modal-backdrop auth-session-backdrop" onEscape={() => undefined} aria-labelledby="draft-restore-title" className="auth-session-modal"><h2 id="draft-restore-title">{t("restoreDraftTitle")}</h2><p>{t("restoreDraftHelp")}</p><footer><button className="action-button secondary" onClick={() => { void finishDraft(false); }} type="button">{t("discardDraft")}</button><button className="action-button" onClick={() => { void finishDraft(true); }} type="button">{t("restoreDraft")}</button></footer></Modal> : null}
   </FeedbackProvider></GraphLayoutSession></AuthContext.Provider>;
 }
 export function useAuth() { const value = useContext(AuthContext); if (!value) throw new Error("useAuth must be used inside AuthProvider"); return value; }
