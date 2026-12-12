@@ -383,7 +383,7 @@ def _staging_chunk_document(
     vector: list[float],
     profile: EmbeddingProfile,
 ) -> dict[str, object]:
-    return {
+    return without_unread_copies({
         "index_scope": "staging",
         "project_id": str(project.id),
         "document_id": str(document.id),
@@ -416,7 +416,7 @@ def _staging_chunk_document(
         "mapping_version": profile.mapping_version,
         "version_status": version.status,
         "adapter_source": "live-opensearch-staging-adapter",
-    }
+    }, int(profile.mapping_version or 1))
 
 
 def bound_staging_index(prefix: str, project_id: UUID, version: DocumentVersion) -> str:
@@ -446,6 +446,21 @@ def staging_index_name(prefix: str, project_id: UUID, version_id: UUID) -> str:
     return f"{prefix}-staging-p{str(project_id)[:8]}-v{str(version_id)[:8]}".lower()
 
 
+# CHG-578 TEXTCOPY578-001: text copies v2 indices never search or return; the screens read PostgreSQL.
+UNREAD_TEXT_COPIES = ("content", "display_text", "markdown_content", "display_markdown")
+# CHG-578 REINDEX578-001: v2 chunks written in this layout carry this revision; older chunks are upgraded in place.
+SEARCH_TEXT_REVISION = 3
+
+
+def without_unread_copies(document: dict[str, object], mapping_version: int) -> dict[str, object]:
+    """v1 indices search `content` and the other copies (legacy keyword fields), so they keep them."""
+    if mapping_version >= 2:
+        for field in UNREAD_TEXT_COPIES:
+            document.pop(field, None)
+        document["search_text_revision"] = SEARCH_TEXT_REVISION
+    return document
+
+
 def _vector_index_mapping(profile: EmbeddingProfile) -> dict[str, object]:
     mapping_version = int(getattr(profile, "mapping_version", 1) or 1)
     source_text_mapping = (
@@ -468,6 +483,7 @@ def _vector_index_mapping(profile: EmbeddingProfile) -> dict[str, object]:
                 "content": dict(source_text_mapping),
                 "display_text": dict(source_text_mapping),
                 "retrieval_text": {"type": "text"},
+                **({"search_text_revision": {"type": "integer"}} if mapping_version >= 2 else {}),
                 "markdown_content": dict(source_text_mapping),
                 # Renderer source is never a retrieval field, including while
                 # reading legacy profiles.

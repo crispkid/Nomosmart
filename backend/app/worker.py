@@ -128,6 +128,7 @@ celery_app.conf.task_ignore_result = True
 celery_app.conf.beat_scheduler = "app.services.directory_schedule:DirectoryBeatScheduler"
 celery_app.conf.beat_max_loop_interval = 60
 celery_app.conf.timezone = settings.identity_sync_timezone
+SEARCH_TEXT_UPGRADE_SECONDS = 600.0
 celery_app.conf.beat_schedule = {
     "record-runtime-heartbeat": {"task": "app.worker.record_runtime_heartbeat", "schedule": float(settings.identity_sync_heartbeat_seconds)},
     "queue-daily-identity-sync": {"task": "app.worker.queue_scheduled_directory_sync_v2", "schedule": DirectoryDailySchedule(run_every=settings.beat_directory_schedule_check_seconds, app=celery_app)},
@@ -139,6 +140,8 @@ celery_app.conf.beat_schedule = {
     "cleanup-authentication-retention": {"task": "app.worker.cleanup_authentication_retention", "schedule": float(settings.beat_auth_retention_cleanup_seconds)},
     "recover-staging-retention": {"task": "app.worker.recover_staging_retention", "schedule": float(settings.staging_retention_recovery_seconds)},
     "cleanup-public-api-retention": {"task": "app.worker.cleanup_public_api_retention", "schedule": float(settings.beat_public_api_retention_cleanup_seconds)},
+    # CHG-578 REINDEX578-001: brings older search chunks to the current text layout; idle once every index is current.
+    "upgrade-search-text-indices": {"task": "app.worker.upgrade_search_text_indices", "schedule": SEARCH_TEXT_UPGRADE_SECONDS},
 }
 # CHG-575 PERF575-001: a fixed-interval tick that waited longer than its own interval is dropped, so a
 # backlog never releases a burst of duplicate ticks; the next tick runs as usual. The daily directory
@@ -502,6 +505,13 @@ def recover_embedding_rebuilds_task() -> None:
         recover_embedding_rebuilds(session, settings)
     # Retries the vector and index cleanup that failed after a rebuild.
     retry_rebuild_cleanup(factory, settings)  # CHG-520 REEMB520-002
+
+
+@celery_app.task(name="app.worker.upgrade_search_text_indices")
+def upgrade_search_text_indices_task() -> None:
+    from app.domain.search_text_upgrade import upgrade_search_text_indices
+
+    upgrade_search_text_indices(settings)
 
 
 @celery_app.task(name="app.worker.run_chunk_artifact_reconciliation", acks_late=True, reject_on_worker_lost=True)

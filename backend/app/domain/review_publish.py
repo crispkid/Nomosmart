@@ -168,12 +168,13 @@ class LiveOpenSearchPublishedAdapter:
         checksum = chunk_checksum(chunks)
         base = self.settings.opensearch_url.rstrip("/")
         self._ensure_index(base, index, profile, verify=True)
+        from app.domain.extraction_pipeline import without_unread_copies  # CHG-578 TEXTCOPY578-001
         entries: list[tuple[str, str]] = []
         for chunk, doc_id, vector, retrieval_text in zip(chunks, document_ids, vectors, retrieval_texts, strict=True):
             entries.append((
                 json.dumps({"index": {"_index": index, "_id": doc_id}}, ensure_ascii=False),
                 json.dumps(
-                    {
+                    without_unread_copies({
                         "index_scope": "published",
                         "project_id": str(project_id),
                         "document_id": str(document.id),
@@ -206,7 +207,7 @@ class LiveOpenSearchPublishedAdapter:
                         "mapping_version": profile.mapping_version,
                         "version_status": "published",
                         "published_at": datetime.now(UTC).isoformat(),
-                    },
+                    }, int(profile.mapping_version or 1)),
                     ensure_ascii=False,
                 ),
             ))
@@ -743,6 +744,7 @@ def _vector_index_mapping(profile: EmbeddingProfile) -> dict[str, object]:
                 # reading legacy profiles.
                 "display_markdown": {"type": "text", "index": False},
                 "retrieval_text": {"type": "text"},
+                **({"search_text_revision": {"type": "integer"}} if mapping_version >= 2 else {}),
                 "markdown_content": dict(source_text_mapping),
                 "content_type": {"type": "keyword"},
                 "heading_path": {"type": "text", "fields": {"keyword": {"type": "keyword", "ignore_above": 512}}},
