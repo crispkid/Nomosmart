@@ -13,7 +13,11 @@
 
 ### 修正
 
-- 升級說明：Helm 只換映像、漏了需要的移轉時，舊的 Backend、Frontend 與 Worker 照常服務，但預設的獨立 Beat 會停止，直到移轉完成。先前文件寫成舊 Beat 會繼續執行。
+- 升級說明與部署說明：Helm 只換映像、漏了需要的移轉時，舊的 Backend、Frontend 與 Worker 照常服務，但預設的獨立 Beat 會停止，直到移轉完成。先前文件寫成舊 Beat 會繼續執行。
+
+### 相依套件
+
+- 後端映像（amd64）：Ubuntu 套件改用 2026-12-12 的 snapshot（`UBUNTU_SNAPSHOT=20261212T000000Z`），其中 tar 為 1.35+dfsg-3ubuntu0.5。
 
 ## [0.6.4]
 

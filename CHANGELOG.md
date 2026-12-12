@@ -14,9 +14,14 @@ image digests and known limitations.
 
 ### Fixed
 
-- Upgrade guide: an image-only Helm upgrade that skips a needed migration keeps the old
+- Upgrade guide and deployment guide: an image-only Helm upgrade that skips a needed migration keeps the old
   Backend, Frontend and Worker serving, but the default standalone Beat stops until the migration has run. The
-  guide previously said the old Beat keeps running.
+  guides previously said the old Beat keeps running.
+
+### Dependencies
+
+- Backend image (amd64): Ubuntu packages come from the 2026-12-12 snapshot (`UBUNTU_SNAPSHOT=20261212T000000Z`),
+  which includes tar 1.35+dfsg-3ubuntu0.5.
 
 ## [0.6.4]
 
