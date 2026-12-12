@@ -17,6 +17,8 @@ image digests and known limitations.
 - Upgrade guide and deployment guide: an image-only Helm upgrade that skips a needed migration keeps the old
   Backend, Frontend and Worker serving, but the default standalone Beat stops until the migration has run. The
   guides previously said the old Beat keeps running.
+- Sign-in: opening the application in a browser that has never signed in goes to the login page without the
+  "Your session has expired" notice. The notice still appears when an existing session has ended.
 
 ### Dependencies
 
