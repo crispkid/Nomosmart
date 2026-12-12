@@ -30,10 +30,6 @@ def tag_details_query(session: Session, source_model, link_filter) -> list[Knowl
     return [_tag_response(link, tag) for link, tag in _tag_rows(session, source_model, link_filter)]
 
 
-def chunk_tag_details(session: Session, chunk_id: UUID) -> list[KnowledgeTagResponse]:
-    return tag_details_query(session, ChunkTag, ChunkTag.chunk_id == chunk_id)
-
-
 def chunk_tag_details_map(session: Session, chunk_ids: list[UUID]) -> dict[UUID, list[KnowledgeTagResponse]]:
     """Tag details of many chunks in one query (CHG-524 QBATCH524-001); chunks without tags map to an empty list."""
     details: dict[UUID, list[KnowledgeTagResponse]] = {chunk_id: [] for chunk_id in chunk_ids}

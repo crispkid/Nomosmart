@@ -35,7 +35,6 @@ stream_logger = logging.getLogger("nomosmart.responses")
 PROJECT_MODEL_PREFIX = "nomosmart:project/"
 RESPONSE_ID_PREFIX = "resp_"
 QUESTION_MAX_LENGTH = 4000
-NO_ANSWER_STATUS = "no_answer"
 
 _CITATION_MARKER = re.compile(r"\[(\d+)\]")
 

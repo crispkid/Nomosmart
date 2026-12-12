@@ -18,7 +18,6 @@ from sqlalchemy import desc, select
 from app.db.models import Chunk, ChunkReference, ChunkTag, DocumentVersion, EmbeddingBuild, EmbeddingBuildVector
 
 REUSED_FROM = "station_reused_from"
-POOL_KEY = "station_reuse_pool"
 
 
 def _key(chunk: Chunk) -> tuple[str, tuple[str, ...]]:
