@@ -6,6 +6,8 @@ This is an operating guide.
 
 ## Docker Compose
 
+Compose needs Docker Engine 25 or later (health checks use `start_interval`).
+
 Prepare the operator `deploy/docker/nomosmart.env` from the [public example](docker/nomosmart.env.example), referenced platform Secret files, trusted edge/datastore TLS, a real directory Bind password and the [bootstrap configuration](docker/auth-bootstrap.example.json). The JSON contains configuration plus `admin_group_id`, not passwords. The group must exist in the real directory and contain the intended first administrator.
 
 The package tool can generate platform Secret/TLS inputs; inspect `./deploy/package/nomosmart-package init --help` for the target/profile first. In a signed version package it verifies the package before writing anything and needs the independently trusted signer fingerprint through `--trusted-release-fingerprint` or `NOMOSMART_TRUSTED_FINGERPRINT` (the argument wins); `./nomosmart up` takes the same input for a fresh install. Existing generations are not automatically overwritten or rotated. Operator directory/OIDC credentials must match real external accounts, not a newly generated substitute. Protect credential files as regular owner-only files. An empty public previous-keyring example contains no keys; real previous keys require a private file.
@@ -128,7 +130,10 @@ behavior unchanged from earlier versions. Set them in `deploy/docker/nomosmart.e
 | `NOMOSMART_CELERY_SHORT_TASK_SOFT_TIME_LIMIT_SECONDS` | 300 | 300 for heartbeat, scheduling, outbox dispatch, notification and recovery tasks (hard limit +30 s) |
 | `NOMOSMART_CELERY_LONG_TASK_SOFT_TIME_LIMIT_SECONDS` | 0 (no limit) | Set only after measuring the longest OCR, directory sync, validation and graph sync runs |
 | `NOMOSMART_CELERY_VISIBILITY_TIMEOUT_SECONDS` | 3600 | Larger than the longest late-acknowledged task, or Redis redelivers it |
-| `FRONTEND_MEM_LIMIT` / `BACKEND_MEM_LIMIT` / `WORKER_MEM_LIMIT` / `BEAT_MEM_LIMIT` (Compose) | 1g / 2g / 4g / 512m | Raise the worker limit for large OCR documents |
+| `BACKEND_WORKERS` (Compose) | 2 | API processes in the backend container. Helm runs one process per Pod; scale Helm with replicas |
+| `COMPOSE_LOG_MAX_SIZE` / `COMPOSE_LOG_MAX_FILES` (Compose) | 10m / 5 | Each container's log file size and how many rotated files are kept |
+| `OPENSEARCH_INDEX_REPLICAS` | auto | `auto` uses 0 replicas on one OpenSearch data node and 1 on two or more; or set 0–9. Existing indexes are aligned within about 10 minutes |
+| `FRONTEND_MEM_LIMIT` / `BACKEND_MEM_LIMIT` / `WORKER_MEM_LIMIT` / `BEAT_MEM_LIMIT` (Compose) | 320m / 1792m / 1792m / 320m | `BACKEND_MEM_LIMIT` covers every `BACKEND_WORKERS` process; raise it with more workers. Raise the worker limit for large OCR documents |
 | `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS` / `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS` | 0 / 30 | Retries after HTTP 429, 503 or 529 for Tagging (processing, content updates and the auto-tag buttons), Embedding builds and OCR (OCR also only while its document deadline allows the wait). Each wait follows `Retry-After` when the provider sends it (giving up at once when it asks for longer than the maximum), otherwise 1, 2, 4… seconds with jitter. A Tagging, OCR or Embedding model's own retry settings take precedence. Chat, streaming answers, Judge, reranking and query embeddings never retry. A 503 or 529 can mean the provider already handled the request, so a resend may be billed twice; OCR usage records how many such resends happened (`unconfirmed_retries`). If you set `NOMOSMART_CELERY_LONG_TASK_SOFT_TIME_LIMIT_SECONDS`, keep it above retries × maximum wait |
 | `NOMOSMART_TAGGING_MAX_CONCURRENCY` | 1 | Tagging Model calls one document's auto-tag step sends at once (1–16). Calls at once across the deployment are worker replicas × `CELERY_WORKER_CONCURRENCY` (Helm `worker.concurrency`, default 2) × this value; for example 1 replica, 2 documents and 4 give up to 8. Raise it only within the Tagging Model provider's rate limit; a single-GPU local model may not get faster |
 
@@ -548,6 +553,8 @@ legacy snapshots remain readable and no migration/backfill is needed.
 `worker.resources` fallback, including compatible contract2 upgrades. A partial
 object overrides only its supplied `requests` / `limits` fields; unspecified
 CPU, memory and limits still inherit Worker. Empty child objects override nothing.
+Beat alone needs much less than Worker; a dedicated Beat fits in
+`{requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: 500m, memory: 320Mi}}`.
 The standalone Beat, HA Beat and capacity report use the same copied merge,
 so resolving Beat never changes Worker resources or their capacity report.
 

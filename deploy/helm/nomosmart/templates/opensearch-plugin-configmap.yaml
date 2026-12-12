@@ -1,4 +1,4 @@
-{{- if eq .Values.opensearch.mode "bundled" }}
+{{- if and (eq .Values.opensearch.mode "bundled") .Values.opensearch.snapshot.enabled }}
 {{- $script := .Files.Get "files/install-repository-s3.sh" }}
 {{- if not $script }}{{ fail "official OpenSearch plugin initialization script is required" }}{{ end }}
 apiVersion: v1

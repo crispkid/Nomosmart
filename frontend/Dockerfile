@@ -25,7 +25,8 @@ RUN npm install --global --ignore-scripts --no-audit --no-fund /tmp/npm-11.21.1.
 FROM base AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
+# CHG-579 NPMPROD579-001: the build needs no test or lint packages.
+RUN npm ci --omit=dev --no-audit --no-fund
 
 FROM base AS builder
 WORKDIR /app

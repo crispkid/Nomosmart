@@ -269,6 +269,10 @@ class LiveOpenSearchStagingIndexAdapter:
 
     def _ensure_index(self, base: str, index: str, profile: EmbeddingProfile) -> None:
         mapping = _vector_index_mapping(profile)
+        from app.domain.index_replicas import index_replica_count
+
+        # CHG-579 REPLICA579-001: a single-node cluster gets no replica it could never place.
+        mapping["settings"]["index"]["number_of_replicas"] = index_replica_count(self.settings)
         if self.ownership is not None:
             from app.domain.index_residue import OWNER_META
             mapping["mappings"]["_meta"] = {OWNER_META: self.ownership}

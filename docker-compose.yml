@@ -4,6 +4,13 @@ x-nomosmart-env-file: &nomosmart_env_file
   - path: ./deploy/docker/nomosmart.env
     required: false
 
+# CHG-579 LOGCAP579-001: every service keeps at most COMPOSE_LOG_MAX_FILES files of COMPOSE_LOG_MAX_SIZE.
+x-logging: &default_logging
+  driver: json-file
+  options:
+    max-size: ${COMPOSE_LOG_MAX_SIZE:-10m}
+    max-file: "${COMPOSE_LOG_MAX_FILES:-5}"
+
 x-backend-volumes: &backend_volumes
   - ${AUTH_CA_DIRECTORY:-./deploy/docker/auth-ca}:/etc/nomosmart/auth-ca:ro
   - ${AUTH_BOOTSTRAP_CONFIG_FILE:-./deploy/docker/auth-bootstrap.example.json}:/etc/nomosmart/auth-bootstrap.json:ro
@@ -166,7 +173,8 @@ x-backend-environment: &backend_environment
 
 services:
   edge:
-    image: ${EDGE_IMAGE:-nginx:1.27.5-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10}
+    logging: *default_logging
+    image: ${EDGE_IMAGE:-nginx:1.28.3-alpine@sha256:a8b39bd9cf0f83869a2162827a0caf6137ddf759d50a171451b335cecc87d236}
     env_file: *nomosmart_env_file
     environment:
       NOMOSMART_PUBLIC_HOST: ${NOMOSMART_PUBLIC_HOST:-nomosmart.local}
@@ -197,14 +205,17 @@ services:
       interval: 20s
       timeout: 5s
       retries: 10
+      start_period: 60s
+      start_interval: 2s
     networks: [edge, application]
     restart: unless-stopped
 
   frontend:
+    logging: *default_logging
     image: ${FRONTEND_IMAGE:-nomosmart/frontend:0.6.4}
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
-    mem_limit: ${FRONTEND_MEM_LIMIT:-1g}
+    mem_limit: ${FRONTEND_MEM_LIMIT:-320m}
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -235,16 +246,22 @@ services:
       interval: 20s
       timeout: 5s
       retries: 10
+      start_period: 120s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
   backend:
+    logging: *default_logging
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.4}
-    mem_limit: ${BACKEND_MEM_LIMIT:-2g}
+    mem_limit: ${BACKEND_MEM_LIMIT:-1792m}
     build: *backend_build
     env_file: *nomosmart_env_file
-    environment: *backend_environment
+    environment:
+      <<: *backend_environment
+      # CHG-579 WORKERS579-001: uvicorn reads WEB_CONCURRENCY as its process count.
+      WEB_CONCURRENCY: ${BACKEND_WORKERS:-2}
     secrets: *backend_secrets
     command: ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
     expose: ["8000"]
@@ -282,13 +299,16 @@ services:
       interval: 20s
       timeout: 5s
       retries: 12
+      start_period: 240s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
   celery-worker:
+    logging: *default_logging
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.4}
-    mem_limit: ${WORKER_MEM_LIMIT:-4g}
+    mem_limit: ${WORKER_MEM_LIMIT:-1792m}
     build: *backend_build
     env_file: *nomosmart_env_file
     secrets: *backend_secrets
@@ -315,13 +335,16 @@ services:
       interval: 20s
       timeout: 10s
       retries: 6
+      start_period: 120s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
   celery-beat:
+    logging: *default_logging
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.4}
-    mem_limit: ${BEAT_MEM_LIMIT:-512m}
+    mem_limit: ${BEAT_MEM_LIMIT:-320m}
     build: *backend_build
     env_file: *nomosmart_env_file
     environment: *backend_environment
@@ -341,10 +364,13 @@ services:
       interval: 20s
       timeout: 5s
       retries: 6
+      start_period: 60s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
   migration:
+    logging: *default_logging
     user: "0:0"
     entrypoint: ["/opt/nomosmart/compose-secret-entrypoint.sh", "migration", "flyway"]
     tmpfs: ["/run/nomosmart:rw,noexec,nosuid,nodev,size=16m,mode=0700"]
@@ -375,6 +401,7 @@ services:
     restart: "no"
 
   deployment-bootstrap:
+    logging: *default_logging
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.4}
     build: *backend_build
@@ -413,6 +440,7 @@ services:
     restart: "no"
 
   deployment-finalize:
+    logging: *default_logging
     <<: *nonroot_runtime
     profiles: ["finalize"]
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.4}
@@ -429,6 +457,7 @@ services:
     restart: "no"
 
   postgresql:
+    logging: *default_logging
     entrypoint: ["/opt/nomosmart/compose-secret-entrypoint.sh", "postgresql", "docker-entrypoint.sh"]
     # A Compose entrypoint override clears the image CMD; preserve it explicitly.
     command: ["postgres"]
@@ -462,10 +491,13 @@ services:
       interval: 10s
       timeout: 5s
       retries: 15
+      start_period: 60s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
   redis:
+    logging: *default_logging
     profiles: ["redis"]
     image: ${REDIS_IMAGE:-redis:7.4.2-alpine@sha256:02419de7eddf55aa5bcf49efb74e88fa8d931b4d77c07eff8a6b2144472b6952}
     entrypoint: ["/bin/sh", "-ec"]
@@ -487,26 +519,13 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+      start_period: 30s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
-  opensearch-plugin-init:
-    profiles: ["opensearch"]
-    image: ${OPENSEARCH_IMAGE:-opensearchproject/opensearch:2.19.6@sha256:e321cb03c643874c42240458a618db56bc1e4fc143b10c41bec653542bc6851b}
-    user: "1000:1000"
-    entrypoint: ["/bin/sh", "/opt/nomosmart/install-repository-s3.sh"]
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    environment:
-      OPENSEARCH_REPOSITORY_S3_URL: ${OPENSEARCH_REPOSITORY_S3_URL:-https://artifacts.opensearch.org/releases/plugins/repository-s3/2.19.6/repository-s3-2.19.6.zip}
-      OPENSEARCH_REPOSITORY_S3_SHA256: ${OPENSEARCH_REPOSITORY_S3_SHA256:-060a1bef96e6e370aaaaa26b146e0f2eb9c236d21e3c57b5826c7f5cc7bdd0a5}
-    volumes:
-      - opensearch_plugins:/usr/share/opensearch/plugins
-      - ./deploy/opensearch/install-repository-s3.sh:/opt/nomosmart/install-repository-s3.sh:ro
-    networks: [application]
-    restart: "no"
-
   opensearch:
+    logging: *default_logging
     profiles: ["opensearch"]
     image: ${OPENSEARCH_IMAGE:-opensearchproject/opensearch:2.19.6@sha256:e321cb03c643874c42240458a618db56bc1e4fc143b10c41bec653542bc6851b}
     entrypoint: ["/opt/nomosmart/secret-env-entrypoint.sh", "/usr/share/opensearch/opensearch-docker-entrypoint.sh"]
@@ -524,23 +543,22 @@ services:
     expose: ["9200", "9600"]
     volumes:
       - opensearch_data:/usr/share/opensearch/data
-      - opensearch_plugins:/usr/share/opensearch/plugins:ro
       - ./deploy/docker/secret-env-entrypoint.sh:/opt/nomosmart/secret-env-entrypoint.sh:ro
       - ${OPENSEARCH_TLS_CERT_FILE:-./deploy/docker/generated/current/tls/active/opensearch.crt}:/usr/share/opensearch/config/tls/opensearch_cert.pem:ro
       - ${OPENSEARCH_TLS_KEY_FILE:-./deploy/docker/generated/current/tls/active/opensearch.key}:/usr/share/opensearch/config/tls/opensearch_key.pem:ro
       - ${OPENSEARCH_TLS_CA_FILE:-./deploy/docker/generated/current/tls/active/opensearch-ca.crt}:/usr/share/opensearch/config/tls/opensearch_ca.pem:ro
-    depends_on:
-      opensearch-plugin-init:
-        condition: service_completed_successfully
     healthcheck:
       test: ["CMD-SHELL", "printf 'user = \"admin:%s\"\n' \"$$(cat /run/secrets/opensearch_admin_password)\" | curl --config - --cacert /usr/share/opensearch/config/tls/opensearch_ca.pem --resolve opensearch:9200:127.0.0.1 -fsS https://opensearch:9200/_cluster/health >/dev/null"]
       interval: 20s
       timeout: 10s
       retries: 20
+      start_period: 180s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
   neo4j:
+    logging: *default_logging
     profiles: ["neo4j"]
     image: ${NEO4J_IMAGE:-neo4j:5.26.31-community-ubi10@sha256:14914a90b81ead231c7ae5cffba5199f243a02c24ebb57f3283c7e5cf31d9952}
     entrypoint: ["/opt/nomosmart/secret-env-entrypoint.sh", "/startup/docker-entrypoint.sh"]
@@ -562,10 +580,13 @@ services:
       interval: 20s
       timeout: 10s
       retries: 20
+      start_period: 180s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
   rustfs:
+    logging: *default_logging
     user: "0:0"
     entrypoint: ["/opt/nomosmart/compose-secret-entrypoint.sh", "rustfs", "/entrypoint.sh", "rustfs"]
     tmpfs: ["/run/nomosmart:rw,noexec,nosuid,nodev,size=16m,mode=0700"]
@@ -591,10 +612,13 @@ services:
       interval: 20s
       timeout: 10s
       retries: 20
+      start_period: 60s
+      start_interval: 2s
     networks: [application]
     restart: unless-stopped
 
   debug-ports:
+    logging: *default_logging
     profiles: ["debug"]
     image: ${DEBUG_PROXY_IMAGE:-alpine/socat:1.8.0.1@sha256:87d88ff79bf42ca723fb360e9585c40e2923a2f4df9b9d148b127568ef6b99e7}
     entrypoint: ["/bin/sh", "-c"]
@@ -622,7 +646,6 @@ networks:
   application:
 
 volumes:
-  opensearch_plugins:
   upload_scratch:
   postgres_data:
   redis_data:

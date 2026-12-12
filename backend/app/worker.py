@@ -142,6 +142,8 @@ celery_app.conf.beat_schedule = {
     "cleanup-public-api-retention": {"task": "app.worker.cleanup_public_api_retention", "schedule": float(settings.beat_public_api_retention_cleanup_seconds)},
     # CHG-578 REINDEX578-001: brings older search chunks to the current text layout; idle once every index is current.
     "upgrade-search-text-indices": {"task": "app.worker.upgrade_search_text_indices", "schedule": SEARCH_TEXT_UPGRADE_SECONDS},
+    # CHG-579 REPLICA579-001: same cadence; idle once every index has the configured replica count.
+    "align-index-replicas": {"task": "app.worker.align_index_replicas", "schedule": SEARCH_TEXT_UPGRADE_SECONDS},
 }
 # CHG-575 PERF575-001: a fixed-interval tick that waited longer than its own interval is dropped, so a
 # backlog never releases a burst of duplicate ticks; the next tick runs as usual. The daily directory
@@ -512,6 +514,13 @@ def upgrade_search_text_indices_task() -> None:
     from app.domain.search_text_upgrade import upgrade_search_text_indices
 
     upgrade_search_text_indices(settings)
+
+
+@celery_app.task(name="app.worker.align_index_replicas")
+def align_index_replicas_task() -> None:
+    from app.domain.index_replicas import align_index_replicas
+
+    align_index_replicas(settings)
 
 
 @celery_app.task(name="app.worker.run_chunk_artifact_reconciliation", acks_late=True, reject_on_worker_lost=True)

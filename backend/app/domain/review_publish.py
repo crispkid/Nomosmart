@@ -262,6 +262,10 @@ class LiveOpenSearchPublishedAdapter:
 
     def _ensure_index(self, base: str, index: str, profile: EmbeddingProfile, *, verify: bool = True) -> None:
         mapping = _vector_index_mapping(profile)
+        from app.domain.index_replicas import index_replica_count
+
+        # CHG-579 REPLICA579-001: a single-node cluster gets no replica it could never place.
+        mapping["settings"]["index"]["number_of_replicas"] = index_replica_count(self.settings)
         try:
             self.request("PUT", f"{base}/{index}", json.dumps(mapping).encode("utf-8"), allow_existing_index=False)
         except AppError:

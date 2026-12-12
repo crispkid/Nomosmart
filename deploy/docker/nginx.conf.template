@@ -1,6 +1,17 @@
 log_format nomosmart_safe '$remote_addr [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent';
 access_log /var/log/nginx/access.log nomosmart_safe;
 
+# CHG-579 EDGE579-001: reused upstream connections (HTTP/1.1 keep-alive).
+upstream nomosmart_frontend {
+    server ${FRONTEND_EDGE_AUTHORITY};
+    keepalive 16;
+}
+
+upstream nomosmart_backend {
+    server ${BACKEND_EDGE_AUTHORITY};
+    keepalive 16;
+}
+
 server {
     listen 80;
     server_name ${NOMOSMART_PUBLIC_HOST};
@@ -18,6 +29,7 @@ server {
 
 server {
     listen 443 ssl;
+    http2 on;
     ${NOMOSMART_ONBOARDING_ACCESS_RULES}
     server_name ${NOMOSMART_PUBLIC_HOST};
 
@@ -48,7 +60,7 @@ server {
         proxy_cache off;
         proxy_next_upstream off;
         proxy_read_timeout ${PUBLIC_API_READ_TIMEOUT_SECONDS}s;
-        proxy_pass ${BACKEND_EDGE_UPSTREAM};
+        proxy_pass http://nomosmart_backend;
     }
 
     # Same authenticated Frontend proxy, not a new direct Backend entrypoint.
@@ -60,7 +72,9 @@ server {
         proxy_set_header X-Forwarded-Port ${EDGE_HTTPS_PORT};
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_pass ${FRONTEND_EDGE_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_pass http://nomosmart_frontend;
     }
 
     location ^~ /api/backend/projects/ {
@@ -70,7 +84,9 @@ server {
         proxy_set_header X-Forwarded-Port ${EDGE_HTTPS_PORT};
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_pass ${FRONTEND_EDGE_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_pass http://nomosmart_frontend;
     }
 
     location / {
@@ -79,6 +95,8 @@ server {
         proxy_set_header X-Forwarded-Port ${EDGE_HTTPS_PORT};
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header X-Forwarded-For $remote_addr;
-        proxy_pass ${FRONTEND_EDGE_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_pass http://nomosmart_frontend;
     }
 }
