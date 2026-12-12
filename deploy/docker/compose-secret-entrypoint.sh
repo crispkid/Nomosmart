@@ -67,7 +67,7 @@ copy_file() {
 }
 
 # Only allowlisted files actually mounted for this service are prepared.
-names='auth_encryption_key auth_previous_keys directory_bind_password app_encryption_key database_url redis_url celery_broker_url celery_result_backend s3_access_key_id rustfs_secret_access_key opensearch_service_password neo4j_service_password oidc_client_secret break_glass_initial_password opensearch_admin_password neo4j_admin_password database_migration_password postgres_admin_password postgres_app_password postgres_migration_password '
+names='auth_encryption_key auth_previous_keys directory_bind_password app_encryption_key database_url redis_url celery_broker_url s3_access_key_id rustfs_secret_access_key opensearch_service_password neo4j_service_password oidc_client_secret break_glass_initial_password opensearch_admin_password neo4j_admin_password database_migration_password postgres_admin_password postgres_app_password postgres_migration_password '
 [ -d /run/secrets ] && [ ! -L /run/secrets ] || fail "Secret mount is required" 66
 for name in $names; do
   if [ -e "/run/secrets/$name" ] || [ -L "/run/secrets/$name" ]; then
@@ -76,7 +76,7 @@ for name in $names; do
 done
 
 # No full environment dump: only known path-valued configuration is read.
-variables='AUTH_ENCRYPTION_KEY_FILE AUTH_ENCRYPTION_PREVIOUS_KEYS_FILE DIRECTORY_BIND_PASSWORD_FILE APP_ENCRYPTION_KEY_FILE DATABASE_URL_FILE REDIS_URL_FILE CELERY_BROKER_URL_FILE CELERY_RESULT_BACKEND_FILE S3_ACCESS_KEY_ID_FILE S3_SECRET_ACCESS_KEY_FILE OPENSEARCH_PASSWORD_FILE NEO4J_PASSWORD_FILE OIDC_CLIENT_SECRET_FILE BREAK_GLASS_INITIAL_PASSWORD_FILE OPENSEARCH_ADMIN_PASSWORD_FILE NEO4J_ADMIN_PASSWORD_FILE POSTGRES_PASSWORD_FILE NOMOSMART_DB_PASSWORD_FILE NOMOSMART_MIGRATION_PASSWORD_FILE '
+variables='AUTH_ENCRYPTION_KEY_FILE AUTH_ENCRYPTION_PREVIOUS_KEYS_FILE DIRECTORY_BIND_PASSWORD_FILE APP_ENCRYPTION_KEY_FILE DATABASE_URL_FILE REDIS_URL_FILE CELERY_BROKER_URL_FILE S3_ACCESS_KEY_ID_FILE S3_SECRET_ACCESS_KEY_FILE OPENSEARCH_PASSWORD_FILE NEO4J_PASSWORD_FILE OIDC_CLIENT_SECRET_FILE BREAK_GLASS_INITIAL_PASSWORD_FILE OPENSEARCH_ADMIN_PASSWORD_FILE NEO4J_ADMIN_PASSWORD_FILE POSTGRES_PASSWORD_FILE NOMOSMART_DB_PASSWORD_FILE NOMOSMART_MIGRATION_PASSWORD_FILE '
 for variable in $variables; do
   # env_file also contains operator-side source selectors. Only this profile's
   # mounted credentials are runtime inputs; never follow a host file path.

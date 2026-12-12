@@ -2981,7 +2981,6 @@
   "systemServicePostgresql": "Database",
   "systemServiceRedis": "Cache",
   "systemServiceCeleryBroker": "Job queue",
-  "systemServiceCeleryResultBackend": "Job result store",
   "systemServiceS3": "Object storage",
   "systemServiceOpensearch": "Search index",
   "systemServiceNeo4j": "Knowledge graph",

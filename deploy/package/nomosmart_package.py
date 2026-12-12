@@ -129,8 +129,6 @@ HELM_SECRET_KEYS: Final[dict[str, str]] = {
     "database_migration_user": "DATABASE_MIGRATION_USER",
     "database_migration_password": "DATABASE_MIGRATION_PASSWORD",
     "redis_url": "REDIS_URL",
-    "celery_broker_url": "CELERY_BROKER_URL",
-    "celery_result_backend": "CELERY_RESULT_BACKEND",
     "s3_access_key_id": "S3_ACCESS_KEY_ID",
     "neo4j_auth": "NEO4J_AUTH",
 }
@@ -826,8 +824,6 @@ def _build_values(
             "database_migration_user": USERNAMES["postgres_migration"],
             "database_migration_password": postgres_migration_password,
             "redis_url": f"{redis_scheme}://{USERNAMES['redis_service']}:{redis_password_uri}@{redis_host}:{redis_port}/0",
-            "celery_broker_url": f"{redis_scheme}://{USERNAMES['redis_service']}:{redis_password_uri}@{redis_host}:{redis_port}/0",
-            "celery_result_backend": f"{redis_scheme}://{USERNAMES['redis_service']}:{redis_password_uri}@{redis_host}:{redis_port}/1",
             "s3_access_key_id": USERNAMES["rustfs"],
             "neo4j_auth": f"{USERNAMES['neo4j_admin']}/{values['neo4j_admin_password']}",
         }

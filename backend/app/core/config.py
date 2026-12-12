@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from functools import lru_cache
 import hashlib
-import json
 from ipaddress import IPv4Network, IPv6Network, ip_network
 import os
 from pathlib import Path
@@ -24,7 +23,6 @@ SECRET_FILE_FIELDS = frozenset(
         "auth_encryption_key",
         "directory_bind_password",
         "celery_broker_url",
-        "celery_result_backend",
         "database_url",
         "neo4j_admin_password",
         "neo4j_password",
@@ -150,8 +148,8 @@ class Settings(MigrationProbeSettings):
     db_statement_timeout_ms: int = Field(default=0, ge=0, le=86400000, validation_alias="NOMOSMART_DB_STATEMENT_TIMEOUT_MS")
     db_idle_in_transaction_timeout_ms: int = Field(default=0, ge=0, le=86400000, validation_alias="NOMOSMART_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS")
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
-    celery_broker_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
-    celery_result_backend: SecretStr = SecretStr("redis://127.0.0.1:6379/1")
+    # CHG-579 SECRETS579-001: empty means "use REDIS_URL"; the broker and the application share one Redis database.
+    celery_broker_url: SecretStr = SecretStr("")
     redis_ha_mode: Literal["standalone", "sentinel"] = "standalone"
     redis_sentinel_nodes: str = ""
     redis_sentinel_master_name: str = "nomosmart"
@@ -376,6 +374,8 @@ class Settings(MigrationProbeSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self) -> Self:
+        if not self.celery_broker_url.get_secret_value().strip():
+            self.celery_broker_url = self.redis_url
         _neo4j_transport(self.neo4j_uri, self.neo4j_ca_cert_path)
         if not self.min_chunk_tokens <= self.target_chunk_tokens <= self.max_chunk_tokens:
             raise ValueError("Chunk token limits must satisfy MIN_CHUNK_TOKENS <= TARGET_CHUNK_TOKENS <= MAX_CHUNK_TOKENS")
