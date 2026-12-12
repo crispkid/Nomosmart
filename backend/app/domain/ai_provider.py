@@ -12,7 +12,7 @@ import httpx
 
 from app.api.schemas import ProjectChatCitation
 from app.core.config import Settings, get_settings
-from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_tls, verify_tls_setting
+from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_async_client, verify_tls_setting
 from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel
@@ -177,24 +177,24 @@ async def _stream_provider(model: AIModel, messages: list[dict[str, str]], setti
 async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, str], model: AIModel, protocol: str) -> AsyncIterator[AIProviderStreamChunk]:
     config = model.config or {}
     try:
-        # Honors the environment proxy settings; TLS keeps the fixed CA bundle.
-        async with httpx.AsyncClient(verify=provider_tls(_verify_tls(config)), timeout=_timeout(config), trust_env=True, follow_redirects=False) as client:  # CHG-535 RUNTIME535-001
-            async with client.stream("POST", url, json=body, headers=headers) as response:
-                if response.status_code >= 400:
-                    raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
-                async for line in response.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    raw = line[5:].strip()
-                    if not raw or raw == "[DONE]":
-                        continue
-                    try:
-                        payload = json.loads(raw)
-                    except json.JSONDecodeError as exc:
-                        raise AppError("model_stream_invalid", "Chat Model stream returned invalid JSON", status_code=502) from exc
-                    text, usage = _stream_payload(protocol, payload)
-                    if text or usage:
-                        yield AIProviderStreamChunk(text=text, token_usage=usage)
+        # CHG-575 PERF575-005: the loop's shared keep-alive client (proxy from the environment, fixed CA bundle).
+        client = provider_async_client(_verify_tls(config))
+        async with client.stream("POST", url, json=body, headers=headers, timeout=_timeout(config)) as response:
+            if response.status_code >= 400:
+                raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
+            async for line in response.aiter_lines():
+                if not line.startswith("data:"):
+                    continue
+                raw = line[5:].strip()
+                if not raw or raw == "[DONE]":
+                    continue
+                try:
+                    payload = json.loads(raw)
+                except json.JSONDecodeError as exc:
+                    raise AppError("model_stream_invalid", "Chat Model stream returned invalid JSON", status_code=502) from exc
+                text, usage = _stream_payload(protocol, payload)
+                if text or usage:
+                    yield AIProviderStreamChunk(text=text, token_usage=usage)
     except AppError:
         raise
     except (httpx.HTTPError, TimeoutError) as exc:
@@ -204,23 +204,23 @@ async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, st
 async def _stream_ndjson(url: str, body: dict[str, Any], headers: dict[str, str], model: AIModel) -> AsyncIterator[AIProviderStreamChunk]:
     config = model.config or {}
     try:
-        # Honors the environment proxy settings; TLS keeps the fixed CA bundle.
-        async with httpx.AsyncClient(verify=provider_tls(_verify_tls(config)), timeout=_timeout(config), trust_env=True, follow_redirects=False) as client:  # CHG-535 RUNTIME535-001
-            async with client.stream("POST", url, json=body, headers=headers) as response:
-                if response.status_code >= 400:
-                    raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
-                async for line in response.aiter_lines():
-                    if not line.strip():
-                        continue
-                    try:
-                        payload = json.loads(line)
-                    except json.JSONDecodeError as exc:
-                        raise AppError("model_stream_invalid", "Chat Model stream returned invalid JSON", status_code=502) from exc
-                    message = payload.get("message") if isinstance(payload.get("message"), dict) else {}
-                    usage = _ollama_usage(payload) if payload.get("done") else None
-                    text = str(message.get("content") or "")
-                    if text or usage:
-                        yield AIProviderStreamChunk(text=text, token_usage=usage)
+        # CHG-575 PERF575-005: the loop's shared keep-alive client (proxy from the environment, fixed CA bundle).
+        client = provider_async_client(_verify_tls(config))
+        async with client.stream("POST", url, json=body, headers=headers, timeout=_timeout(config)) as response:
+            if response.status_code >= 400:
+                raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
+            async for line in response.aiter_lines():
+                if not line.strip():
+                    continue
+                try:
+                    payload = json.loads(line)
+                except json.JSONDecodeError as exc:
+                    raise AppError("model_stream_invalid", "Chat Model stream returned invalid JSON", status_code=502) from exc
+                message = payload.get("message") if isinstance(payload.get("message"), dict) else {}
+                usage = _ollama_usage(payload) if payload.get("done") else None
+                text = str(message.get("content") or "")
+                if text or usage:
+                    yield AIProviderStreamChunk(text=text, token_usage=usage)
     except AppError:
         raise
     except (httpx.HTTPError, TimeoutError) as exc:

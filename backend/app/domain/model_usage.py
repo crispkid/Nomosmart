@@ -125,18 +125,22 @@ def _commit_usage_event(expected: AIModelUsageEvent, *, session_factory: session
         with factory() as writer:
             timeout = str(get_settings().model_usage_write_timeout_seconds * 1000) + "ms"
             writer.execute(text("SELECT set_config('lock_timeout', :timeout, true), set_config('statement_timeout', :timeout, true)"), {"timeout": timeout})
-            writer.execute(insert(AIModelUsageEvent.__table__).values(**values).on_conflict_do_nothing(index_elements=["id"]))
-            persisted = writer.scalar(select(AIModelUsageEvent).where(AIModelUsageEvent.id == expected.id))
+            # CHG-575 PERF575-008: the insert returns the stored row, so a new event costs one statement;
+            # only a repeated id (conflict) reads the existing row. The writer holds its connection for
+            # three round trips (timeouts, insert, commit) instead of five.
+            table = AIModelUsageEvent.__table__
+            row = writer.execute(insert(table).values(**values).on_conflict_do_nothing(index_elements=["id"])
+                                 .returning(*table.c)).mappings().first()
+            if row is None:
+                row = writer.execute(select(*table.c).where(table.c.id == expected.id)).mappings().first()
+            persisted = AIModelUsageEvent(**{a.key: row[a.columns[0].name] for a in attributes}) if row is not None else None
             if persisted is None or any(
                 getattr(persisted, a.key) != getattr(expected, a.key)
                 for a in attributes if a.key != "created_at"
             ):
                 raise AppError(conflict_code, "Model usage identity conflicts with persisted evidence", status_code=409)
             writer.commit()
-            # A custom real session factory may expire on commit. Materialize
-            # the evidence before its connection closes; no caller is touched.
-            writer.refresh(persisted)
-            writer.expunge(persisted)
+            # A detached copy built from the returned row: nothing to expire or refresh after commit.
             return persisted
     except SQLAlchemyError:
         logger.error("query_usage_persistence_unconfirmed", extra={"usage_event_id": str(expected.id), "model_id": str(expected.model_id), "usage_purpose": expected.usage_purpose})

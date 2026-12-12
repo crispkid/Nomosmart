@@ -210,11 +210,12 @@ class LiveOpenSearchPublishedAdapter:
                     ensure_ascii=False,
                 ),
             ))
-        from app.domain.extraction_pipeline import BULK_TIMEOUT_SECONDS, bulk_batches, validate_bulk_result
+        from app.domain.extraction_pipeline import BULK_TIMEOUT_SECONDS, bulk_batches, validate_bulk_result, with_refresh
         # The bulk write goes in size-bounded batches, each checked.
-        for body, batch_ids in bulk_batches(entries, list(document_ids)):  # CHG-520 IDX520-001
-            # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
-            payload = self.request("POST", f"{base}/_bulk?refresh=wait_for", body,
+        # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
+        # CHG-575 PERF575-004: only the last batch waits; its refresh covers the earlier batches too.
+        for refresh, body, batch_ids in with_refresh(bulk_batches(entries, list(document_ids))):  # CHG-520 IDX520-001
+            payload = self.request("POST", f"{base}/_bulk{refresh}", body,
                                    content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
             # FIX516-002: a bulk HTTP 200 can still hold failed items; publish only when every chunk was indexed.
             validate_bulk_result(payload, index=index, document_ids=batch_ids,

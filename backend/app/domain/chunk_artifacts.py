@@ -63,6 +63,10 @@ def chunk_artifact_state(version: DocumentVersion, active_chunk_count: int, *, s
     document = session.get(Document, version.document_id)
     if project is None or project.status != "active" or document is None or document.is_deleted or document.status == "deleted":
         return "failed", False, "retrieval_scope_denied"
+    # CHG-575 PERF575-003: one verification per version and transaction (same rule as CHG-523 D523-03);
+    # every check above still runs on each call.
+    if chunk_artifacts_verified(session, version):
+        return "ready", True, None
     try:
         with session.no_autoflush:
             if chunks is None:
@@ -72,6 +76,7 @@ def chunk_artifact_state(version: DocumentVersion, active_chunk_count: int, *, s
                 project=project, document=document, version=version, chunks=chunks, vectors=batch.vectors, profile=batch.profile)
     except AppError as exc:
         return "failed", False, exc.code
+    _remember_verified(session, version)
     return "ready", True, None
 
 

@@ -27,7 +27,7 @@ from app.domain.staging_retention import require_unexpired
 from app.domain.system_prompts import resolve_system_prompt
 from app.integrations import opensearch_client
 from sqlalchemy import or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from uuid import UUID
 
 logger = logging.getLogger("nomosmart.retrieval")
@@ -141,7 +141,11 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
 
     tuning = as_tuning(top_k)
     top_k = tuning.top_k
-    versions = list(session.scalars(select(DocumentVersion).where(DocumentVersion.id.in_(version_ids))))
+    statement = select(DocumentVersion).where(DocumentVersion.id.in_(version_ids))
+    if scope == "published":
+        # CHG-575 PERF575-007: published search never reads chunk_strategy (staging may build its index from it).
+        statement = statement.options(defer(DocumentVersion.chunk_strategy))
+    versions = list(session.scalars(statement))
     if {version.id for version in versions} != version_ids or any(version.project_id != project_id for version in versions):
         raise AppError("retrieval_scope_inconsistent", "Retrieval versions are inconsistent with project scope", status_code=409)
     # CHG-523 RETLOAD523-002: chunks are read for the hits that need them, not the whole scope up front.
