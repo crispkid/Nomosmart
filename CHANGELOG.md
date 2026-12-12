@@ -12,10 +12,20 @@ image digests and known limitations.
 
 ## [Unreleased]
 
-Database migration target: **076** (new migration V076).
+## [0.6.4]
+
+Database migration target: **076** (new migration V076). Read the 0.6.4 notes in [UPGRADING.md](UPGRADING.md) for
+the new migration target, the two-step Helm upgrade and rolling back.
 
 ### Changed
 
+- Sign-in: the login page says when the sign-in service cannot be reached, offers a Retry button, and tells a failed
+  sign-in caused by the service or by too many attempts apart from wrong credentials.
+- API: a session that ended because its account was disabled answers `403 user_disabled` instead of
+  `401 session_expired` while the account stays disabled, and `GET /api/v1/auth/session` adds the field `reason`
+  (`"account_unavailable"` or `null`). The other session responses are unchanged.
+- Images: the Backend and Frontend images set the permissions of their application files during the build, so
+  images built from a checkout with restrictive file permissions start normally.
 - Helm: the Worker keeps its liveness file in the subdirectory `heartbeat` of `worker.heartbeatDirectory`
   (default `/run/nomosmart-worker/heartbeat`), which the Worker creates with mode 0700. Compose and the image default
   are unchanged.
@@ -41,6 +51,10 @@ Database migration target: **076** (new migration V076).
   notice instead of the credentials message.
 - Frontend: when a session expires, unsent changes to the OCR output token limits in the system parameters are
   kept with the other unsent fields and can be restored after signing in again.
+- Frontend (mobile and accessibility): notifications stay above the bottom tab bar at 768px and below; the password
+  toggle and the emergency sign-in link are larger touch targets on mobile; the projects page tabs and the document
+  detail tabs on mobile support the arrow, Home and End keys; the time and status of unread notifications have
+  higher contrast.
 
 ### Dependencies
 
