@@ -472,7 +472,9 @@ version and the Pods are ready, with `installer.deploymentStage=operational`. Se
 Worker and Beat Pods (including the standalone Beat) start only after the database reaches the release's migration
 target, the same read-only check the Backend runs, and the release's bootstrap has finished. If only the image
 changes and no migration runs, the new Pods wait in their `deployment-evidence` init container and stop with
-`database_migration_target_missing` after `bootstrap.waitSeconds`; the previous Worker and Beat keep running.
+`database_migration_target_missing` after `bootstrap.waitSeconds`; the previous Worker keeps running. The default
+standalone Beat (`beat.haEnabled=false`) uses the `Recreate` strategy, so the old Beat stops as soon as the upgrade
+starts and scheduled tasks pause until the migration has run and the new Beat is ready.
 
 ## Network and diagnosis
 
