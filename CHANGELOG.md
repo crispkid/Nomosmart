@@ -12,6 +12,12 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+### Fixed
+
+- Upgrade guide: an image-only Helm upgrade that skips a needed migration keeps the old
+  Backend, Frontend and Worker serving, but the default standalone Beat stops until the migration has run. The
+  guide previously said the old Beat keeps running.
+
 ## [0.6.4]
 
 Database migration target: **076** (new migration V076). Read the 0.6.4 notes in [UPGRADING.md](UPGRADING.md) for
