@@ -29,8 +29,9 @@
    - **由安裝工具建立的 Helm 部署，目標版本有新移轉時：** 安裝工具完成後，部署的 values 是
      `installer.deploymentStage=operational`。這個階段 chart 不會產生 migration Job 與
      bootstrap Job，只改映像標籤升級時不會執行移轉：新的後端 Pod 會停在
-     `database_migration_target_missing`，舊版照常服務，資料不受影響。請用同一份檢視過的完整
-     values（含新的映像標籤）分兩次升級：
+     `database_migration_target_missing`，舊的 Backend、Frontend 與 Worker 照常服務，資料不受影響。
+     預設的獨立 Beat（`beat.haEnabled=false`）在升級開始時就會停止，排程工作會暫停，直到完成下面
+     兩個步驟。請用同一份檢視過的完整 values（含新的映像標籤）分兩次升級：
      1. 設定 `installer.deploymentStage=application`，`bootstrap.deploymentPhase` 維持
         `operational`、`bootstrap.finalize.enabled` 維持 `false`，用 `--wait --wait-for-jobs`
         升級。等 migration Job 顯示到達目標版本、bootstrap Job 完成、Pod 就緒。
@@ -91,7 +92,7 @@
 
 - 沒有資料庫移轉；移轉目標維持 075（checksum `-676671939`）。Helm 部署升級一次即可（見[通用步驟](#通用步驟)第 4 步）。
 - **Worker 與 Beat 等待移轉目標（Helm）。** Worker、Beat 與獨立 Beat Pod 的 `deployment-evidence` init 容器，現在也會以唯讀方式確認資料庫已到達該版本的移轉目標，與 Backend 相同。
-  日後升級若只換映像、漏了需要的移轉，新的 Pod 會等待最多 `bootstrap.waitSeconds`，然後以 `database_migration_target_missing` 結束；舊的 Worker 與 Beat 繼續執行，資料不受影響。
+  日後升級若只換映像、漏了需要的移轉，新的 Pod 會等待最多 `bootstrap.waitSeconds`，然後以 `database_migration_target_missing` 結束；舊的 Worker 繼續執行，資料不受影響。預設的獨立 Beat（`beat.haEnabled=false`）是先停再換，所以在移轉完成前會停止（見[通用步驟](#通用步驟)第 4 步）。
 - **Worker 心跳目錄。** Worker 的存活檔改為 `/run/nomosmart-worker` 下的 `nomosmart-worker-heartbeat`，由 `NOMOSMART_WORKER_HEARTBEAT_DIR` 設定。探針指令不變。
   - **Compose：** 0.6.3 的 `docker-compose.yml` 為 Worker 在該處掛 1 MiB 的 tmpfs。如果你使用自己修改過的 Compose 檔，請一併加入 Worker 新的 `tmpfs` 項目與 `NOMOSMART_WORKER_HEARTBEAT_DIR`。
     要改用其他絕對路徑時，請在 shell 或 Compose 的 `.env` 設定 `NOMOSMART_WORKER_HEARTBEAT_DIR`，不要寫在 `nomosmart.env`，這樣掛載點和設定會一起改。

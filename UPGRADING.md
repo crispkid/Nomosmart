@@ -38,8 +38,10 @@ package.
      migrations.** After the installer finishes, the deployment's values carry
      `installer.deploymentStage=operational`. At that stage the chart renders no migration
      or bootstrap Job, so an upgrade that only changes the image tags does not migrate: the
-     new Backend Pods stop at `database_migration_target_missing` while the old version
-     keeps serving, and data is unaffected. Upgrade in two steps with the same reviewed,
+     new Backend Pods stop at `database_migration_target_missing` while the old Backend,
+     Frontend and Worker keep serving, and data is unaffected. With the default standalone
+     Beat (`beat.haEnabled=false`), the old Beat stops as soon as the upgrade starts, so
+     scheduled tasks pause until both steps below are done. Upgrade in two steps with the same reviewed,
      complete values (new image tags included):
      1. Set `installer.deploymentStage=application`, keep `bootstrap.deploymentPhase` at
         `operational` and `bootstrap.finalize.enabled` at `false`, and upgrade with
@@ -121,7 +123,8 @@ and the migration path; use the contract shipped in that version's package.
   Worker, Beat and standalone Beat Pods now also checks, read-only, that the database has reached the release's
   migration target, as the Backend does. If a later upgrade changes only the image and skips a needed migration,
   the new Pods wait up to `bootstrap.waitSeconds` and stop with `database_migration_target_missing`; the previous
-  Worker and Beat keep running and data is unaffected.
+  Worker keeps running and data is unaffected. The default standalone Beat (`beat.haEnabled=false`) is replaced,
+  not rolled, so it stops until the migration has run (see step 4 of the [general steps](#general-steps)).
 - **Worker heartbeat directory.** The Worker's liveness file is now `nomosmart-worker-heartbeat` in
   `/run/nomosmart-worker`, set by `NOMOSMART_WORKER_HEARTBEAT_DIR`. The probe commands are unchanged.
   - **Compose:** the 0.6.3 `docker-compose.yml` mounts a 1 MiB tmpfs there for the Worker. If you keep your own
