@@ -9,7 +9,6 @@ import threading
 import urllib.error
 import urllib.parse
 import urllib.request
-from base64 import b64encode
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -359,16 +358,6 @@ class LiveOpenSearchStagingIndexAdapter:
         vector_field = properties.get("embedding_vector") if isinstance(properties, dict) else None
         if not isinstance(vector_field, dict) or vector_field.get("dimension") != profile.vector_dimension:
             raise StagingEvidenceError("mapping", "OpenSearch staging vector mapping is not ready")
-
-    def _request_with_auth(self, method: str, url: str, body: bytes, *, context: ssl.SSLContext | None, content_type: str) -> urllib.request.Request:
-        request = urllib.request.Request(url, data=body, method=method, headers={"content-type": content_type})
-        username = self.settings.opensearch_username.get_secret_value()
-        password = self.settings.opensearch_password.get_secret_value()
-        if username or password:
-            token = b64encode(f"{username}:{password}".encode("utf-8")).decode("ascii")
-            request.add_header("authorization", f"Basic {token}")
-        return request
-
 
 def _validate_staging_inputs(chunks: list[Chunk], vectors: list[list[float]], profile: EmbeddingProfile) -> None:
     if len(vectors) != len(chunks):
@@ -763,12 +752,6 @@ def retry_failed_step(
     return pipeline
 
 
-def latest_pipeline_for_version(session: Session, version_id: UUID) -> PipelineRun | None:
-    return session.scalar(select(PipelineRun).where(PipelineRun.document_version_id == version_id,
-        ~((PipelineRun.run_type == "document_content_update") & (PipelineRun.status == "cancelled")))
-        .order_by(desc(PipelineRun.created_at)).limit(1))
-
-
 def ensure_no_active_pipeline(session: Session, version_id: UUID) -> None:
     active = session.scalar(
         select(PipelineRun)
@@ -1067,10 +1050,6 @@ def _post_openai_embeddings(model: AIModel, settings: Settings, texts: list[str]
         raise AppError("embedding_adapter_unavailable", "Embedding adapter endpoint is unavailable", status_code=503) from exc
 
 
-def _estimated_tokens(text: str) -> int:
-    return max(1, len(text) // 4)
-
-
 def _artifact_ref(version: DocumentVersion, step_name: str) -> str:
     return f"artifact://document_versions/{version.id}/{step_name}"
 
@@ -1182,75 +1161,6 @@ def _canonical_markdown_source(artifacts: dict[str, PipelineArtifact]) -> tuple[
     if isinstance(parser_text, str) and parser_text.strip():
         return parser_text, str(parse_payload.get("adapter_source") or "parser-text-markdown")
     return "", "internal-markdown-renderer"
-
-
-def _create_chunks(
-    session: Session,
-    project: Project,
-    document: Document,
-    version: DocumentVersion,
-    paragraphs: list[object],
-    *,
-    markdown_source: str | None = None,
-) -> list[Chunk]:
-    session.execute(delete(Chunk).where(Chunk.document_version_id == version.id))
-    chunks: list[Chunk] = []
-    now = datetime.now(UTC)
-    canonical_source = markdown_source if markdown_source is not None else "\n\n".join(str(raw) for raw in paragraphs)
-    search_offset = 0
-    for index, raw in enumerate(paragraphs, start=1):
-        content = str(raw)
-        start_offset = canonical_source.find(content, search_offset)
-        if start_offset < 0:
-            raise AppError(
-                "canonical_source_mapping_invalid",
-                "Chunk content could not be mapped to canonical Markdown",
-                status_code=500,
-                details={"document_version_id": str(version.id), "paragraph": index},
-            )
-        end_offset = start_offset + len(content)
-        search_offset = end_offset
-        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
-        chunk = Chunk(
-            id=uuid4(),
-            project_id=project.id,
-            document_id=document.id,
-            document_version_id=version.id,
-            chunk_index=index,
-            title=f"{document.title} #{index}",
-            content=content,
-            markdown_content=f"### {document.title} #{index}\n\n{content}",
-            display_markdown=f"### {document.title} #{index}\n\n{content}",
-            content_type="text",
-            content_hash=digest,
-            start_offset=start_offset,
-            end_offset=end_offset,
-            source_mapping=[{
-                "source": "parsed-text",
-                "source_anchor": f"paragraph-{index}",
-                "paragraph": index,
-                "start_offset": start_offset,
-                "end_offset": end_offset,
-                "offset_scope": "canonical_markdown",
-                "offset_unit": "unicode_code_point",
-                "markdown_start_offset": start_offset,
-                "markdown_end_offset": end_offset,
-                "anchor_start_offset": 0,
-                "anchor_end_offset": len(content),
-                "mapping_status": "resolved",
-                "content_type": "text",
-            }],
-            embedding_model_id=version.embedding_model_id,
-            token_count=max(1, len(content.split())),
-            confidence_score=0.95,
-            is_manual_edited=False,
-            created_at=now,
-            updated_at=now,
-        )
-        session.add(chunk)
-        chunks.append(chunk)
-    session.flush()
-    return chunks
 
 
 def _create_structure_chunks(

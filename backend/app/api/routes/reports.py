@@ -1730,34 +1730,6 @@ def _validation_rows(session: Session, project_ids: set[UUID] | None, date_from:
     return rows
 
 
-def _model_usage_rows(
-    session: Session,
-    project_ids: set[UUID] | None,
-    date_from: datetime | None,
-    date_to: datetime | None,
-    limit: int,
-    *,
-    model_type: str | None = None,
-    usage_purpose: str | None = None,
-    source_channel: str | None = None,
-    usage_status: str | None = None,
-    offset: int = 0,
-) -> list[dict]:
-    statement = _model_usage_statement(
-        project_ids,
-        date_from,
-        date_to,
-        model_type=model_type,
-        usage_purpose=usage_purpose,
-        source_channel=source_channel,
-        usage_status=usage_status,
-    )
-    return [
-        _model_usage_mapping(row)
-        for row in session.execute(statement.offset(offset).limit(limit))
-    ]
-
-
 def _model_usage_statement(
     project_ids: set[UUID] | None,
     date_from: datetime | None,

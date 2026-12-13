@@ -102,11 +102,6 @@ def migration_connection(settings: MigrationProbeSettings, *, engine: Engine | N
             owned.dispose()
 
 
-def verify_migration_database(settings: MigrationProbeSettings) -> None:
-    with migration_connection(settings):
-        pass
-
-
 def migration_target_detail(settings: MigrationTargetSettings) -> str:
     target, checksum = required_contract(settings.migration_required_version, settings.migration_required_checksum,
                                         settings.migration_baseline_checksum)
@@ -116,14 +111,3 @@ def migration_target_detail(settings: MigrationTargetSettings) -> str:
     return detail
 
 
-def migration_readiness_matches(payload: object, settings: MigrationTargetSettings) -> bool:
-    """Match successful Backend verification, not a legacy HTTP-200 response."""
-    expected = migration_target_detail(settings)
-    if not isinstance(payload, dict) or payload.get("status") != "ready":
-        return False
-    dependencies = payload.get("dependencies")
-    if not isinstance(dependencies, dict):
-        return False
-    database = dependencies.get("deployment.database")
-    return (isinstance(database, dict) and database.get("healthy") is True
-            and database.get("detail") == expected)
