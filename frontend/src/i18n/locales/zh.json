@@ -1952,6 +1952,7 @@
   "contentEditLoadFailed": "無法載入可編輯全文，請關閉後重試。",
   "contentEditSaveFailed": "儲存尚未確認成功，修改內容仍保留。再次儲存會確認同一筆請求。",
   "contentEditConflict": "其他人已更新內容，這次修改仍保留。請先保存自己的文字，再重新開啟目前版本比對。",
+  "documentTextTooLarge": "文件文字量超過目前設定的上限，未繼續處理。請拆成較小的文件再上傳，或請系統管理員調整上限。",
   "contentEditTooLarge": "全文超過目前設定的容量，內容未被裁切。請洽系統管理員調整容量。",
   "contentEditConversionFailed": "目前格式無法完整轉為原始文字，尚未儲存。請調整剛才的格式，避免遺失內容。",
   "contentEditTextModeHelp": "此文件含有較複雜的格式，使用原始文字模式可完整保留並編輯所有內容。",

@@ -308,6 +308,8 @@ def queue_content_update(session, project, document, source, payload, actor, set
         raise AppError("content_edit_invalid", "Content contains invalid Unicode", status_code=422) from exc
     if size > settings.content_edit_max_utf8_bytes:
         raise AppError("content_edit_too_large", "Full content exceeds the configured limit", status_code=413)
+    from app.domain.document_text_limit import require_text_within_limit
+    require_text_within_limit(payload.markdown, settings)  # CHG-586 TEXTEDIT586-001: before anything is written
     from app.domain.stations import apply_station_content_edit, paused_station
     if paused_station(session, source.id) == 1:
         if not payload.markdown.strip():
@@ -338,6 +340,8 @@ def queue_content_update(session, project, document, source, payload, actor, set
     corrected,legacy_preserved = _preserve_legacy_corrections(session,source,text,payload.markdown)
     if len(corrected.encode("utf-8")) > settings.content_edit_max_utf8_bytes:
         raise AppError("content_edit_too_large","Content including preserved manual corrections exceeds the limit",status_code=413)
+    if corrected != payload.markdown:
+        require_text_within_limit(corrected, settings)
     target = _new_revision(session, project, document, source, actor) if mode == "create_revision" else source
     now = datetime.now(UTC)
     state = session.get(DocumentContentState, target.id)

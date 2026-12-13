@@ -56,6 +56,7 @@ export const OCR_NATIVE_ERROR_KEYS: Record<string, TranslationKey> = {
 export function ocrFailureKey(step?: Partial<OcrProgress> | null, message?: string | null): TranslationKey {
   const keys: Record<string, TranslationKey> = {
     chunk_atomic_unit_too_large: "chunkAtomicUnitTooLarge",
+    document_text_too_large: "documentTextTooLarge",
     chunk_model_capacity_unavailable: "chunkModelCapacityUnavailable",
     chunk_source_unresolved: "chunkSourceUnresolved",
     ...OCR_NATIVE_ERROR_KEYS,

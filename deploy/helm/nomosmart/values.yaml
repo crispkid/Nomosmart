@@ -189,8 +189,11 @@ backend:
     IDENTITY_SYNC_RUN_TIMEOUT_SECONDS: "1800"
     IDENTITY_SYNC_HEARTBEAT_SECONDS: "30"
     NOMOSMART_CONTENT_EDIT_MAX_UTF8_BYTES: "10485760"
-    NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB: "100"
-    MAX_UPLOAD_SIZE_MB: "100"
+    # CHG-586: 45 MB per file (the native PDF OCR input limit); max_upload_size_mb in the database must not exceed it.
+    NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB: "45"
+    MAX_UPLOAD_SIZE_MB: "45"
+    # CHG-586: most text one document may carry, in product tokens; sized for the 2240Mi worker limit.
+    NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS: "290000"
     INGESTION_WORKER_LEASE_SECONDS: "300"
     TARGET_CHUNK_TOKENS: "500"
     MAX_CHUNK_TOKENS: "700"
@@ -261,9 +264,9 @@ worker:
     limits: {cpu: "1", memory: 2240Mi}
 
 migration:
-  # Migration target from deploy/migrations/release-contract.json (076 since CHG-567).
-  requiredVersion: "076"
-  requiredChecksum: "1639485671"
+  # Migration target from deploy/migrations/release-contract.json (077 since CHG-586).
+  requiredVersion: "077"
+  requiredChecksum: "1790409561"
   baselineChecksum: ""
   checkTimeoutSeconds: 10
   jdbcUrl: ""
@@ -542,7 +545,7 @@ ingress:
   # Omitted (also in reuse-values): effective Backend single-file MiB + 1.
   # Whole batches including multipart framing must fit this request limit.
   # documentUpload:
-  #   requestMaxSizeMiB: 101 # integer, file limit + 1 .. 10241; never 0
+  #   requestMaxSizeMiB: 46 # integer, file limit + 1 .. 10241; never 0
   # Optional, including legacy reuse-values. Omission uses true / 600.
   # Keep commented so explicit nulls are rejected rather than coalesced away.
   # publicApi:

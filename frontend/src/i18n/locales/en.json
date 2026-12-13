@@ -1952,6 +1952,7 @@
   "contentEditLoadFailed": "The full source could not be loaded. Close the editor and try again.",
   "contentEditSaveFailed": "Saving has not been confirmed. Your changes are retained; retrying checks the same request.",
   "contentEditConflict": "Someone updated this content. Your draft is retained. Keep your changes, then reopen the current version to compare.",
+  "documentTextTooLarge": "The document has more text than the configured limit, so processing stopped. Split it into smaller documents, or ask an administrator to raise the limit.",
   "contentEditTooLarge": "The full text exceeds the configured limit. Nothing was truncated. Contact an administrator to adjust the limit.",
   "contentEditConversionFailed": "This formatting cannot be converted without losing content. It has not been saved; revise the last formatting change.",
   "contentEditTextModeHelp": "This document includes complex formatting. Text mode preserves and edits the complete source.",

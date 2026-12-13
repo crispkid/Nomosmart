@@ -104,9 +104,19 @@ Across the contract2 upgrade, remove retired `keycloak.*`, `global.keycloakPath`
 ### Document upload transport limit
 
 The existing Backend setting `NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB` is the
-per-file authority (legacy `MAX_UPLOAD_SIZE_MB` fallback, default 100 MiB).
+per-file authority (legacy `MAX_UPLOAD_SIZE_MB` fallback, default 45 MiB, which
+matches the native PDF OCR input limit; 100 MiB before CHG-586). The system
+parameter `max_upload_size_mb` must stay at or below it: an installation whose
+administrator set that parameter above 45 keeps the matching deployment value.
 The edge must also allow multipart framing: its finite whole-request default is
-the effective file limit **plus 1 MiB**, so 100 MiB files use a 101 MiB envelope.
+the effective file limit **plus 1 MiB**, so 45 MiB files use a 46 MiB envelope.
+
+`NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS` (default 290000, 1000..10000000) caps the
+text one document may carry, counted in product tokens (one Chinese character is
+one token; English is about 7 bytes a token). It is checked when station 1 ends
+and when the full text is saved; a larger document stops with
+`document_text_too_large` and should be split. Raising it needs more worker
+memory (table above) and a Tagging model with a matching context window.
 All units here are 1024² bytes. The extra space does not increase the file limit.
 Multiple files keep their existing single multipart request and per-file results;
 the entire batch including framing must fit the request envelope. An oversized
@@ -155,7 +165,7 @@ behavior unchanged from earlier versions. Set them in `deploy/docker/nomosmart.e
 | `BACKEND_WORKERS` (Compose) | 2 | API processes in the backend container. Helm runs one process per Pod; scale Helm with replicas |
 | `COMPOSE_LOG_MAX_SIZE` / `COMPOSE_LOG_MAX_FILES` (Compose) | 10m / 5 | Each container's log file size and how many rotated files are kept |
 | `OPENSEARCH_INDEX_REPLICAS` | auto | `auto` uses 0 replicas on one OpenSearch data node and 1 on two or more; or set 0–9. Existing indexes are aligned within about 10 minutes |
-| `FRONTEND_MEM_LIMIT` / `BACKEND_MEM_LIMIT` / `WORKER_MEM_LIMIT` / `BEAT_MEM_LIMIT` (Compose) | 320m / 1792m / 2240m / 320m | `BACKEND_MEM_LIMIT` covers every `BACKEND_WORKERS` process; raise it with more workers. `WORKER_MEM_LIMIT` (Helm `worker.resources`, 2240Mi) covers two documents processed at once, each up to a 45 MB PDF through OCR or about 290,000 tokens of text (about 2 MiB of English); raise it with `CELERY_WORKER_CONCURRENCY` |
+| `FRONTEND_MEM_LIMIT` / `BACKEND_MEM_LIMIT` / `WORKER_MEM_LIMIT` / `BEAT_MEM_LIMIT` (Compose) | 320m / 1792m / 2240m / 320m | `BACKEND_MEM_LIMIT` covers every `BACKEND_WORKERS` process; raise it with more workers. `WORKER_MEM_LIMIT` (Helm `worker.resources`, 2240Mi) covers two documents processed at once, each up to a 45 MB PDF through OCR or about 290,000 tokens of text (about 2 MiB of English, the default `NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS`); raise it with `CELERY_WORKER_CONCURRENCY` or a higher text limit |
 | `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS` / `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS` | 0 / 30 | Retries after HTTP 429, 503 or 529 for Tagging (processing, content updates and the auto-tag buttons), Embedding builds and OCR (OCR also only while its document deadline allows the wait). Each wait follows `Retry-After` when the provider sends it (giving up at once when it asks for longer than the maximum), otherwise 1, 2, 4… seconds with jitter. A Tagging, OCR or Embedding model's own retry settings take precedence. Chat, streaming answers, Judge, reranking and query embeddings never retry. A 503 or 529 can mean the provider already handled the request, so a resend may be billed twice; OCR usage records how many such resends happened (`unconfirmed_retries`). If you set `NOMOSMART_CELERY_LONG_TASK_SOFT_TIME_LIMIT_SECONDS`, keep it above retries × maximum wait |
 | `NOMOSMART_TAGGING_MAX_CONCURRENCY` | 1 | Tagging Model calls one document's auto-tag step sends at once (1–16). Calls at once across the deployment are worker replicas × `CELERY_WORKER_CONCURRENCY` (Helm `worker.concurrency`, default 2) × this value; for example 1 replica, 2 documents and 4 give up to 8. Raise it only within the Tagging Model provider's rate limit; a single-GPU local model may not get faster |
 

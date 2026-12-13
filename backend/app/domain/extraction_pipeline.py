@@ -887,6 +887,8 @@ def _execute_step(
         return _artifact(version, step_name, {"chunk_count": len(chunks), "chunk_ids": [str(chunk.id) for chunk in chunks], "adapter_source": (version.chunk_strategy or {}).get("chunker_version"), "processing_versions": _processing_versions(version), **({"station_reuse": reuse} if pool else {})})
     if step_name == "generate_markdown":
         markdown, adapter_source = _canonical_markdown_source(artifacts)
+        from app.domain.document_text_limit import require_text_within_limit
+        require_text_within_limit(markdown, settings)  # CHG-586 TEXTLIMIT586-001: before station 2 builds anything from it
         version.markdown_artifact_uri = _artifact_ref(version, step_name)
         return _artifact(version, step_name, {"markdown": markdown, "adapter_source": adapter_source})
     if step_name == "auto_tag":
