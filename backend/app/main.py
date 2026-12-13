@@ -29,6 +29,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.add_exception_handler(AppError, app_error_handler)
     application.add_exception_handler(RequestValidationError, validation_error_handler)
     application.add_exception_handler(StarletteHTTPException, http_error_handler)
+    # CHG-575 PERF575-006: queued background work starts right after its request commits.
+    from app.services import outbox_wakeup
+    outbox_wakeup.install()
     application.include_router(api_router)
     application.include_router(public_api_router)
 

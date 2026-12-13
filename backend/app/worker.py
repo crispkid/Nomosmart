@@ -121,6 +121,10 @@ celery_app.conf.task_routes = {
     "app.worker.queue_scheduled_directory_sync_v2": {"queue": "nomosmart-auth-v2"},
     "app.worker.record_runtime_heartbeat": {"queue": "nomosmart-auth-v2"},
 }
+# CHG-575 PERF575-001: a worker reserves one task at a time, so a long task never holds short ones
+# that another worker could run; task results are never read (state lives in PostgreSQL).
+celery_app.conf.worker_prefetch_multiplier = 1
+celery_app.conf.task_ignore_result = True
 celery_app.conf.beat_scheduler = "app.services.directory_schedule:DirectoryBeatScheduler"
 celery_app.conf.beat_max_loop_interval = 60
 celery_app.conf.timezone = settings.identity_sync_timezone
@@ -136,6 +140,12 @@ celery_app.conf.beat_schedule = {
     "recover-staging-retention": {"task": "app.worker.recover_staging_retention", "schedule": float(settings.staging_retention_recovery_seconds)},
     "cleanup-public-api-retention": {"task": "app.worker.cleanup_public_api_retention", "schedule": float(settings.beat_public_api_retention_cleanup_seconds)},
 }
+# CHG-575 PERF575-001: a fixed-interval tick that waited longer than its own interval is dropped, so a
+# backlog never releases a burst of duplicate ticks; the next tick runs as usual. The daily directory
+# sync (a calendar schedule that fires once per day) never expires: dropping it would skip a day.
+for _entry in celery_app.conf.beat_schedule.values():
+    if isinstance(_entry["schedule"], (int, float)):
+        _entry["options"] = {**_entry.get("options", {}), "expires": max(1.0, float(_entry["schedule"]))}
 
 
 @worker_ready.connect

@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, desc, func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 
 from app.core.config import Settings
 from app.core.errors import AppError
@@ -583,6 +583,7 @@ def latest_versions(
     versions = {version.document_id: version for version in session.scalars(
         select(DocumentVersion).where(DocumentVersion.document_id.in_([document.id for document in documents]),
             DocumentVersion.chunk_strategy["content_update_cancelled"].astext.is_distinct_from("true"))
+        .options(defer(DocumentVersion.chunk_strategy))  # CHG-575 PERF575-007
         .distinct(DocumentVersion.document_id)
         .order_by(DocumentVersion.document_id, desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision)))}
     pipelines = {pipeline.document_version_id: pipeline for pipeline in session.scalars(

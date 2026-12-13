@@ -24,8 +24,11 @@ def document_summary_metadata(session: Session, project_id: UUID, document_ids: 
         documents = list(session.scalars(select(Document).where(Document.project_id == project_id, Document.id.in_(document_ids))))
     by_document = {item.id: item for item in documents}
     creators = {}
+    # CHG-575 PERF575-007: only the creator key, not the layout and text kept in chunk_strategy.
+    recorded = dict(session.execute(select(DocumentVersion.id, DocumentVersion.chunk_strategy["version_created_by"].astext)
+                                    .where(DocumentVersion.id.in_(ids))).all()) if ids else {}
     for version in versions:
-        actor = (version.chunk_strategy or {}).get("version_created_by")
+        actor = recorded.get(version.id)
         try:
             creators[version.id] = UUID(actor) if isinstance(actor, str) else None
         except ValueError:

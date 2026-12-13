@@ -79,7 +79,7 @@ def build_submission_evidence(
             .order_by(Chunk.chunk_index, Chunk.id)
         )
     )
-    artifact_status, artifacts_ready, _ = chunk_artifact_state(version, len(chunks), session=session)
+    artifact_status, artifacts_ready, _ = chunk_artifact_state(version, len(chunks), session=session, chunks=chunks)
     embedding = load_staging_embeddings(session, project=project, version=version, chunks=chunks).build if artifacts_ready else None
     graph_preview = dict((version.chunk_strategy or {}).get("graph_preview") or {})
     chat_records = list(

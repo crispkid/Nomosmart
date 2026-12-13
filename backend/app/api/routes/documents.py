@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import delete, desc, exists, func, select
 from sqlalchemy.exc import DBAPIError
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, defer
 from app.domain.chunk_overlaps import chunk_overlaps
 from app.domain.stations import confirm_station, create_station_revision, paused_station, reopen_station, reuse_summary, station_rows, uses_stations
 from app.domain.chunk_references import extract_version_references, reference_summary, release_deleted_target, resolve_pending_references
@@ -434,6 +434,7 @@ def _prefetch_document_list(session: Session, project_id: UUID, document_ids: li
         for version in session.scalars(
             select(DocumentVersion)
             .where(DocumentVersion.document_id.in_(document_ids), DocumentVersion.project_id == project_id)
+            .options(defer(DocumentVersion.chunk_strategy))  # CHG-575 PERF575-007
             .order_by(DocumentVersion.document_id, desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision), desc(DocumentVersion.created_at))
         ):
             versions.setdefault(version.document_id, []).append(version)
@@ -1779,7 +1780,7 @@ def _knowledge_detail_response(session: Session, project: Project, document: Doc
     markdown_available_count = sum(1 for chunk in chunk_evidence if chunk.markdown_content)
     missing_markdown_count = len(chunk_evidence) - markdown_available_count
     manual_edit_enabled, manual_edit_reason = _manual_edit_state(session, version, pipeline, context)
-    artifact_status, next_stage_allowed, next_stage_block_reason = chunk_artifact_state(version, len(chunks), session=session)
+    artifact_status, next_stage_allowed, next_stage_block_reason = chunk_artifact_state(version, len(chunks), session=session, chunks=chunks)
     published_ready = document.status == "active" and version.status == "active" and project.status == "active" and bool(session.scalar(
         select(ActiveVersionManifest.id).where(ActiveVersionManifest.project_id == project.id,
             ActiveVersionManifest.document_id == document.id, ActiveVersionManifest.document_version_id == version.id,
@@ -2354,7 +2355,8 @@ def _pipeline_summary(pipeline: PipelineRun) -> PipelineSummary:
 
 
 def _pipeline_detail(pipeline: PipelineRun) -> PipelineRunDetail:
-    steps = sorted(list(pipeline_steps_cache(pipeline)), key=lambda step: _step_order(step.step_name))
+    steps, payloads = _pipeline_steps_with_summary_payloads(pipeline)
+    steps = sorted(steps, key=lambda step: _step_order(step.step_name))
     return PipelineRunDetail(
         id=pipeline.id,
         project_id=pipeline.project_id,
@@ -2367,39 +2369,62 @@ def _pipeline_detail(pipeline: PipelineRun) -> PipelineRunDetail:
         error_message=pipeline.error_message,
         started_at=pipeline.started_at,
         completed_at=pipeline.completed_at,
-        steps=[_step_summary(step) for step in steps],
+        steps=[_step_summary(step, payloads.get(step.id)) for step in steps],
         execution=_pipeline_summary(pipeline).execution,
     )
 
 
-def pipeline_steps_cache(pipeline: PipelineRun) -> list[PipelineRunStep]:
+def _pipeline_steps_with_summary_payloads(pipeline: PipelineRun) -> tuple[list[PipelineRunStep], dict]:
+    """CHG-575 PERF575-002: progress polling reads only the payload keys the step summary uses.
+
+    A step's artifact payload can hold whole document texts; the summary needs the OCR image
+    checkpoint, the error code and the chunking issue. Steps already loaded in the session keep
+    their full payload; the summary reads the same keys either way.
+    """
+    from app.domain.ocr_image_receipts import KEY
     session = Session.object_session(pipeline)
     if session is None:
-        return []
-    return list(session.scalars(select(PipelineRunStep).where(PipelineRunStep.run_id == pipeline.id)))
+        return [], {}
+    payload = PipelineRunStep.artifact_payload
+    rows = session.execute(
+        select(PipelineRunStep, payload[KEY], payload["execution_snapshot"][KEY], payload["error_code"], payload["chunking_issue"])
+        .options(defer(PipelineRunStep.artifact_payload))
+        .where(PipelineRunStep.run_id == pipeline.id))
+    steps, payloads = [], {}
+    for step, checkpoint_value, snapshot_checkpoint, error_code, chunking_issue in rows:
+        small = {key: value for key, value in ((KEY, checkpoint_value), ("error_code", error_code),
+                                               ("chunking_issue", chunking_issue)) if value is not None}
+        if snapshot_checkpoint is not None:
+            small["execution_snapshot"] = {KEY: snapshot_checkpoint}
+        steps.append(step)
+        payloads[step.id] = small
+    return steps, payloads
 
 
-def _step_summary(step: PipelineRunStep) -> PipelineStepSummary:
+def _step_summary(step: PipelineRunStep, payload: dict | None = None) -> PipelineStepSummary:
     from app.domain.ocr_image_receipts import checkpoint
     from app.domain.ocr_token_settings import from_snapshot
     from app.db.models import AIModelUsageEvent
     from app.domain.ocr_presentation import ocr_call_state
-    receipt = checkpoint(step.artifact_payload)
+    if payload is None:
+        payload = step.artifact_payload or {}
+    receipt = checkpoint(payload)
     session = Session.object_session(step)
     configured = {}
     paid = False
     run = None
     if step.step_name == "ocr_extract" and session is not None:
         run = session.get(PipelineRun, step.run_id)
-        version = session.get(DocumentVersion, run.document_version_id) if run else None
-        configured = (version.chunk_strategy or {}).get("ocr_snapshot") or {} if version else {}
+        # PERF575-002: only the OCR snapshot, not the whole layout and text in chunk_strategy.
+        configured = (session.scalar(select(DocumentVersion.chunk_strategy["ocr_snapshot"])
+                                     .where(DocumentVersion.id == run.document_version_id)) or {}) if run else {}
         paid = session.scalar(select(AIModelUsageEvent.id).where(
             AIModelUsageEvent.pipeline_step_id == step.id, AIModelUsageEvent.attempted.is_(True),
             AIModelUsageEvent.metadata_["physical_page"].astext.is_not(None)).limit(1)) is not None
     if step.step_name == "ocr_extract" and configured.get("pdf_input_mode") == "native_pdf":
-        return _native_step_summary(step, configured, run, session)
+        return _native_step_summary(step, configured, run, session, payload)
     mode = bool(receipt) or configured.get("pdf_input_mode") == "page_images"
-    error_code = receipt.get("error_code") or ((step.artifact_payload or {}).get("error_code") if step.status == "failed" else None)
+    error_code = receipt.get("error_code") or (payload.get("error_code") if step.status == "failed" else None)
     if not error_code and step.status == "failed" and session is not None:
         error_code = session.scalar(select(AIModelUsageEvent.error_code).where(
             AIModelUsageEvent.pipeline_step_id == step.id, AIModelUsageEvent.status == "failed")
@@ -2428,7 +2453,7 @@ def _step_summary(step: PipelineRunStep) -> PipelineStepSummary:
     if error_code == "unsupported_upload_type":
         retry_allowed = False
     from app.domain.embedding_capacity import CHUNKING_ERROR_CODES
-    issue = (step.artifact_payload or {}).get("chunking_issue") if step.status == "failed" else None
+    issue = payload.get("chunking_issue") if step.status == "failed" else None
     if isinstance(issue, dict) and issue.get("code") in CHUNKING_ERROR_CODES:
         error_code, retry_allowed = issue["code"], False
     else:
@@ -2451,7 +2476,7 @@ def _step_summary(step: PipelineRunStep) -> PipelineStepSummary:
     )
 
 
-def _native_step_summary(step, configured, run, session) -> PipelineStepSummary:
+def _native_step_summary(step, configured, run, session, payload=None) -> PipelineStepSummary:
     """Project durable native receipts without inventing page counts or known usage."""
     from app.db.models import AIModelUsageEvent, OCRDocumentReceipt
     from app.domain.ocr_token_settings import native_from_snapshot
@@ -2459,7 +2484,7 @@ def _native_step_summary(step, configured, run, session) -> PipelineStepSummary:
 
     receipt = session.scalar(select(OCRDocumentReceipt).where(OCRDocumentReceipt.step_id == step.id)
         .order_by(OCRDocumentReceipt.created_at.desc()).limit(1)) if session else None
-    error_code = (step.artifact_payload or {}).get("error_code") if step.status == "failed" else None
+    error_code = ((step.artifact_payload or {}) if payload is None else payload).get("error_code") if step.status == "failed" else None
     paid = bool(session and session.scalar(select(AIModelUsageEvent.id).where(
         AIModelUsageEvent.pipeline_step_id == step.id, AIModelUsageEvent.attempted.is_(True)).limit(1)))
     bound = not receipt or bool(run and receipt.run_id == run.id and receipt.document_version_id == run.document_version_id)

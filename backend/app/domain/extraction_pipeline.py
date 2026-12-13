@@ -249,8 +249,8 @@ class LiveOpenSearchStagingIndexAdapter:
             document_ids.append(doc_id)
             entries.append((json.dumps({"index": {"_index": index, "_id": doc_id}}, ensure_ascii=False),
                             json.dumps(_staging_chunk_document(project, document, version, chunk, vector, profile), ensure_ascii=False)))
-        for body, batch_ids in bulk_batches(entries, document_ids):
-            payload = self.request("POST", f"{base}/_bulk?refresh=wait_for", body,
+        for refresh, body, batch_ids in with_refresh(bulk_batches(entries, document_ids)):
+            payload = self.request("POST", f"{base}/_bulk{refresh}", body,
                                    content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
             validate_staging_bulk_result(payload, index=index, document_ids=batch_ids)
 
@@ -425,6 +425,21 @@ def bound_staging_index(prefix: str, project_id: UUID, version: DocumentVersion)
     if bound.startswith(base + "-edit-") and re.fullmatch(re.escape(base) + r"-edit-[0-9a-f]{32}", bound):
         return bound
     return base
+
+
+def with_refresh(batches):
+    """CHG-575 PERF575-004: yield (query suffix, body, ids); only the last batch waits for the refresh.
+
+    One lookahead keeps the batches streaming; the last batch's refresh also makes the earlier
+    batches searchable (each index has one primary shard).
+    """
+    previous = None
+    for batch in batches:
+        if previous is not None:
+            yield ("", *previous)
+        previous = batch
+    if previous is not None:
+        yield ("?refresh=wait_for", *previous)
 
 
 def staging_index_name(prefix: str, project_id: UUID, version_id: UUID) -> str:

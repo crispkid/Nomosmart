@@ -8,6 +8,8 @@ effect, as with urllib.
 """
 from __future__ import annotations
 
+import asyncio
+import functools
 import json
 import logging
 import os
@@ -15,6 +17,7 @@ import random
 import ssl
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -177,7 +180,9 @@ def timeout_setting(value: object, *, default: int, maximum: int | None = None) 
     return min(seconds, maximum) if maximum is not None else seconds
 
 
+@functools.lru_cache(maxsize=2)
 def _tls_verification(verify_tls: bool) -> ssl.SSLContext | bool:
+    """CHG-575 PERF575-005: one TLS context per mode and process; the CA bundle is read once."""
     if not verify_tls:
         return ssl._create_unverified_context()  # noqa: S323 - operator-configured per model
     try:
@@ -205,6 +210,24 @@ def provider_client(verify_tls: bool) -> httpx.Client:
             client = httpx.Client(verify=_tls_verification(verify_tls), follow_redirects=False, trust_env=True)
             _CLIENTS[key] = client
         return client
+
+
+_ASYNC_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[bool, httpx.AsyncClient]]" = weakref.WeakKeyDictionary()
+
+
+def provider_async_client(verify_tls: bool) -> httpx.AsyncClient:
+    """CHG-575 PERF575-005: one keep-alive async client per event loop and TLS mode.
+
+    An async client belongs to the loop it was first used on, so the pool is kept per running loop
+    (a worker that starts a new loop per task gets a new pool, and the old one goes with its loop).
+    Timeouts are passed per request."""
+    loop = asyncio.get_running_loop()
+    clients = _ASYNC_CLIENTS.setdefault(loop, {})
+    client = clients.get(verify_tls)
+    if client is None or client.is_closed:
+        client = httpx.AsyncClient(verify=_tls_verification(verify_tls), trust_env=True, follow_redirects=False)
+        clients[verify_tls] = client
+    return client
 
 
 def post_provider_json(url: str, body: dict[str, Any], *, headers: dict[str, str] | None, timeout_seconds: float, verify_tls: bool) -> Any:
