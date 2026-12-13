@@ -67,7 +67,7 @@ def require_native_capabilities(model) -> NativePDFCapabilities:
         raise AppError("ocr_native_endpoint_invalid", "Native PDF endpoint must be an HTTP origin and path without credentials or query", status_code=422)
     # API routes additionally apply the existing operator endpoint/SSRF policy.
     try:
-        parsed.port
+        _ = parsed.port
     except ValueError:
         raise AppError("ocr_native_endpoint_invalid", "Native PDF endpoint port is invalid", status_code=422) from None
     path = parsed.path.rstrip("/")

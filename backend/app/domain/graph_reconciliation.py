@@ -212,7 +212,7 @@ class Neo4jProjectionStore:
                 receipt = props.get("graph_source_digest")
         # Legacy nodes may lack scope properties. Their existing structural
         # parent must still agree; never adopt a node owned by another version.
-        for row in tx.run("""
+        for _row in tx.run("""
             MATCH (v)-[:VERSION_HAS_CHUNK]->(c)
             WHERE c.id IN $ids AND (v.id IS NULL OR v.id <> $vid)
             RETURN c.id LIMIT 1

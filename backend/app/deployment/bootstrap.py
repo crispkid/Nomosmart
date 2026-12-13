@@ -562,7 +562,7 @@ def runtime_bootstrap_status(settings: Settings, *, recorder: ReadinessDiagnosti
         checks += (("deployment.onboarding", lambda: _protocol_onboarding_check(settings)),)
     statuses: list[DependencyStatus] = []
     for name, callback in checks:
-        statuses.append(run_check(recorder, name, lambda: _runtime_bootstrap_check(name, callback)))
+        statuses.append(run_check(recorder, name, lambda name=name, callback=callback: _runtime_bootstrap_check(name, callback)))
     return statuses
 
 

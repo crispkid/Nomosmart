@@ -388,7 +388,7 @@ def _parse_tag_result(content: str, *, allow_empty: bool = False) -> list[str]:
     except json.JSONDecodeError:
         match = re.search(r"\[[\s\S]*\]", raw)
         if not match:
-            raise AppError("tagging_response_invalid", "Tagging response did not contain a JSON array", status_code=502)
+            raise AppError("tagging_response_invalid", "Tagging response did not contain a JSON array", status_code=502) from None
         try:
             parsed = json.loads(match.group(0))
         except json.JSONDecodeError as exc:
