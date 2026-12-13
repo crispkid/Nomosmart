@@ -199,14 +199,9 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
     </>;
   }
 
-  function handlePromptDialogKey(event: React.KeyboardEvent<HTMLDivElement>) {
-    if (event.key === "Escape") { event.stopPropagation(); if (promptLeave) { setPromptLeave(null); promptFocusRef.current?.focus(); } else requestPromptLeave(() => setPromptEditorOpen(false)); }
-    if (event.key === "Tab") {
-      const controls = Array.from(promptDialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled),textarea:not(:disabled),a[href]") ?? []).filter(item => item.getClientRects().length && !item.closest("[inert]"));
-      const first = controls[0], last = controls.at(-1);
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
+  /** Esc in the prompt editor (shared Modal focus handles Tab): close the leave confirmation first, then ask to leave. */
+  function handlePromptEscape() {
+    if (promptLeave) { setPromptLeave(null); promptFocusRef.current?.focus(); } else requestPromptLeave(() => setPromptEditorOpen(false));
   }
 
   function renderPromptEditor(prompt: PromptRow) {
@@ -239,7 +234,7 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
     );
   }
 
-  return { refreshPrompts, requestPromptLeave, runPromptMutation, queryPromptOutcome, createGlobalPrompt, createModelPrompt, savePromptVersion, togglePromptActive, selectPrompt, loadPromptVersionDraft, renderPromptFeedback, handlePromptDialogKey, renderPromptEditor };
+  return { refreshPrompts, requestPromptLeave, runPromptMutation, queryPromptOutcome, createGlobalPrompt, createModelPrompt, savePromptVersion, togglePromptActive, selectPrompt, loadPromptVersionDraft, renderPromptFeedback, handlePromptEscape, renderPromptEditor };
 }
 
 type PromptActions = ReturnType<typeof createPromptActions>;

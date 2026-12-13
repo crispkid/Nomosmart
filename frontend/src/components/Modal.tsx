@@ -1,6 +1,6 @@
 "use client";
 
-import type { HTMLAttributes, ReactNode } from "react";
+import type { HTMLAttributes, ReactNode, RefObject } from "react";
 import { useModalFocus } from "@/components/useModalFocus";
 
 type ModalProps = Omit<HTMLAttributes<HTMLElement>, "role" | "className" | "children"> & {
@@ -11,7 +11,10 @@ type ModalProps = Omit<HTMLAttributes<HTMLElement>, "role" | "className" | "chil
   role?: "dialog" | "alertdialog";
   /** Classes of the dialog container, e.g. `modal-panel create-project-modal`. */
   className: string;
-  backdropClassName?: "modal-backdrop" | "system-modal-backdrop";
+  /** `modal-backdrop` or `system-modal-backdrop`, optionally followed by a modifier class. */
+  backdropClassName?: `${"modal-backdrop" | "system-modal-backdrop"}${"" | ` ${string}`}`;
+  /** The caller's own handle on the dialog element (for example, to focus a control after a confirmation closes). */
+  dialogRef?: RefObject<HTMLElement | null>;
   children: ReactNode;
 };
 
@@ -22,9 +25,13 @@ type ModalProps = Omit<HTMLAttributes<HTMLElement>, "role" | "className" | "chil
  * `onEscape`, focus returns to the opener on close). Header and body stay with
  * the caller, so existing classes and layout are unchanged.
  */
-export function Modal({ onEscape, onBackdropMouseDown, role = "dialog", className, backdropClassName = "modal-backdrop", children, ...section }: ModalProps) {
+export function Modal({ onEscape, onBackdropMouseDown, role = "dialog", className, backdropClassName = "modal-backdrop", dialogRef: callerRef, children, ...section }: ModalProps) {
   const dialogRef = useModalFocus(true, onEscape);
+  const setDialog = (element: HTMLElement | null) => {
+    dialogRef.current = element;
+    if (callerRef) callerRef.current = element;
+  };
   return <div className={backdropClassName} onMouseDown={onBackdropMouseDown ? (event) => { if (event.target === event.currentTarget) onBackdropMouseDown(); } : undefined} role="presentation">
-    <section {...section} aria-modal="true" className={className} ref={dialogRef} role={role} tabIndex={-1}>{children}</section>
+    <section {...section} aria-modal="true" className={className} ref={setDialog} role={role} tabIndex={-1}>{children}</section>
   </div>;
 }

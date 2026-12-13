@@ -1,5 +1,6 @@
 "use client";
 
+import { Modal } from "@/components/Modal";
 import { DropdownSelect } from "@/components/DropdownSelect";
 
 import { FeedbackConfirm } from "./FeedbackConfirm";
@@ -206,16 +207,8 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
   }
   // CHG-538 FEREQ538-001 (O12): the UTF-8 size is counted only when the text changes, not on every render.
   const size = useMemo(() => new TextEncoder().encode(draft).length, [draft]);
-  return <div className="modal-backdrop content-edit-backdrop" onKeyDown={event => {
-    if (event.key === "Escape") { event.stopPropagation(); requestClose(); }
-    if (event.key === "Tab") {
-      const controls = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>("button:not(:disabled),select:not(:disabled),textarea:not(:disabled),[contenteditable=true],a[href]") ?? []).filter(item => item.getClientRects().length);
-      const first = controls[0], last = controls[controls.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
-    }
-  }}>
-    <section ref={dialogRef} className="modal-panel content-edit-modal" role="dialog" aria-modal="true" aria-labelledby="content-edit-title">
+  // CHG-576 MODAL576-001: shared Modal shell; Escape asks to close like the close button (unsaved changes are confirmed).
+  return <Modal backdropClassName="modal-backdrop content-edit-backdrop" dialogRef={dialogRef} onEscape={requestClose} aria-labelledby="content-edit-title" className="modal-panel content-edit-modal">
       <header className="modal-header"><div><h2 id="content-edit-title">{t("contentEditTitle")}</h2><p>{source ? `${source.document_title} · ${source.version_label}` : t("loadingData")}</p></div>
         <button ref={closeRef} type="button" className="modal-close-button" aria-label={t("close")} onClick={requestClose} disabled={busy}><X size={18} /></button></header>
       <div className="content-edit-version-note" role="status">{t(source?.edit_mode === "create_revision" ? "contentEditNewVersionHelp" : "contentEditWorkingHelp")}</div>
@@ -257,6 +250,5 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
         <button type="button" className="action-button secondary" onClick={requestClose} disabled={busy}>{t("cancel")}</button>
         <button type="button" className="action-button" onClick={() => void save()} disabled={!source || busy || blocked || source.edit_mode === "readonly" || conversionError || size > source.max_utf8_bytes}>{busy ? <Loader2 className="spin" size={16} /> : <Save size={16} />}{t(source?.edit_mode === "create_revision" ? "contentEditSaveNewVersion" : "contentEditSave")}</button>
       </footer>
-    </section>
-  </div>;
+  </Modal>;
 }

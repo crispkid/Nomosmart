@@ -28,9 +28,10 @@ function hydrationWatchdog(locale: "zh" | "en"): string {
   return `window.__NOMOSMART_AUTH_HYDRATED__=false;window.setTimeout(function(){var c=${config};var p=window.location.pathname;if(p.length>1){p=p.replace(/\\/$/,"")}var guarded=c.staticPages.indexOf(p)>=0||new RegExp(c.projectPage).test(p)||new RegExp(c.approvalPage).test(p);if(!guarded||window.__NOMOSMART_AUTH_HYDRATED__||document.getElementById("nomosmart-hydration-stalled"))return;var box=document.createElement("div");box.id="nomosmart-hydration-stalled";box.className="hydration-stalled";box.setAttribute("role","alert");var msg=document.createElement("span");msg.textContent=c.message;var reload=document.createElement("button");reload.type="button";reload.textContent=c.reload;reload.onclick=function(){window.location.reload()};var login=document.createElement("a");login.href="/login";login.textContent=c.login;box.appendChild(msg);box.appendChild(reload);box.appendChild(login);document.body.appendChild(box)},5000);`;
 }
 
-// OPT424-030 / CHG-495: self-hosted at build time by next/font; regular, medium and semibold only.
+// OPT424-030 / CHG-495: self-hosted at build time by next/font. CHG-576 FONT576-001: one variable font file per
+// unicode range instead of one per weight (400, 500 and 600 are all served by it), so the font CSS is a third.
 const notoSansTC = Noto_Sans_TC({
-  weight: ["400", "500", "600"],
+  weight: "variable",
   display: "swap",
   preload: false,
   variable: "--font-noto-sans-tc",
@@ -38,8 +39,8 @@ const notoSansTC = Noto_Sans_TC({
 
 // CHG-495 UIRD-003: Latin text and figures in Inter, IDs and code in JetBrains Mono. next/font
 // downloads them at build time and serves them from the app, so offline installs need no CDN.
-const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600"], display: "swap", variable: "--font-inter" });
-const jetBrainsMono = JetBrains_Mono({ subsets: ["latin"], weight: ["400", "500"], display: "swap", preload: false, variable: "--font-mono" });
+const inter = Inter({ subsets: ["latin"], weight: "variable", display: "swap", variable: "--font-inter" });
+const jetBrainsMono = JetBrains_Mono({ subsets: ["latin"], weight: "variable", display: "swap", preload: false, variable: "--font-mono" });
 
 export const metadata: Metadata = {
   description: "Enterprise knowledge management platform",
