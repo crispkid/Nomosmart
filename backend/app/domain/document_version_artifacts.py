@@ -1,0 +1,62 @@
+"""Large document-version payloads in their own table (CHG-591 ARTIF591-001), and the chat citation count (REFCOUNT591-001).
+
+The document layout and the full source text used to live in `document_versions.chunk_strategy`, so every small
+flag update rewrote them and every condition on the JSON decompressed them. They now live in
+`document_version_artifacts`, one row per version.
+
+Writers keep building the strategy dict as before: a `before_flush` hook moves these keys out of any new or changed
+`DocumentVersion.chunk_strategy` into the version's artifact row, so nothing writes them to the JSON any more.
+Readers that need them call `full_strategy(version)`, which overlays the artifact row on the JSON; versions written
+before V078 copied them, and older JSON copies (kept until a later release, Q591-1 A) still answer when no row exists.
+"""
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from sqlalchemy import event, inspect
+from sqlalchemy.orm import Session
+
+from app.db.models import ChatRecord, DocumentVersion, DocumentVersionArtifact
+
+ARTIFACT_KEYS = ("document_layout", "source_text", "source_text_origin")
+
+
+def full_strategy(version: DocumentVersion) -> dict:
+    """`chunk_strategy` with the artifact payloads; a payload in the artifact row wins over an older JSON copy."""
+    strategy = dict(version.chunk_strategy or {})
+    row = version.artifacts
+    if row is not None:
+        for key in ARTIFACT_KEYS:
+            value = getattr(row, key)
+            if value is not None:
+                strategy[key] = value
+    return strategy
+
+
+def _move_artifacts(session: Session, _context, _instances) -> None:
+    for version in [*session.new, *session.dirty]:
+        if not isinstance(version, DocumentVersion):
+            continue
+        # Only a loaded strategy can hold new payloads; a deferred or expired one was not changed in this session.
+        strategy = inspect(version).dict.get("chunk_strategy")
+        if not strategy or not any(key in strategy for key in ARTIFACT_KEYS):
+            continue
+        row = version.artifacts
+        if row is None:
+            row = DocumentVersionArtifact(project_id=version.project_id)
+            version.artifacts = row
+        for key in ARTIFACT_KEYS:
+            if key in strategy:
+                setattr(row, key, strategy[key])
+        row.updated_at = datetime.now(UTC)
+        version.chunk_strategy = {key: value for key, value in strategy.items() if key not in ARTIFACT_KEYS}
+
+
+def _count_chat_references(_mapper, _connection, record: ChatRecord) -> None:
+    """CHG-591 REFCOUNT591-001 (D591-07): every writer stores len(reference_docs) with the record."""
+    record.reference_count = len(record.reference_docs or [])
+
+
+event.listen(Session, "before_flush", _move_artifacts)
+event.listen(ChatRecord, "before_insert", _count_chat_references)
+event.listen(ChatRecord, "before_update", _count_chat_references)

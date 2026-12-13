@@ -19,6 +19,7 @@ from sqlalchemy import delete, desc, exists, func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, defer
 from app.domain.chunk_overlaps import chunk_overlaps
+from app.domain.document_version_artifacts import full_strategy
 from app.domain.stations import confirm_station, create_station_revision, paused_station, reopen_station, reuse_summary, station_rows, uses_stations
 from app.domain.chunk_references import extract_version_references, reference_summary, release_deleted_target, resolve_pending_references
 from app.domain.document_names import ensure_title_available, validate_title
@@ -980,7 +981,7 @@ def update_document_lifecycle(
     create_source_reference_events(session, source_document=document, event_type=event_type)
     add_audit(session, actor_user_id=context.user_id, action="document.lifecycle.update", resource_type="document", resource_id=document.id, result="success", request_id=request.state.request_id, summary={"status": payload.status, "reason": payload.reason, "impact": impact.model_dump(mode="json"), "cancelled_extraction_runs": cancelled_runs, **relink})
     session.commit()
-    version = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document.id, DocumentVersion.chunk_strategy["content_update_cancelled"].astext.is_distinct_from("true")).order_by(DocumentVersion.created_at.desc()).limit(1))
+    version = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document.id, DocumentVersion.content_update_cancelled.is_(False)).order_by(DocumentVersion.created_at.desc()).limit(1))
     pipeline = session.scalar(select(PipelineRun).where(PipelineRun.document_id == document.id, ~hidden_cancelled_run()).order_by(PipelineRun.created_at.desc()).limit(1))
     return _project_document(session, document, version, pipeline, visible_project_ids=set(context.visible_project_ids), capabilities=project_capabilities(session, project, user_id=context.user_id, visible_project_ids=set(context.visible_project_ids)))
 
@@ -1092,7 +1093,7 @@ def rename_document(
             sync_reference_edges(session, request.app.state.settings, project.id)
         add_audit(session, actor_user_id=context.user_id, action="document.rename", resource_type="document", resource_id=document.id, result="success", request_id=request.state.request_id, summary={"old_title": old_title, "new_title": title, "references_resolved": resolved})
         session.commit()
-    version = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document.id, DocumentVersion.chunk_strategy["content_update_cancelled"].astext.is_distinct_from("true")).order_by(DocumentVersion.created_at.desc()).limit(1))
+    version = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document.id, DocumentVersion.content_update_cancelled.is_(False)).order_by(DocumentVersion.created_at.desc()).limit(1))
     pipeline = session.scalar(select(PipelineRun).where(PipelineRun.document_id == document.id, ~hidden_cancelled_run()).order_by(PipelineRun.created_at.desc()).limit(1))
     return _project_document(session, document, version, pipeline, visible_project_ids=visible, capabilities=project_capabilities(session, project, user_id=context.user_id, visible_project_ids=visible))
 
@@ -1122,7 +1123,7 @@ def get_document_knowledge_detail(
     document = session.get(Document, document_id)
     if document is None or document.project_id != project.id:
         raise AppError("document_not_found", "Document was not found", status_code=404)
-    version = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document.id, DocumentVersion.project_id == project.id, DocumentVersion.chunk_strategy["content_update_cancelled"].astext.is_distinct_from("true")).order_by(DocumentVersion.created_at.desc()).limit(1))
+    version = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document.id, DocumentVersion.project_id == project.id, DocumentVersion.content_update_cancelled.is_(False)).order_by(DocumentVersion.created_at.desc()).limit(1))
     if version is None:
         raise AppError("document_version_not_found", "Document version was not found", status_code=404)
     return _knowledge_detail_response(session, project, document, version, context)
@@ -1666,7 +1667,7 @@ def stream_file_preview(
 
 
 def _source_text(version: DocumentVersion, chunks: list[ApprovalChunkEvidence]) -> str | None:
-    strategy = version.chunk_strategy or {}
+    strategy = full_strategy(version)
     source_text = strategy.get("source_text")
     if isinstance(source_text, str) and source_text.strip():
         return source_text.strip()

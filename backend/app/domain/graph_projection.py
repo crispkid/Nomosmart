@@ -138,20 +138,15 @@ def build_graph_projection(session: Session, project: Project, document: Documen
 
 
 def preview_artifact(projection: GraphProjection) -> dict:
-    """Shape a projection as the staging graph preview stored in `version.chunk_strategy["graph_preview"]`.
+    """Summarize a projection as the staging graph preview stored in `version.chunk_strategy["graph_preview"]`.
 
-    Tag node IDs get a `tag:` prefix in the preview; `technical_id` keeps the raw ID.
+    CHG-591 ARTIF591-001 (Q591-2 A): only the summary is stored; the node and edge lists were never read and made
+    every version row carry a second copy of its graph. `source_digest` still binds the preview to the exact graph.
     """
-    kinds = {"Project": "project", "Document": "document", "DocumentVersion": "version", "Chunk": "chunk", "Tag": "tag"}
-    ids = {n["id"]: (f"tag:{n['id']}" if n["type"] == "Tag" else n["id"]) for n in projection.graph["nodes"]}
-    nodes = [{"id": ids[n["id"]], "type": kinds[n["type"]], "technical_id": n["id"],
-              "label": n["properties"].get("name") or n["properties"].get("title") or n["properties"].get("version_label") or n["type"],
-              **n["properties"]} for n in projection.graph["nodes"]]
-    edges = [{"source": ids[e["source"]], "target": ids[e["target"]], "type": e["type"],
-              "metadata": e["properties"]} for e in projection.graph["edges"]]
+    nodes, edges = projection.graph["nodes"], projection.graph["edges"]
     return {"status": "available", "source": "postgresql_staging_preview", "source_digest": projection.source_digest,
             "revision": projection.revision, "tag_revision": projection.tag_revision, "node_count": len(nodes), "edge_count": len(edges),
-            "chunk_count": sum(n["type"] == "chunk" for n in nodes), "nodes": nodes, "edges": edges}
+            "chunk_count": sum(n["type"] == "Chunk" for n in nodes)}
 
 
 def graph_difference(expected: dict, actual: dict) -> dict:

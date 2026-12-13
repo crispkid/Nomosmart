@@ -622,7 +622,8 @@ def _page(page_number: int, blocks: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def project_document_layout(version: DocumentVersion, markdown_text: str | None = None) -> DocumentLayoutArtifact:
-    strategy = version.chunk_strategy or {}
+    from app.domain.document_version_artifacts import full_strategy
+    strategy = full_strategy(version)
     raw = strategy.get("document_layout")
     if isinstance(raw, dict):
         hydrated = raw
