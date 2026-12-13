@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Render a disposable, namespace-scoped local ingress controller (no CRDs).
 
-Traefik lists cluster Nodes at start-up, so the ClusterRole grants nodes list/watch
-next to ingressclasses; without it the provider cache never syncs. The release check
-and anonymous usage reporting are turned off, so the controller makes no outbound call.
+Only the ingressnginx provider runs, so the ClusterRole needs nothing beyond
+ingressclasses. The release check and anonymous usage reporting are turned off, so
+the controller makes no outbound call.
 """
 import argparse
 import json
@@ -42,8 +42,7 @@ items = [
     obj("rbac.authorization.k8s.io/v1", "RoleBinding", name, watched, subjects=subject,
         roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "Role", "name": name}),
     obj("rbac.authorization.k8s.io/v1", "ClusterRole", name, rules=[
-        {"apiGroups": ["networking.k8s.io"], "resources": ["ingressclasses"], "verbs": ["list", "watch"]},
-        {"apiGroups": [""], "resources": ["nodes"], "verbs": ["list", "watch"]}]),
+        {"apiGroups": ["networking.k8s.io"], "resources": ["ingressclasses"], "verbs": ["list", "watch"]}]),
     obj("rbac.authorization.k8s.io/v1", "ClusterRoleBinding", name, subjects=subject,
         roleRef={"apiGroup": "rbac.authorization.k8s.io", "kind": "ClusterRole", "name": name}),
     obj("networking.k8s.io/v1", "IngressClass", name, spec={"controller": controller}),
