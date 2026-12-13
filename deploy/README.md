@@ -6,7 +6,7 @@ This is an operating guide.
 
 ## Docker Compose
 
-Compose needs Docker Engine 25 or later (health checks use `start_interval`).
+Compose needs Docker Engine 25 or later (health checks use `start_interval`). Put every setting you change in the operator file below; values exported only in your shell are not passed to the backend.
 
 Prepare the operator `deploy/docker/nomosmart.env` from the [public example](docker/nomosmart.env.example), referenced platform Secret files, trusted edge/datastore TLS, a real directory Bind password and the [bootstrap configuration](docker/auth-bootstrap.example.json). The JSON contains configuration plus `admin_group_id`, not passwords. The group must exist in the real directory and contain the intended first administrator.
 

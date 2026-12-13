@@ -60,7 +60,3 @@ select = ["F", "B"]
 # B008: FastAPI dependencies are declared as default arguments by design.
 # B905: zip(strict=) would change behavior on unequal inputs; not adopted.
 ignore = ["B008", "B905"]
-
-[tool.ruff.lint.per-file-ignores]
-# Runtime configuration is a restricted path; its unused import is removed with the deployment change.
-"app/core/config.py" = ["F401"]

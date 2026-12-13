@@ -152,7 +152,6 @@ def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | N
         ("postgresql", lambda: _postgresql_status(settings)),
         ("redis", lambda: _redis_status("redis", settings, settings.redis_url.get_secret_value())),
         ("celery_broker", lambda: _redis_status("celery_broker", settings, settings.celery_broker_url.get_secret_value())),
-        ("celery_result_backend", lambda: _redis_status("celery_result_backend", settings, settings.celery_result_backend.get_secret_value())),
         ("s3", lambda: _s3_status(settings)),
         ("opensearch", lambda: _opensearch_status(settings)),
         ("neo4j", lambda: _neo4j_status(settings)),

@@ -180,7 +180,7 @@ affinity:
 {{- end -}}
 
 {{- define "nomosmart.runtimeSecretEnv" -}}
-{{- range $key := list "AUTH_ENCRYPTION_KEY" "APP_ENCRYPTION_KEY" "DATABASE_URL" "REDIS_URL" "REDIS_SENTINEL_PASSWORD" "CELERY_BROKER_URL" "CELERY_RESULT_BACKEND" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY" "OPENSEARCH_PASSWORD" "NEO4J_PASSWORD" }}
+{{- range $key := list "AUTH_ENCRYPTION_KEY" "APP_ENCRYPTION_KEY" "DATABASE_URL" "REDIS_URL" "REDIS_SENTINEL_PASSWORD" "CELERY_BROKER_URL" "S3_ACCESS_KEY_ID" "S3_SECRET_ACCESS_KEY" "OPENSEARCH_PASSWORD" "NEO4J_PASSWORD" }}
 {{- $secretKey := $key }}
 {{- if and (eq $key "REDIS_SENTINEL_PASSWORD") (eq $.Values.redis.mode "bundled") (eq $.Values.redis.auth.username $.Values.redis.auth.replicationUsername) (eq $.Values.redis.auth.username $.Values.redis.auth.sentinelUsername) }}
 {{- $secretKey = $.Values.redis.auth.passwordSecretKey }}
@@ -190,7 +190,8 @@ affinity:
     secretKeyRef:
       name: {{ include "nomosmart.secretName" $ }}
       key: {{ $secretKey }}
-      {{- if eq $key "AUTH_ENCRYPTION_KEY" }}
+      {{- if has $key (list "AUTH_ENCRYPTION_KEY" "CELERY_BROKER_URL") }}
+      {{- /* CHG-579 SECRETS579-001: without CELERY_BROKER_URL the broker uses REDIS_URL. */}}
       optional: true
       {{- end }}
 {{- end }}

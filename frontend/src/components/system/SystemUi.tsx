@@ -36,7 +36,7 @@ export function operationStatusLabel(status: string, t: (key: TranslationKey) =>
 // CHG-495 M27: infrastructure services show a friendly name; the raw component name stays as small text.
 const serviceNameKeys: Record<string, TranslationKey> = {
   postgresql: "systemServicePostgresql", redis: "systemServiceRedis", celery_broker: "systemServiceCeleryBroker",
-  celery_result_backend: "systemServiceCeleryResultBackend", s3: "systemServiceS3", opensearch: "systemServiceOpensearch",
+  s3: "systemServiceS3", opensearch: "systemServiceOpensearch",
   neo4j: "systemServiceNeo4j", authentication: "systemServiceAuthentication", celery_worker: "systemServiceCeleryWorker",
   file_processing_policy: "systemServiceFileProcessingPolicy", "worker.celery": "systemServiceWorker",
   "queue.outbox": "systemServiceQueue", "retrieval.index": "systemServiceRetrieval"

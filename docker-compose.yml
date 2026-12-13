@@ -49,8 +49,6 @@ x-backend-secrets: &backend_secrets
   - app_encryption_key
   - database_url
   - redis_url
-  - celery_broker_url
-  - celery_result_backend
   - s3_access_key_id
   - rustfs_secret_access_key
   - opensearch_service_password
@@ -62,8 +60,6 @@ x-bootstrap-secrets: &bootstrap_secrets
   - app_encryption_key
   - database_url
   - redis_url
-  - celery_broker_url
-  - celery_result_backend
   - s3_access_key_id
   - rustfs_secret_access_key
   - opensearch_service_password
@@ -74,6 +70,8 @@ x-bootstrap-secrets: &bootstrap_secrets
   - oidc_client_secret
 
 x-backend-environment: &backend_environment
+  # CHG-579 DEFAULTS579-001: only values that differ from the application defaults (backend/app/core/config.py)
+  # or that Compose itself owns are listed; any other setting goes in deploy/docker/nomosmart.env (env_file).
   NOMOSMART_UPLOAD_MAX_INFLIGHT: ${NOMOSMART_UPLOAD_MAX_INFLIGHT-2}
   NOMOSMART_UPLOAD_IO_CHUNK_KIB: ${NOMOSMART_UPLOAD_IO_CHUNK_KIB-64}
   NOMOSMART_UPLOAD_METADATA_MAX_KIB: ${NOMOSMART_UPLOAD_METADATA_MAX_KIB-1024}
@@ -83,38 +81,24 @@ x-backend-environment: &backend_environment
   NOMOSMART_UPLOAD_SCRATCH_MAX_MIB: ${NOMOSMART_UPLOAD_SCRATCH_MAX_MIB-256}
   NOMOSMART_UPLOAD_SCRATCH_DIR: ${NOMOSMART_UPLOAD_SCRATCH_DIR-/var/lib/nomosmart-upload/private}
   DEPLOYMENT_PHASE: ${DEPLOYMENT_PHASE:-onboarding}
-  APP_ENV: ${APP_ENV:-development}
   APP_ENCRYPTION_KEY_FILE: /run/secrets/app_encryption_key
-  LOG_LEVEL: ${LOG_LEVEL:-INFO}
-  LOG_FORMAT: ${LOG_FORMAT:-json}
   CORS_ALLOWED_ORIGINS: ${CORS_ALLOWED_ORIGINS:-https://nomosmart.local}
   FRONTEND_APP_ORIGIN: ${FRONTEND_APP_ORIGIN:-https://nomosmart.local}
   DATABASE_URL_FILE: /run/secrets/database_url
   REDIS_URL_FILE: /run/secrets/redis_url
-  CELERY_BROKER_URL_FILE: /run/secrets/celery_broker_url
-  CELERY_RESULT_BACKEND_FILE: /run/secrets/celery_result_backend
   S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-https://rustfs:9000}
-  S3_REGION: ${S3_REGION:-us-east-1}
-  S3_BUCKET: ${S3_BUCKET:-nomosmart}
-  S3_OBJECT_PREFIX: ${S3_OBJECT_PREFIX:-}
   S3_ACCESS_KEY_ID_FILE: /run/secrets/s3_access_key_id
   S3_SECRET_ACCESS_KEY_FILE: /run/secrets/rustfs_secret_access_key
   S3_VERIFY_TLS: ${S3_VERIFY_TLS:-true}
   S3_CA_CERT_PATH: ${S3_CA_CERT_PATH:-/etc/nomosmart/tls/rustfs-ca.crt}
   OPENSEARCH_URL: ${OPENSEARCH_URL:-https://opensearch:9200}
-  OPENSEARCH_USERNAME: ${OPENSEARCH_USERNAME:-nomosmart}
   OPENSEARCH_PASSWORD_FILE: /run/secrets/opensearch_service_password
   OPENSEARCH_VERIFY_TLS: ${OPENSEARCH_VERIFY_TLS:-true}
   OPENSEARCH_INDEX_PREFIX: ${OPENSEARCH_INDEX_PREFIX:-nomosmart}
-  OPENSEARCH_STAGING_LIVE_WRITE: ${OPENSEARCH_STAGING_LIVE_WRITE:-true}
   OPENSEARCH_CA_CERT_PATH: ${OPENSEARCH_CA_CERT_PATH:-/etc/nomosmart/tls/opensearch-ca.crt}
   NEO4J_URI: ${NEO4J_URI:-bolt://neo4j:7687}
-  NEO4J_DATABASE: ${NEO4J_DATABASE:-neo4j}
-  NEO4J_USERNAME: ${NEO4J_USERNAME:-nomosmart}
   NEO4J_PASSWORD_FILE: /run/secrets/neo4j_service_password
   AUTH_BOOTSTRAP_CONFIGURATION: ${AUTH_BOOTSTRAP_CONFIGURATION:-/etc/nomosmart/auth-bootstrap.json}
-  AUTH_ENDPOINT_ALLOWED_HOSTS: ${AUTH_ENDPOINT_ALLOWED_HOSTS:-}
-  AUTH_ENDPOINT_ALLOWED_CIDRS: ${AUTH_ENDPOINT_ALLOWED_CIDRS:-}
   AUTH_TRUST_ROOT: /etc/nomosmart/auth-ca
   AUTH_ENCRYPTION_KEY_FILE: /run/secrets/auth_encryption_key
   AUTH_ENCRYPTION_KEY_ID: ${AUTH_ENCRYPTION_KEY_ID:-auth-v1}
@@ -124,52 +108,20 @@ x-backend-environment: &backend_environment
   # activated encrypted DB secrets; bootstrap below overrides these two paths.
   DIRECTORY_BIND_PASSWORD_FILE: ""
   OIDC_CLIENT_SECRET_FILE: ""
-  AUTH_EMERGENCY_USERNAME: ${AUTH_EMERGENCY_USERNAME:-nomosmart-emergency}
-  BREAK_GLASS_RUNBOOK_URI: ${BREAK_GLASS_RUNBOOK_URI:-}
-  BREAK_GLASS_ALERTING_EVIDENCE: ${BREAK_GLASS_ALERTING_EVIDENCE:-}
-  IDENTITY_SYNC_TIMEZONE: ${IDENTITY_SYNC_TIMEZONE:-Asia/Taipei}
-  IDENTITY_SYNC_SCOPE: ${IDENTITY_SYNC_SCOPE:-people_and_groups}
-  IDENTITY_SYNC_QUEUE_TIMEOUT_SECONDS: ${IDENTITY_SYNC_QUEUE_TIMEOUT_SECONDS:-300}
-  IDENTITY_SYNC_RUN_TIMEOUT_SECONDS: ${IDENTITY_SYNC_RUN_TIMEOUT_SECONDS:-1800}
-  IDENTITY_SYNC_HEARTBEAT_SECONDS: ${IDENTITY_SYNC_HEARTBEAT_SECONDS:-30}
   NOMOSMART_CONTENT_EDIT_MAX_UTF8_BYTES: ${NOMOSMART_CONTENT_EDIT_MAX_UTF8_BYTES:-10485760}
   NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB: ${NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB:-100}
+  # The edge reads the same two upload limits; both sides take them from one place.
   MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-100}
-  TARGET_CHUNK_TOKENS: ${TARGET_CHUNK_TOKENS:-500}
-  MAX_CHUNK_TOKENS: ${MAX_CHUNK_TOKENS:-700}
-  MIN_CHUNK_TOKENS: ${MIN_CHUNK_TOKENS:-80}
-  CHUNK_OVERLAP_TOKENS: ${CHUNK_OVERLAP_TOKENS:-60}
-  HEADING_CONTEXT_ENABLED: ${HEADING_CONTEXT_ENABLED:-true}
-  MAX_HEADING_DEPTH: ${MAX_HEADING_DEPTH:-4}
-  MAX_CONTEXT_PREFIX_TOKENS: ${MAX_CONTEXT_PREFIX_TOKENS:-96}
-  DOCUMENT_TITLE_CONTEXT_ENABLED: ${DOCUMENT_TITLE_CONTEXT_ENABLED:-true}
-  TABLE_CHUNK_MAX_ROWS: ${TABLE_CHUNK_MAX_ROWS:-10}
-  REMOVE_REPEATED_HEADER_FOOTER: ${REMOVE_REPEATED_HEADER_FOOTER:-true}
-  INGESTION_WORKER_LEASE_SECONDS: ${INGESTION_WORKER_LEASE_SECONDS:-300}
   NOMOSMART_OCR_MAX_INPUT_BYTES: ${NOMOSMART_OCR_MAX_INPUT_BYTES:-45000000}
   NOMOSMART_OCR_MAX_REQUEST_BYTES: ${NOMOSMART_OCR_MAX_REQUEST_BYTES:-67108864}
   NOMOSMART_OCR_MAX_RESPONSE_BYTES: ${NOMOSMART_OCR_MAX_RESPONSE_BYTES:-8388608}
   NOMOSMART_OCR_DOCUMENT_TIMEOUT_SECONDS: ${NOMOSMART_OCR_DOCUMENT_TIMEOUT_SECONDS:-120}
-  CELERY_GLOBAL_KEYPREFIX: ${CELERY_GLOBAL_KEYPREFIX:-}
   NOMOSMART_EMBEDDING_CAPABILITIES_FILE: /etc/nomosmart/embedding-capabilities.json
-  HTTP_SOURCE_ALLOWED_HOSTS: ${HTTP_SOURCE_ALLOWED_HOSTS:-}
-  HTTP_SOURCE_ALLOWED_CIDRS: ${HTTP_SOURCE_ALLOWED_CIDRS:-}
-  PUBLIC_API_RATE_LIMIT_WINDOW_SECONDS: ${PUBLIC_API_RATE_LIMIT_WINDOW_SECONDS:-60}
-  PUBLIC_API_INVALID_AUTH_REQUESTS_PER_MINUTE: ${PUBLIC_API_INVALID_AUTH_REQUESTS_PER_MINUTE:-20}
-  PUBLIC_API_IDEMPOTENCY_TTL_HOURS: ${PUBLIC_API_IDEMPOTENCY_TTL_HOURS:-24}
-  PUBLIC_API_IDEMPOTENCY_LEASE_SECONDS: ${PUBLIC_API_IDEMPOTENCY_LEASE_SECONDS:-300}
-  PUBLIC_API_CONTENT_RETENTION_DAYS: ${PUBLIC_API_CONTENT_RETENTION_DAYS:-30}
-  PUBLIC_API_RECORD_RETENTION_DAYS: ${PUBLIC_API_RECORD_RETENTION_DAYS:-365}
-  VALIDATION_MAX_ATTEMPTS: ${VALIDATION_MAX_ATTEMPTS:-3}
-  REPORT_EXPORT_BATCH_SIZE: ${REPORT_EXPORT_BATCH_SIZE:-500}
-  REPORT_EXPORT_TIMEOUT_SECONDS: ${REPORT_EXPORT_TIMEOUT_SECONDS:-300}
   DEPLOYMENT_BOOTSTRAP_RELEASE: ${DEPLOYMENT_BOOTSTRAP_RELEASE:-compose-local}
+  # The release migration contract (CHG-300) passes the target pair explicitly to every application service.
   MIGRATION_REQUIRED_VERSION: ${MIGRATION_REQUIRED_VERSION:-}
   MIGRATION_REQUIRED_CHECKSUM: ${MIGRATION_REQUIRED_CHECKSUM:-}
   MIGRATION_BASELINE_CHECKSUM: ${MIGRATION_BASELINE_CHECKSUM:-}
-  MIGRATION_CHECK_TIMEOUT_SECONDS: ${MIGRATION_CHECK_TIMEOUT_SECONDS:-10}
-  COMPOSE_SECRET_MOUNT_ROOT: ${COMPOSE_SECRET_MOUNT_ROOT:-/run/secrets}
-  RUNTIME_SECRET_ALLOWED_REFS: ${RUNTIME_SECRET_ALLOWED_REFS:-}
 
 services:
   edge:
@@ -677,10 +629,6 @@ secrets:
     file: ./deploy/docker/generated/current/redis_password
   redis_url:
     file: ./deploy/docker/generated/current/redis_url
-  celery_broker_url:
-    file: ./deploy/docker/generated/current/celery_broker_url
-  celery_result_backend:
-    file: ./deploy/docker/generated/current/celery_result_backend
   s3_access_key_id:
     file: ./deploy/docker/generated/current/s3_access_key_id
   rustfs_secret_access_key:
@@ -697,5 +645,4 @@ secrets:
     file: ./deploy/docker/generated/current/neo4j_service_password
   oidc_client_secret:
     file: ${OIDC_CLIENT_SECRET_FILE:-./deploy/docker/generated/current/oidc_client_secret}
-  break_glass_initial_password:
-    file: ./deploy/docker/generated/current/break_glass_initial_password
+

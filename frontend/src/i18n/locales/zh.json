@@ -2981,7 +2981,6 @@
   "systemServicePostgresql": "資料庫",
   "systemServiceRedis": "快取",
   "systemServiceCeleryBroker": "作業佇列",
-  "systemServiceCeleryResultBackend": "作業結果儲存",
   "systemServiceS3": "物件儲存",
   "systemServiceOpensearch": "搜尋索引",
   "systemServiceNeo4j": "知識圖譜",

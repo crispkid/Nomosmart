@@ -43,7 +43,11 @@ from app.services.identity_sync_jobs import (
 
 logger = logging.getLogger("nomosmart.worker")
 settings = get_settings()
-celery_app = Celery("nomosmart", broker=settings.celery_broker_url.get_secret_value(), backend=settings.celery_result_backend.get_secret_value())
+# CHG-579 RESULT579-001: no result backend; task results are never read (state lives in PostgreSQL).
+# Celery reads CELERY_RESULT_BACKEND from the process environment ahead of its own configuration, so a
+# value left over from an older installation is dropped here instead of silently re-enabling the backend.
+os.environ.pop("CELERY_RESULT_BACKEND", None)
+celery_app = Celery("nomosmart", broker=settings.celery_broker_url.get_secret_value())
 if settings.redis_ha_mode == "sentinel":
     redis_ssl = {
         "ssl_cert_reqs": "required",
@@ -62,17 +66,9 @@ if settings.redis_ha_mode == "sentinel":
         "sentinel_kwargs": sentinel_kwargs,
         "visibility_timeout": settings.celery_visibility_timeout_seconds,
     }
-    celery_app.conf.result_backend_transport_options = {
-        "master_name": settings.redis_sentinel_master_name,
-        "sentinel_kwargs": sentinel_kwargs,
-        "retry_policy": {"timeout": 5.0},
-    }
     celery_app.conf.broker_use_ssl = redis_ssl
-    celery_app.conf.redis_backend_use_ssl = redis_ssl
 if settings.celery_global_keyprefix:
     celery_app.conf.broker_transport_options = {**celery_app.conf.broker_transport_options,
-        "global_keyprefix": settings.celery_global_keyprefix}
-    celery_app.conf.result_backend_transport_options = {**celery_app.conf.result_backend_transport_options,
         "global_keyprefix": settings.celery_global_keyprefix}
 if settings.redis_ha_mode != "sentinel":
     # Late-acked tasks running longer than this are redelivered by Redis.
