@@ -260,7 +260,7 @@ services:
     logging: *default_logging
     <<: *nonroot_runtime
     image: ${BACKEND_IMAGE:-nomosmart/backend:0.6.4}
-    mem_limit: ${WORKER_MEM_LIMIT:-1792m}
+    mem_limit: ${WORKER_MEM_LIMIT:-2240m}
     build: *backend_build
     env_file: *nomosmart_env_file
     secrets: *backend_secrets
