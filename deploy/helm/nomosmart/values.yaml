@@ -276,6 +276,10 @@ bootstrap:
   # the application-stage bootstrap Job writes it for each application version.
   evidenceRelease: ""
   onboardingAdminAllowCidr: 127.0.0.1/32,192.168.49.0/24
+  # CHG-580: chart = the chart enforces the allowlist through ingress-nginx annotations
+  # (ingress.profile ingress-nginx). With ingress.profile generic or gatewayApi.enabled, outside
+  # the operational phase, enforce it on your controller or Gateway and set controller.
+  onboardingAllowlistEnforcedBy: chart
   finalize:
     enabled: false
   waitSeconds: 600
@@ -527,6 +531,10 @@ beat:
 
 ingress:
   enabled: true
+  # CHG-580: ingress-nginx adds the ingress-nginx annotations the chart relies on (HTTPS redirect,
+  # onboarding allowlist, document upload body size, Public API without buffering and its read
+  # timeout). generic adds none: configure those on your controller (deploy/README.md).
+  profile: ingress-nginx
   className: nginx
   # Separate finite request envelope for /api/backend/projects only.
   # Omitted (also in reuse-values): effective Backend single-file MiB + 1.
@@ -538,8 +546,9 @@ ingress:
   # publicApi:
   #   enabled: true
   #   readTimeoutSeconds: 600 # integer 1..3600; public ingress only
-  annotations:
-    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  # Extra annotations for every application Ingress. The ingress-nginx profile adds
+  # nginx.ingress.kubernetes.io/ssl-redirect: "true" unless set here.
+  annotations: {}
   hosts:
     - host: nomosmart.local
       paths:
@@ -547,6 +556,20 @@ ingress:
   tls:
     - secretName: nomosmart-ingress-tls
       hosts: [nomosmart.local]
+
+# CHG-580 GATEWAY580-001: HTTPRoutes (gateway.networking.k8s.io/v1) attached to a Gateway you
+# run (for example Envoy Gateway, Traefik, Istio, Cilium). Routes use ingress.hosts (hosts and
+# paths) unless hostnames is set. TLS, the onboarding allowlist and request size limits belong
+# to the Gateway; set ingress.enabled=false once traffic has moved. Point
+# networkPolicy.ingressController at the Gateway's proxy Pods.
+gatewayApi:
+  enabled: false
+  # Gateway listeners the application routes attach to, e.g.
+  # - {name: shared-gateway, namespace: gateway-system, sectionName: https}
+  parentRefs: []
+  # Optional plain-HTTP listeners whose requests are redirected to HTTPS (301).
+  httpsRedirectParentRefs: []
+  hostnames: []
 
 networkPolicy:
   enabled: true
