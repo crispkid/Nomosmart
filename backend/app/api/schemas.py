@@ -2344,20 +2344,6 @@ class RoleExternalGroupMappingResponse(BaseModel):
     derived_member_count: int
 
 
-class IdentitySettingsCandidate(BaseModel):
-    issuer_url: str
-    realm: str
-    client_id: str
-    audience: str
-    discovery_url: str
-    jwks_url: str
-    enabled: bool = True
-    sync_enabled: bool = True
-    sync_scope: Literal["people", "groups", "people_and_groups"] = "people_and_groups"
-    sync_schedule: str = "0 2 * * *"
-    timezone: str = "Asia/Taipei"
-
-
 class BreakGlassStatusResponse(BaseModel):
     username: str | None
     status: Literal["configured_disabled", "not_configured", "attention_required", "unavailable"]
