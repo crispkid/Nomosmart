@@ -1927,17 +1927,6 @@ def _chunk_offsets(chunk: Chunk) -> tuple[int | None, int | None]:
     return None, None
 
 
-def _same_source_anchor(chunk: Chunk, source_anchor: str) -> bool:
-    for mapping in chunk.source_mapping or []:
-        if isinstance(mapping, dict) and mapping.get("source_anchor") == source_anchor:
-            return True
-    return source_anchor in {"original-document", "markdown-document"}
-
-
-def _manual_split_text(chunk: Chunk) -> str:
-    return chunk.markdown_content or chunk.content
-
-
 def _manual_chunk_config_snapshot(version: DocumentVersion) -> dict[str, object] | None:
     strategy = version.chunk_strategy if isinstance(version.chunk_strategy, dict) else {}
     snapshot = strategy.get("effective_chunk_config")

@@ -93,10 +93,6 @@ class HTTPRemoteSourceClient:
         return status_code
 
 
-def _guard_http_url(url: str, *, allowed_hosts: frozenset[str] = frozenset(), allowed_networks: tuple = ()) -> None:
-    _pinned_http_target(url, allowed_hosts=allowed_hosts, allowed_networks=allowed_networks)
-
-
 def _pinned_http_target(url: str, *, allowed_hosts: frozenset[str] = frozenset(), allowed_networks: tuple = ()) -> tuple[str, str, str]:
     """Validate `url` and return (URL with the resolved IP, Host header, SNI hostname).
 
@@ -122,10 +118,6 @@ def _pinned_http_target(url: str, *, allowed_hosts: frozenset[str] = frozenset()
     if parsed.port and parsed.port != default_port:
         host_header = f"{host_header}:{parsed.port}"
     return pinned_url, host_header, hostname
-
-
-def _host_is_blocked(hostname: str) -> bool:
-    return any(_address_is_blocked(address) for address in _resolved_addresses(hostname))
 
 
 def _resolved_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:

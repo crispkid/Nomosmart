@@ -8,7 +8,6 @@ from time import monotonic
 from app.core.errors import AppError
 
 
-POLICY_KEY = "pdf_ocr_timeout_policy"
 SPLIT_POLICY = "split-v1"
 PAGE_KEY = "ocr_page_timeout_seconds"
 DOCUMENT_KEY = "ocr_document_timeout_seconds"
@@ -18,31 +17,6 @@ PHASES = frozenset({"connect", "read", "write", "pool", "response", "unknown"})
 _NUMERIC_FIELDS = frozenset({"physical_page", "config_version", "page_timeout_seconds",
     "document_timeout_seconds", "effective_request_timeout_ms", "page_elapsed_ms",
     "document_elapsed_ms", "remaining_document_ms"})
-
-
-def normalize_timeout_config(config: dict[str, object], *, required: bool = False) -> dict[str, int]:
-    if not isinstance(config, dict):
-        raise AppError("ocr_timeout_config_invalid", "OCR timeout configuration must be an object", status_code=422)
-    result: dict[str, int] = {}
-    for key, default in ((PAGE_KEY, 30), (DOCUMENT_KEY, 600)):
-        value = config.get(key) if required else config.get(key, default)
-        if type(value) is not int or not 1 <= value <= 600:
-            raise AppError("ocr_timeout_config_invalid", "OCR timeouts must be integers from 1 to 600 seconds", status_code=422)
-        result[key] = value
-    if result[PAGE_KEY] > result[DOCUMENT_KEY]:
-        raise AppError("ocr_timeout_config_invalid", "OCR document timeout must not be shorter than the page timeout", status_code=422)
-    return result
-
-
-
-
-def snapshot_timeout_policy(snapshot: dict[str, object]) -> dict[str, object]:
-    # Absence, not null/unknown, means a pre-policy snapshot. Never read live config here.
-    if POLICY_KEY not in snapshot:
-        return {}
-    if snapshot[POLICY_KEY] != SPLIT_POLICY:
-        raise AppError("ocr_timeout_config_invalid", "PDF OCR timeout policy is unsupported", status_code=422)
-    return {POLICY_KEY: SPLIT_POLICY, **normalize_timeout_config(snapshot, required=True)}
 
 
 def safe_provider_error(details: object) -> dict[str, object]:
@@ -76,17 +50,6 @@ def safe_diagnostics(value: object) -> dict[str, object]:
         result["phase"] = value["phase"]
     if type(value.get("attempted")) is bool:
         result["attempted"] = value["attempted"]
-    return result
-
-
-def error_metadata(error: AppError) -> dict[str, object]:
-    result: dict[str, object] = {}
-    provider = safe_provider_error(error.details)
-    diagnostics = safe_diagnostics(getattr(error, "ocr_diagnostics", None))
-    if provider:
-        result["provider_error"] = provider
-    if diagnostics:
-        result["ocr_diagnostics"] = diagnostics
     return result
 
 

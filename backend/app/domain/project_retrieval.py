@@ -117,19 +117,6 @@ def _search_document_staging_chunks(session: Session, project_id: UUID, version_
     return _search_hybrid_chunks(session, project_id, version_ids, question, top_k, scope="staging", source_channel=source_channel, actor_user_id=actor_user_id)
 
 
-def _query_terms(question: str) -> list[str]:
-    normalized = question.lower()
-    latin_terms = re.findall(r"[a-z0-9][a-z0-9._-]*", normalized)
-    cjk_terms = [char for char in normalized if "\u4e00" <= char <= "\u9fff"]
-    seen: set[str] = set()
-    terms: list[str] = []
-    for term in latin_terms + cjk_terms:
-        if term and term not in seen:
-            seen.add(term)
-            terms.append(term)
-    return terms
-
-
 def _search_published_chunks(session: Session, project_id: UUID, version_ids: set[UUID], question: str, top_k: "RetrievalTuning | int", *, source_channel: str = "chat_test", actor_user_id: UUID | None = None) -> list[ProjectChatCitation]:
     return _search_hybrid_chunks(session, project_id, version_ids, question, top_k, scope="published", source_channel=source_channel, actor_user_id=actor_user_id)
 
@@ -759,11 +746,6 @@ def _same_section_ancestry(left: str | list | tuple | None, right: str | list | 
     right_path = (right.strip(),) if isinstance(right, str) else tuple(str(item) for item in right)
     common = min(len(left_path), len(right_path))
     return left_path[:common] == right_path[:common]
-
-
-def _hit_id(hit: dict) -> str | None:
-    value = hit.get("_id")
-    return str(value) if value is not None else None
 
 
 # CHG-523 RETLOAD523-001: the only hit fields retrieval reads (`_authorized_hit_chunk`); never the vector or text.

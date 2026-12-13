@@ -146,35 +146,6 @@ def transition_execution(session: Session, *, execution_id: UUID, generation: UU
         row.phase = state
 
 
-def record_progress(session: Session, *, execution_id: UUID, generation: UUID, sequence: int,
-                    phase: str, completed: int, total: int | None, unit: str | None) -> bool:
-    row = _locked(session, execution_id, generation)
-    if (type(sequence) is not int or sequence < 1 or phase not in PHASES or type(completed) is not int
-            or completed < 0 or (total is not None and (type(total) is not int or total < completed))
-            or unit not in {None, "pages", "steps"} or (unit is None and (completed != 0 or total is not None))):
-        raise policy_error("file_processing_progress_invalid", 422)
-    if sequence <= row.progress_revision:
-        return False
-    if row.kind != "document":
-        raise policy_error("file_processing_parser_retired", 422)
-    allowed_phases = {"processing"}
-    if row.state != "running" or phase not in allowed_phases:
-        raise policy_error("file_processing_progress_state_invalid")
-    if row.progress_revision and row.unit != unit:
-        raise policy_error("file_processing_progress_unit_changed", 422)
-    if row.unit == unit and (completed < row.completed_units or (row.total_units is not None and total != row.total_units)):
-        raise policy_error("file_processing_progress_regression", 422)
-    now = datetime.now(UTC)
-    row.heartbeat_at = now
-    interval = row.policy_snapshot["file_processing_progress_interval_seconds"]
-    if row.progress_revision and (now - row.updated_at).total_seconds() < interval and completed != total:
-        return False
-    row.progress_revision, row.phase = sequence, phase
-    row.completed_units, row.total_units, row.unit = completed, total, unit
-    row.updated_at = now
-    return True
-
-
 def release_execution(session: Session, *, execution_id: UUID, generation: UUID, terminal: str,
                       stop_evidence: dict, output_evidence: dict | None = None) -> None:
     row = _locked(session, execution_id, generation)
