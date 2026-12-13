@@ -303,11 +303,29 @@ def embed_query(
     source_channel: str = "chat_test",
     correlation_id: str | None = None,
 ) -> tuple[AIModel, list[float]]:
+    model, vectors = embed_queries(session, profile=profile, questions=[question], settings=settings, project_id=project_id,
+                                   actor_user_id=actor_user_id, source_channel=source_channel, correlation_id=correlation_id)
+    return model, vectors[0]
+
+
+def embed_queries(
+    session: Session,
+    *,
+    profile: EmbeddingProfile,
+    questions: list[str],
+    settings: Settings | None = None,
+    project_id: UUID | None = None,
+    actor_user_id: UUID | None = None,
+    source_channel: str = "chat_test",
+    correlation_id: str | None = None,
+) -> tuple[AIModel, list[list[float]]]:
+    """Query vectors for one or more questions in one provider request, recorded as one usage row
+    (CHG-578 PARALLEL578-001: sub-questions share a request; `vector_count` is the number of questions)."""
     model = session.get(AIModel, profile.model_id)
     if model is None or not model.is_active or model.deleted_at is not None:
         raise AppError("embedding_provider_required", "An active Embedding Provider is required for hybrid retrieval", status_code=409)
-    text = question.strip()
-    if not text:
+    texts = [question.strip() for question in questions]
+    if not texts or not all(texts):
         raise AppError("query_text_required", "Question text is required for retrieval", status_code=422)
     started = perf_counter()
     event_id = uuid4()
@@ -315,14 +333,13 @@ def embed_query(
     response: dict[str, Any] | None = None
     vectors: list[list[float]] | None = None
     try:
-        response = _post_openai_embeddings(model, settings or get_settings(), [text])
+        response = _post_openai_embeddings(model, settings or get_settings(), texts)
         if not isinstance(response, dict):
             raise AppError("embedding_response_invalid", "Embedding adapter response is invalid", status_code=502)
         vectors = _openai_embedding_vectors(response)
-        if len(vectors) != 1:
+        if len(vectors) != len(texts):
             raise AppError("query_embedding_failed", "Embedding Provider returned an invalid query vector", status_code=502)
-        vector = vectors[0]
-        if len(vector) != profile.vector_dimension:
+        if any(len(vector) != profile.vector_dimension for vector in vectors):
             raise AppError("embedding_profile_mismatch", "Query embedding dimension does not match the retrieval profile", status_code=409)
     except AppError as exc:
         not_dispatched = exc.code == "embedding_adapter_credential_required" or exc.code in MODEL_CREDENTIAL_ERRORS
@@ -343,9 +360,9 @@ def embed_query(
         status="success", token_usage=usage,
         latency_ms=max(0, int((perf_counter() - started) * 1000)),
         project_id=project_id, actor_user_id=actor_user_id,
-        correlation_id=correlation_id, vector_count=1, created_at=created_at,
+        correlation_id=correlation_id, vector_count=len(vectors), created_at=created_at,
     )
-    return model, vector
+    return model, vectors
 
 
 def model_name(model: AIModel) -> str:

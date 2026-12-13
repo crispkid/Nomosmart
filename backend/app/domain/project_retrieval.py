@@ -10,6 +10,7 @@ import json
 import logging
 import re
 from collections import Counter
+from concurrent.futures import Future, ThreadPoolExecutor
 import urllib.error
 
 from app.api.schemas import ProjectChatCitation
@@ -19,7 +20,7 @@ from app.domain.ai_provider import generate_rag_answer
 from app.domain.chat_citations import attach_document_titles, chunk_display_markdown
 from app.domain.chat_retrieval import fuse_ranked_hits, is_markdown_heading_only, is_structural_only
 from app.domain.chunk_artifacts import chunk_artifacts_verified, require_ready_chunk_artifacts
-from app.domain.embeddings import embed_query
+from app.domain.embeddings import embed_queries, embed_query
 from app.domain.extraction_pipeline import staging_index_name
 from app.domain.retrieval_tuning import RetrievalTuning, as_tuning, rerank_select
 from app.domain.review_publish import published_index_name
@@ -161,6 +162,17 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
         if not version.embedding_profile_id:
             raise AppError("embedding_profile_required", "Embedding Profile is required before hybrid retrieval", status_code=409)
         profile_versions.setdefault(version.embedding_profile_id, []).append(version)
+    qa = None
+    classification: Future | None = None
+    if scope == "published":
+        from app.domain.system_parameter_store import question_answering_settings
+        qa = question_answering_settings(session)  # CHG-445 ROUTE445-004: database-owned, read per question
+        if qa["reference_routing_enabled"]:
+            # 0 when sub-question splitting is turned off.
+            max_sub = qa["subquestion_max"] if qa["subquestion_enabled"] else 0  # CHG-450 SUBQ450-004
+            # CHG-578 PARALLEL578-001: classification needs only the question and titles, so it runs while the main search does.
+            classification = _start_classification(session, project_id, versions, question, settings=settings, source_channel=source_channel,
+                                                   actor_user_id=actor_user_id, max_sub_questions=max_sub)
     citations: list[ProjectChatCitation] = []
     query_targets: dict[UUID, tuple[str, list[float], int]] = {}
     # TOPKP486-002: with reranking, the whole candidate pool of every index is collected first and reranked once.
@@ -221,15 +233,10 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
         tuning.record_step("main", candidates=len(pool), selected=len(citations))
     else:
         tuning.record_step("main", candidates=len(citations), selected=len(citations))
-    if scope == "published":
-        from app.domain.system_parameter_store import question_answering_settings
-        qa = question_answering_settings(session)  # CHG-445 ROUTE445-004: database-owned, read per question
+    if scope == "published" and qa is not None:
         if qa["reference_routing_enabled"]:
-            # 0 when sub-question splitting is turned off.
-            max_sub = qa["subquestion_max"] if qa["subquestion_enabled"] else 0  # CHG-450 SUBQ450-004
-            with tuning.stage("classification"):
-                decision = _classify_published_question(session, project_id, versions, question, settings=settings, source_channel=source_channel,
-                                                        actor_user_id=actor_user_id, max_sub_questions=max_sub)
+            with tuning.stage("classification"):  # the wait for the classification started before the search
+                decision = classification.result() if classification is not None else None
             if decision is not None:
                 with tuning.stage("reference_routing"):
                     citations.extend(_route_reference_question(session, project_id, versions, citations, question, query_targets, decision,
@@ -324,20 +331,27 @@ def _rerank_text(chunk: Chunk) -> str:
     return f"{heading}\n{content}" if heading else content
 
 
-def _classify_published_question(session: Session, project_id: UUID, versions: list[DocumentVersion], question: str, *, settings,
-                                 source_channel: str, actor_user_id: UUID | None, max_sub_questions: int):
+# CHG-578 PARALLEL578-001 (D578-05): classification runs on a small shared pool while the main search runs.
+_CLASSIFICATION_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="question-routing")
+
+
+def _start_classification(session: Session, project_id: UUID, versions: list[DocumentVersion], question: str, *, settings,
+                          source_channel: str, actor_user_id: UUID | None, max_sub_questions: int) -> Future | None:
     """CHG-445 ROUTE445-001 / CHG-450 SUBQ450-001: one Chat model call decides the reference intent and the sub-questions.
+    The database reads happen here; the thread only calls the model and records usage on its own connection.
     Returns None when the project has no usable Chat model."""
     from app.domain.question_routing import classify_question
     project = session.get(Project, project_id)
     model = session.get(AIModel, project.llm_model_id) if project is not None and project.llm_model_id else None
     if model is None or model.deleted_at is not None or model.model_type != "Chat":
         return None
+    detached = AIModel(**{column.key: getattr(model, column.key) for column in AIModel.__table__.columns})
     version_by_document = {version.document_id: version for version in versions}
     titles = {title: document_id for document_id, title in session.execute(
         select(Document.id, Document.title).where(Document.id.in_(list(version_by_document)), Document.is_deleted.is_(False)))}
-    return classify_question(model=model, question=question, documents=titles, settings=settings, source_channel=source_channel,
-                             project_id=project_id, actor_user_id=actor_user_id, max_sub_questions=max_sub_questions)
+    return _CLASSIFICATION_POOL.submit(classify_question, model=detached, question=question, documents=titles, settings=settings,
+                                       source_channel=source_channel, project_id=project_id, actor_user_id=actor_user_id,
+                                       max_sub_questions=max_sub_questions)
 
 
 def _search_sub_questions(session: Session, project_id: UUID, profile_versions: dict[UUID, list[DocumentVersion]],
@@ -349,17 +363,30 @@ def _search_sub_questions(session: Session, project_id: UUID, profile_versions: 
     limit = tuning.top_k
     taken = {citation.chunk_id for citation in citations}
     added: list[ProjectChatCitation] = []
+    if not sub_questions:
+        return added
+    # CHG-578 PARALLEL578-001: every sub-question's vector for one profile comes from one Embedding request.
+    vectors: dict[UUID, tuple[EmbeddingProfile, list[list[float]]]] = {}
+    try:
+        for profile_id in profile_versions:
+            profile = session.get(EmbeddingProfile, profile_id)
+            if profile is not None:
+                vectors[profile_id] = (profile, embed_queries(session, profile=profile, questions=list(sub_questions), settings=settings,
+                                                              project_id=project_id, actor_user_id=actor_user_id,
+                                                              source_channel=source_channel)[1])
+    except Exception as exc:  # noqa: BLE001 - SUBQ450-003: sub-questions never fail the answer
+        logger.warning("subquestion_search_failed", extra={"project_id": str(project_id), "error_code": error_code(exc, type(exc).__name__)})
+        return added
     for number, sub_question in enumerate(sub_questions, start=1):
         pool: list[tuple[dict, Chunk, str]] = []
         try:
             for profile_id, scoped_versions in profile_versions.items():
                 if len(pool) >= limit and not tuning.reranking:
                     break
-                profile = session.get(EmbeddingProfile, profile_id)
-                if profile is None:
+                if profile_id not in vectors:
                     continue
-                _model, vector = embed_query(session, profile=profile, question=sub_question, settings=settings, project_id=project_id,
-                                             actor_user_id=actor_user_id, source_channel=source_channel)
+                profile, profile_vectors = vectors[profile_id]
+                vector = profile_vectors[number - 1]
                 for index_name, scoped_version_ids in _hybrid_index_scopes(settings.opensearch_index_prefix, project_id, scoped_versions, "published"):
                     if len(pool) >= limit and not tuning.reranking:
                         break
@@ -629,18 +656,11 @@ def _opensearch_hybrid_search(
     mapping_version: int = 1,
 ) -> list[dict]:  # pragma: no cover - covered by live acceptance
     candidate_limit = max(top_k * 2, 10)
-    vector_data = _opensearch_search(index_name, _vector_query_body(project_id, query_vector, version_ids, candidate_limit, scope))
-    keyword_data = _opensearch_search(
-        index_name,
-        _keyword_query_body(
-            project_id,
-            question,
-            version_ids,
-            candidate_limit,
-            scope,
-            mapping_version=mapping_version,
-        ),
-    )
+    # CHG-578 MSEARCH578-001: the vector and keyword halves go to OpenSearch in one `_msearch` request.
+    vector_data, keyword_data = _opensearch_msearch(index_name, [
+        _vector_query_body(project_id, query_vector, version_ids, candidate_limit, scope),
+        _keyword_query_body(project_id, question, version_ids, candidate_limit, scope, mapping_version=mapping_version),
+    ])
     vector_hits = vector_data.get("hits", {}).get("hits", [])
     keyword_hits = keyword_data.get("hits", {}).get("hits", [])
     if not isinstance(vector_hits, list) or not isinstance(keyword_hits, list):
@@ -799,13 +819,21 @@ def _legacy_keyword_fields() -> list[str]:
 
 
 def _vector_query_body(project_id: UUID, query_vector: list[float], version_ids: list[str], top_k: int, scope: str) -> dict:
+    """CHG-578 KNNFILTER578-001: the scope goes into `knn.filter`, so the K nearest are found among this scope's chunks.
+
+    The published index is shared by every project on one Embedding Profile; filtering after the k-NN search could
+    leave a project with few or no vector hits when other projects have nearer chunks.
+    """
     return {
         "size": top_k,
         "_source": list(HIT_SOURCE_FIELDS),
         "query": {
-            "bool": {
-                "must": [{"knn": {"embedding_vector": {"vector": query_vector, "k": top_k}}}],
-                "filter": _scope_filters(project_id, version_ids, scope),
+            "knn": {
+                "embedding_vector": {
+                    "vector": query_vector,
+                    "k": top_k,
+                    "filter": {"bool": {"filter": _scope_filters(project_id, version_ids, scope)}},
+                }
             }
         },
     }
@@ -825,6 +853,34 @@ def _opensearch_search(index_name: str, body: dict) -> dict:  # pragma: no cover
         raise AppError("hybrid_retrieval_failed", "OpenSearch hybrid retrieval endpoint is unavailable", status_code=503) from exc
     except OSError as exc:
         raise AppError("hybrid_retrieval_failed", "OpenSearch hybrid retrieval endpoint is unavailable", status_code=503) from exc
+
+
+def _opensearch_msearch(index_name: str, bodies: list[dict]) -> list[dict]:
+    """CHG-578 MSEARCH578-001: several searches of one index in one request, with the error codes of `_opensearch_search`."""
+    from app.core.config import get_settings
+
+    settings = get_settings()
+    payload = "".join(json.dumps({}) + "\n" + json.dumps(body) + "\n" for body in bodies).encode("utf-8")
+    try:
+        with opensearch_client.open_request(settings, "POST", f"{settings.opensearch_url.rstrip('/')}/{index_name}/_msearch",
+                                            payload, timeout=10, content_type="application/x-ndjson") as response:
+            data = json.loads(response.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise AppError("opensearch_index_not_ready", "OpenSearch retrieval index is not ready", status_code=409) from exc
+        raise AppError("hybrid_retrieval_failed", "OpenSearch hybrid retrieval endpoint is unavailable", status_code=503) from exc
+    except OSError as exc:
+        raise AppError("hybrid_retrieval_failed", "OpenSearch hybrid retrieval endpoint is unavailable", status_code=503) from exc
+    responses = data.get("responses") if isinstance(data, dict) else None
+    if not isinstance(responses, list) or len(responses) != len(bodies):
+        raise AppError("hybrid_retrieval_failed", "OpenSearch hybrid retrieval returned invalid hits", status_code=502)
+    for item in responses:
+        if not isinstance(item, dict) or "error" in item:
+            status = item.get("status") if isinstance(item, dict) else None
+            if status == 404:
+                raise AppError("opensearch_index_not_ready", "OpenSearch retrieval index is not ready", status_code=409)
+            raise AppError("hybrid_retrieval_failed", "OpenSearch hybrid retrieval endpoint is unavailable", status_code=503)
+    return responses
 
 
 def _safe_excerpt(content: str | None, *, limit: int = 280) -> str | None:
