@@ -13,6 +13,7 @@ import { identitySourceLabel } from "@/lib/identitySource";
 import { roleMemberCounts, roleRow, type RoleRow, type UserRow } from "@/lib/systemManagement";
 import { emptyPermissionState, permissionActionEnabled, permissionGroupLabels, permissionMenuRows, permissionPayload, permissionStateFromResponse, type GroupMappingRow, type PermissionAction, type PermissionState, type RoleStatusFilter } from "./permissionHelpers";
 import { EmptyInlineState, SectionHeader, StateBadge } from "./SystemUi";
+import { LDAP_GROUP_PAGE_SIZE, ldapGroupListPage } from "@/lib/ldapGroupList";
 import type { TranslationKey } from "@/lib/i18nClient";
 import type { ModalState, SystemReadState } from "./modalState";
 import type { WorkspaceViewDeps } from "./viewDeps";
@@ -77,8 +78,12 @@ export function useRoleState() {
   const [roleActionId, setRoleActionId] = useState<string | null>(null);
   const [roleDeleteConfirmation, setRoleDeleteConfirmation] = useState("");
   const [mappingGroupDraft, setMappingGroupDraft] = useState("");
+  // CHG-577 LDAPPAGE577-001: the LDAP group table shows 50 groups a page and filters by name or path.
+  const [ldapGroupQuery, setLdapGroupQuery] = useState("");
+  const [ldapGroupPage, setLdapGroupPage] = useState(1);
+  const [ldapGroupPageSize, setLdapGroupPageSize] = useState(LDAP_GROUP_PAGE_SIZE);
   const roleMenuTriggerRef = useRef<HTMLElement | null>(null);
-  return { selectedRole, setSelectedRole, permissions, setPermissions, permissionSaved, setPermissionSaved, liveRoles, setLiveRoles, liveGroupMappings, setLiveGroupMappings, externalGroups, setExternalGroups, roleTableIds, setRoleTableIds, roleTotal, setRoleTotal, roleOverallTotal, setRoleOverallTotal, rolePage, setRolePage, rolePageSize, setRolePageSize, memberOffset, setMemberOffset, memberTotal, setMemberTotal, memberCandidateIds, setMemberCandidateIds, roleUsersReadback, setRoleUsersReadback, roleUsers, setRoleUsers, roleUserDraftIds, setRoleUserDraftIds, roleUserSearch, setRoleUserSearch, rolesView, setRolesView, roleQuery, setRoleQuery, roleStatusFilter, setRoleStatusFilter, roleActionId, setRoleActionId, roleDeleteConfirmation, setRoleDeleteConfirmation, mappingGroupDraft, setMappingGroupDraft, roleMenuTriggerRef };
+  return { selectedRole, setSelectedRole, permissions, setPermissions, permissionSaved, setPermissionSaved, liveRoles, setLiveRoles, liveGroupMappings, setLiveGroupMappings, externalGroups, setExternalGroups, roleTableIds, setRoleTableIds, roleTotal, setRoleTotal, roleOverallTotal, setRoleOverallTotal, rolePage, setRolePage, rolePageSize, setRolePageSize, memberOffset, setMemberOffset, memberTotal, setMemberTotal, memberCandidateIds, setMemberCandidateIds, roleUsersReadback, setRoleUsersReadback, roleUsers, setRoleUsers, roleUserDraftIds, setRoleUserDraftIds, roleUserSearch, setRoleUserSearch, rolesView, setRolesView, roleQuery, setRoleQuery, roleStatusFilter, setRoleStatusFilter, roleActionId, setRoleActionId, roleDeleteConfirmation, setRoleDeleteConfirmation, mappingGroupDraft, setMappingGroupDraft, ldapGroupQuery, setLdapGroupQuery, ldapGroupPage, setLdapGroupPage, ldapGroupPageSize, setLdapGroupPageSize, roleMenuTriggerRef };
 }
 
 /** Role, membership, mapping and permission management actions, created each render once workspace dependencies exist. */
@@ -329,7 +334,7 @@ export type RoleActions = ReturnType<typeof createRoleActions>;
 
 /** Role and permission view: JSX moved verbatim from SystemManagementWorkspace (OPT424-038). */
 export function createRoleView(state: RoleState, actions: RoleActions, deps: Pick<WorkspaceViewDeps, "activeRoleUserCandidates" | "availableMappingGroups" | "breakGlassRoleUserIds" | "canCreateRoles" | "canEditPermissions" | "canEditRoles" | "closeModal" | "discardModal" | "draftRoleUserIds" | "externalRoleUserIds" | "filteredLocalRoles" | "filteredRoleUserCandidates" | "format" | "ldapGroups" | "liveUsers" | "locale" | "modal" | "modalBlocked" | "originalManualRoleUserIds" | "pendingAddUsers" | "pendingRemoveUsers" | "renderListPager" | "renderSectionReadNotice" | "requestSettingsLeave" | "sectionReady" | "selectedRoleReadOnly" | "setModal" | "submitting" | "t" | "userRowName">) {
-  const { selectedRole, setSelectedRole, permissions, permissionSaved, setPermissionSaved, liveRoles, liveGroupMappings, externalGroups, roleTotal, roleOverallTotal, rolePage, setRolePage, rolePageSize, setRolePageSize, setMemberOffset, memberTotal, memberCandidateIds, roleUsersReadback, roleUserDraftIds, roleUserSearch, setRoleUserSearch, rolesView, setRolesView, roleQuery, setRoleQuery, roleStatusFilter, setRoleStatusFilter, roleDeleteConfirmation, setRoleDeleteConfirmation, mappingGroupDraft, setMappingGroupDraft } = state;
+  const { selectedRole, setSelectedRole, permissions, permissionSaved, setPermissionSaved, liveRoles, liveGroupMappings, externalGroups, roleTotal, roleOverallTotal, rolePage, setRolePage, rolePageSize, setRolePageSize, setMemberOffset, memberTotal, memberCandidateIds, roleUsersReadback, roleUserDraftIds, roleUserSearch, setRoleUserSearch, rolesView, setRolesView, roleQuery, setRoleQuery, roleStatusFilter, setRoleStatusFilter, roleDeleteConfirmation, setRoleDeleteConfirmation, mappingGroupDraft, setMappingGroupDraft, ldapGroupQuery, setLdapGroupQuery, ldapGroupPage, setLdapGroupPage, ldapGroupPageSize, setLdapGroupPageSize } = state;
   const { togglePermission, savePermissions, submitRole, toggleRoleUserDraft, roleUserStatusLabels, roleUserIdentityLine, saveRoleUsers, saveRoleMapping, submitRoleDelete, renderLocalRoleCard } = actions;
 
   function renderRolePanel() {
@@ -352,15 +357,31 @@ export function createRoleView(state: RoleState, actions: RoleActions, deps: Pic
         {renderListPager("roles", rolePage, rolePageSize, roleTotal, () => setRolePage(page => page - 1), rolePage * rolePageSize < roleTotal ? () => setRolePage(page => page + 1) : null, size => { setRolePageSize(size); setRolePage(1); })}
         {filteredLocalRoles.length ? <div className="system-role-grid">{filteredLocalRoles.map(renderLocalRoleCard)}</div> : sectionReady("roles") ? <EmptyInlineState>{liveRoles.length ? t("systemNoMatchingRoles") : t("systemNoLocalRoles")}</EmptyInlineState> : null}
       </> : null}
-      {rolesView === "ldap" ? <div className="system-ldap-groups"><div className="system-subsection-title"><div><h3><DatabaseZap size={18} />{t("systemLdapGroups")}</h3><p>{t("systemExternalGroupMappingsDescription")}</p></div></div>{ldapGroups.length ? <DataTable rows={ldapGroups} rowKey={group => group.id} columns={[
-        { key: "group", header: t("systemLdapGroup"), cell: group => <><strong>{group.group_name}</strong><small>{t("systemLdapReadOnly")}</small></> },
-        { key: "path", header: t("systemLdapPath"), cell: group => group.path },
-        { key: "members", header: t("systemMembersColumn"), cell: group => group.member_count },
-        { key: "role", header: t("systemNomoSmartRole"), cell: group => liveGroupMappings.find((item) => item.groupId === group.id)?.role ?? t("systemNoMapping") },
-        { key: "status", header: t("systemStatusColumn"), cell: group => <StateBadge tone={group.is_active ? "green" : "gray"}>{group.is_active ? t("systemSynced") : t("systemDisabled")}</StateBadge> },
-      ]} /> : <EmptyInlineState />}</div> : null}
+      {rolesView === "ldap" ? renderLdapGroups() : null}
     </SettingsCard>
     );
+  }
+
+  function renderLdapGroups() {
+    const { format, ldapGroups, locale, renderListPager, sectionReady, t } = deps;
+    const { rows, matching, page, pageCount } = ldapGroupListPage(ldapGroups, ldapGroupQuery, ldapGroupPage, ldapGroupPageSize);
+    const roleByGroup = new Map(liveGroupMappings.map(item => [item.groupId, item.role]));
+    return <div className="system-ldap-groups"><div className="system-subsection-title"><div><h3><DatabaseZap size={18} />{t("systemLdapGroups")}</h3><p>{t("systemExternalGroupMappingsDescription")}</p></div></div>
+      {ldapGroups.length ? <>
+        <div className="system-role-toolbar">
+          <label><Search size={16} /><input aria-label={t("systemSearchLdapGroups")} maxLength={100} onChange={(event) => { setLdapGroupQuery(event.target.value); setLdapGroupPage(1); }} placeholder={t("systemSearchLdapGroupsPlaceholder")} value={ldapGroupQuery} /></label>
+          <span aria-live="polite">{format("systemLdapGroupResultCount", { filtered: formatCount(matching, locale), total: formatCount(ldapGroups.length, locale), count: ldapGroups.length })}</span>
+        </div>
+        {renderListPager("roles", page, ldapGroupPageSize, matching, () => setLdapGroupPage(Math.max(1, page - 1)), page < pageCount ? () => setLdapGroupPage(page + 1) : null, size => { setLdapGroupPageSize(size); setLdapGroupPage(1); })}
+        {rows.length ? <DataTable rows={rows} rowKey={group => group.id} columns={[
+          { key: "group", header: t("systemLdapGroup"), cell: group => <><strong>{group.group_name}</strong><small>{t("systemLdapReadOnly")}</small></> },
+          { key: "path", header: t("systemLdapPath"), cell: group => group.path },
+          { key: "members", header: t("systemMembersColumn"), cell: group => group.member_count },
+          { key: "role", header: t("systemNomoSmartRole"), cell: group => roleByGroup.get(group.id) ?? t("systemNoMapping") },
+          { key: "status", header: t("systemStatusColumn"), cell: group => <StateBadge tone={group.is_active ? "green" : "gray"}>{group.is_active ? t("systemSynced") : t("systemDisabled")}</StateBadge> },
+        ]} /> : sectionReady("roles") ? <EmptyInlineState>{t("systemNoMatchingLdapGroups")}</EmptyInlineState> : null}
+      </> : <EmptyInlineState />}
+    </div>;
   }
 
   function renderPermissionPanel() {

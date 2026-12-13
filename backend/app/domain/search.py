@@ -15,14 +15,6 @@ class EmbeddingProfile:
     distance_method: str
     mapping_version: int
 
-    def compatible_with(self, other: "EmbeddingProfile") -> bool:
-        return (
-            self.id == other.id
-            and self.vector_dimension == other.vector_dimension
-            and self.distance_method == other.distance_method
-            and self.mapping_version == other.mapping_version
-        )
-
 
 @dataclass(frozen=True)
 class ActiveVersionEntry:

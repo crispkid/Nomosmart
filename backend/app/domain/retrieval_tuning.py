@@ -24,8 +24,6 @@ from app.db.models import AIModel, Project
 
 logger = logging.getLogger("nomosmart.retrieval")
 
-TOP_K_RANGE = (1, 20)
-TOP_P_RANGE = (0.1, 1.0)
 TRACE_VERSION = 1
 
 
@@ -101,14 +99,6 @@ def select_by_top_p(scores: list[float], *, top_k: int, top_p: float, min_score:
         if len(kept) >= top_k or cumulative >= top_p - 1e-9:
             break
     return kept
-
-
-def validate_top_k(value: Any) -> bool:
-    return type(value) is int and TOP_K_RANGE[0] <= value <= TOP_K_RANGE[1]
-
-
-def validate_top_p(value: Any) -> bool:
-    return type(value) in (int, float) and TOP_P_RANGE[0] <= value <= TOP_P_RANGE[1]
 
 
 def rerank_model_for_project(session: Session, project_id: UUID, qa: dict | None = None) -> AIModel | None:

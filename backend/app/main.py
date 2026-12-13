@@ -32,6 +32,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # CHG-575 PERF575-006: queued background work starts right after its request commits.
     from app.services import outbox_wakeup
     outbox_wakeup.install()
+    # CHG-577 RPTCACHE577-001: report summary figures are cached briefly; committed writes clear them.
+    from app.domain import report_summary_cache
+    report_summary_cache.install()
     application.include_router(api_router)
     application.include_router(public_api_router)
 

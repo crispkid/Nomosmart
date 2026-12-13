@@ -32,6 +32,7 @@ from app.core.config import get_settings
 from app.db.models import AIModel, AIModelUsageEvent, ApprovalRequest, ChatFeedbackEvent, ChatRecord, Document, DocumentVersionStation, DocumentReference, DocumentReferenceEvent, DocumentVersion, Notification, PipelineRun, PipelineRunStep, Project, ValidationRun, ValidationRunItem
 from app.db.session import get_db
 from app.domain.report_policy import ReportScopePolicy
+from app.domain import report_summary_cache
 from app.domain import approval_insights as _insights
 from app.security.context import IdentityContext, get_identity_context
 from app.services.audit import add_audit
@@ -283,21 +284,38 @@ def get_report_summary(
     scope = decision.scope
     _validate_date_range(date_from, date_to)
     scoped_project_ids = decision.project_ids
-    metrics = _summary_metrics(session, scoped_project_ids, date_from, date_to)
-    rows, total_rows = _topic_page(
-        session,
-        topic=topic,
-        project_ids=scoped_project_ids,
-        date_from=date_from,
-        date_to=date_to,
-        offset=(page - 1) * page_size,
-        limit=page_size,
-        model_filters=ReportModelFilters(
-            model_type=model_type,
-            usage_purpose=usage_purpose,
-            source_channel=source_channel,
-            usage_status=usage_status,
+    model_filters = ReportModelFilters(
+        model_type=model_type,
+        usage_purpose=usage_purpose,
+        source_channel=source_channel,
+        usage_status=usage_status,
+    )
+
+    def compute():
+        rows, total_rows = _topic_page(
+            session,
+            topic=topic,
+            project_ids=scoped_project_ids,
+            date_from=date_from,
+            date_to=date_to,
+            offset=(page - 1) * page_size,
+            limit=page_size,
+            model_filters=model_filters,
+        )
+        return (
+            _summary_metrics(session, scoped_project_ids, date_from, date_to),
+            _project_rankings(session, scoped_project_ids, date_from, date_to, 100),
+            rows,
+            total_rows,
+        )
+
+    # CHG-577 RPTCACHE577-001: the result for this decided scope, range, topic, page and filters is reused for 30 s.
+    metrics, rankings, rows, total_rows = report_summary_cache.cached(
+        (
+            report_summary_cache.summary_key(scoped_project_ids, date_from, date_to),
+            topic, page, page_size, model_type, usage_purpose, source_channel, usage_status,
         ),
+        compute,
     )
     total_pages = math.ceil(total_rows / page_size) if total_rows else 0
     if page > 1 and (total_pages == 0 or page > total_pages):
@@ -317,10 +335,10 @@ def get_report_summary(
         page_size=page_size,
         total_rows=total_rows,
         total_pages=total_pages,
-        metrics=metrics,
-        project_rankings=_project_rankings(session, scoped_project_ids, date_from, date_to, 100),
+        metrics=list(metrics),
+        project_rankings=list(rankings),
         columns=TOPIC_COLUMNS[topic],
-        rows=rows,
+        rows=list(rows),
         status="live" if rows else "empty",
         partial_reasons=[],
     )

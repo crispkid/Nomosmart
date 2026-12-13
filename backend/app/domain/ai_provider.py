@@ -312,7 +312,6 @@ def _invoke_chat_provider(model: AIModel, prompt: list[dict[str, str]], settings
     raise AppError("model_provider_unsupported", unsupported, status_code=422, details={"provider": model.provider})
 
 
-QUERY_REWRITE_PROMPT_VERSION = "query-rewrite-v1"
 QUERY_REWRITE_SYSTEM_PROMPT = (
     "You rewrite the user's latest follow-up question into one standalone search question for a "
     "document search engine. Use the earlier conversation only to resolve references such as "
