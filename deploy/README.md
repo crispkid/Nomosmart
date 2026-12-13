@@ -105,9 +105,11 @@ Across the contract2 upgrade, remove retired `keycloak.*`, `global.keycloakPath`
 
 The existing Backend setting `NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB` is the
 per-file authority (legacy `MAX_UPLOAD_SIZE_MB` fallback, default 45 MiB, which
-matches the native PDF OCR input limit; 100 MiB before CHG-586). The system
-parameter `max_upload_size_mb` must stay at or below it: an installation whose
-administrator set that parameter above 45 keeps the matching deployment value.
+matches the native PDF OCR input limit; 100 MiB before CHG-586). It is the
+ceiling: the per-file limit users get is the system parameter
+`max_upload_size_mb` on the settings page, which defaults to 20 MB and can be
+raised up to this value without redeploying. An installation whose administrator
+set that parameter above 45 keeps the matching deployment value.
 The edge must also allow multipart framing: its finite whole-request default is
 the effective file limit **plus 1 MiB**, so 45 MiB files use a 46 MiB envelope.
 

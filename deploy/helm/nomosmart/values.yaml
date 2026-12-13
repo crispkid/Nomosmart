@@ -189,7 +189,8 @@ backend:
     IDENTITY_SYNC_RUN_TIMEOUT_SECONDS: "1800"
     IDENTITY_SYNC_HEARTBEAT_SECONDS: "30"
     NOMOSMART_CONTENT_EDIT_MAX_UTF8_BYTES: "10485760"
-    # CHG-586: 45 MB per file (the native PDF OCR input limit); max_upload_size_mb in the database must not exceed it.
+    # CHG-586: 45 MB per file at most (the native PDF OCR input limit). The settings-page limit (max_upload_size_mb,
+    # default 20 MB since CHG-588) must not exceed it.
     NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB: "45"
     MAX_UPLOAD_SIZE_MB: "45"
     # CHG-586: most text one document may carry, in product tokens; sized for the 2240Mi worker limit.
@@ -266,7 +267,7 @@ worker:
 migration:
   # Migration target from deploy/migrations/release-contract.json (077 since CHG-586).
   requiredVersion: "077"
-  requiredChecksum: "1790409561"
+  requiredChecksum: "2053747127"
   baselineChecksum: ""
   checkTimeoutSeconds: 10
   jdbcUrl: ""

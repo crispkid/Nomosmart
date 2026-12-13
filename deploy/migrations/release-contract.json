@@ -4,9 +4,9 @@
   "required_version": "077",
   "targets": {
     "SQL": {
-      "file": "V077__upload_default_45mb.sql",
-      "checksum": 1790409561,
-      "sha256": "610d1e1daa299d157ed373571d2d9e58e6d58e026607e41e850f09685d94728c"
+      "file": "V077__upload_default_20mb.sql",
+      "checksum": 2053747127,
+      "sha256": "4e94817abd243494c0bbe44b8272aadad7315502895c956dff874b5d100daf96"
     }
   }
 }
