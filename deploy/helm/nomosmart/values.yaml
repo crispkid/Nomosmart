@@ -254,9 +254,11 @@ worker:
   # with mode 0700 (the emptyDir itself is root-owned, mode 0777).
   heartbeatDirectory: /run/nomosmart-worker
   # CHG-579 MEMORY579-001: main process + 2 pool processes; limit = measured peak x 1.5 (D579-13).
+  # CHG-584: sized for two documents at once, each up to a 45 MB PDF through OCR or about
+  # 290,000 tokens of text; raise it with worker.concurrency.
   resources:
     requests: {cpu: 250m, memory: 512Mi}
-    limits: {cpu: "1", memory: 1792Mi}
+    limits: {cpu: "1", memory: 2240Mi}
 
 migration:
   # Migration target from deploy/migrations/release-contract.json (076 since CHG-567).
