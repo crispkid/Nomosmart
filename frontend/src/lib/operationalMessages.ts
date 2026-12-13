@@ -70,6 +70,7 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   ocr_model_snapshot_changed: "ocrModelSnapshotChanged",
   content_edit_conflict: "contentEditConflict",
   content_edit_too_large: "contentEditTooLarge",
+  document_text_too_large: "documentTextTooLarge",
   content_update_provider_result_unknown: "contentEditModelUnknown",
   chunk_content_source_unresolved: "contentEditSelectionUnavailable",
   content_edit_legacy_chunk_conflict: "contentEditLegacyConflict",

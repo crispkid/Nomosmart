@@ -11,7 +11,7 @@ if [ "${NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB+x}" = x ]; then
 elif [ "${MAX_UPLOAD_SIZE_MB+x}" = x ]; then
     file_limit=$MAX_UPLOAD_SIZE_MB
 else
-    file_limit=100
+    file_limit=45
 fi
 integer NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB "$file_limit"
 [ "$file_limit" -le 10240 ] || fail NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB

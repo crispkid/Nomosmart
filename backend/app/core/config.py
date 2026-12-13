@@ -208,12 +208,16 @@ class Settings(MigrationProbeSettings):
     identity_sync_heartbeat_seconds: int = Field(default=30, ge=10, le=300)
 
     app_encryption_key: SecretStr = SecretStr("0" * 64)
+    # CHG-586 UPLOAD586-001: 45 MB, the native PDF OCR input limit of the supported OCR model (was 100).
     max_upload_size_mb: int = Field(
-        default=100,
+        default=45,
         ge=1,
         le=10240,
         validation_alias=AliasChoices("NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB", "MAX_UPLOAD_SIZE_MB"),
     )
+    # CHG-586 TEXTLIMIT586-001: most text one document may carry, in product tokens (English about 7 bytes a token,
+    # one Chinese character a token); checked at the end of station 1 and when the full text is saved.
+    document_max_text_tokens: int = Field(default=290000, ge=1000, le=10000000, validation_alias="NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS")
     content_edit_max_utf8_bytes: int = Field(default=10485760, ge=1024, le=1073741824, validation_alias="NOMOSMART_CONTENT_EDIT_MAX_UTF8_BYTES")
     staging_retention_lease_seconds: int = Field(default=300, ge=30, le=3600)
     staging_retention_retry_seconds: int = Field(default=300, ge=30, le=86400)

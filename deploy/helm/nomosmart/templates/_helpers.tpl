@@ -67,7 +67,7 @@ the operational phase needs the operator to confirm the controller enforces it. 
 No values.yaml default for documentUpload: explicit null must fail schema validation,
 and older --reuse-values releases must derive the same effective default. */}}
 {{- define "nomosmart.documentUploadRequestMiB" -}}
-{{- $file := "100" -}}
+{{- $file := "45" -}}
 {{- if hasKey .Values.backend.env "NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB" -}}
 {{- $file = .Values.backend.env.NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB -}}
 {{- else if hasKey .Values.backend.env "MAX_UPLOAD_SIZE_MB" -}}
