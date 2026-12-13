@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Render a disposable, namespace-scoped local ingress controller (no CRDs)."""
+"""Render a disposable, namespace-scoped local ingress controller (no CRDs).
+
+Only the ingressnginx provider runs, so the ClusterRole needs nothing beyond
+ingressclasses. The release check and anonymous usage reporting are turned off, so
+the controller makes no outbound call.
+"""
 import argparse
 import json
 from pathlib import Path
@@ -50,7 +55,8 @@ items = [
                 "image": "traefik:v3.7.0@sha256:eb328e2c806c53aafbbace6c451fa54d268961261a85452fcf0fb752a30c17be",
                 "securityContext": {"allowPrivilegeEscalation": False, "readOnlyRootFilesystem": True,
                     "capabilities": {"drop": ["ALL"]}},
-                "args": ["--entrypoints.web.address=:8080", "--entrypoints.websecure.address=:8443",
+                "args": ["--global.checknewversion=false", "--global.sendanonymoususage=false",
+                    "--entrypoints.web.address=:8080", "--entrypoints.websecure.address=:8443",
                     "--entrypoints.health.address=:8082", "--ping=true", "--ping.entrypoint=health",
                     "--providers.kubernetesingressnginx=true",
                     "--providers.kubernetesingressnginx.watchnamespace=" + watched,
