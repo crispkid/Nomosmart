@@ -18,6 +18,11 @@ if [ "$NOMOSMART_PUBLIC_ORIGIN" != "https://$NOMOSMART_PUBLIC_AUTHORITY" ]; then
 fi
 export NOMOSMART_PUBLIC_AUTHORITY NOMOSMART_PUBLIC_ORIGIN EDGE_HTTPS_PORT
 
+# CHG-579 EDGE579-001: nginx upstream blocks take host[:port]; 15-public-api-config.sh validated both URLs.
+FRONTEND_EDGE_AUTHORITY=${FRONTEND_EDGE_UPSTREAM#http://}
+BACKEND_EDGE_AUTHORITY=${BACKEND_EDGE_UPSTREAM#http://}
+export FRONTEND_EDGE_AUTHORITY BACKEND_EDGE_AUTHORITY
+
 # Initial normal-admin sign-in is reachable only from the deployment allowlist.
 NOMOSMART_ONBOARDING_ACCESS_RULES=''
 if [ "${DEPLOYMENT_PHASE:-operational}" = onboarding ]; then

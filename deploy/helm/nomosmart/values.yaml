@@ -148,9 +148,10 @@ frontend:
     FRONTEND_GRAPH_LAYOUT_CACHE_MAX_ENTRIES: "8"
     FRONTEND_GRAPH_LAYOUT_CACHE_MAX_NODES: "8000"
     FRONTEND_FEEDBACK_RECENT_LIMIT: "20"
+  # CHG-579 MEMORY579-001: limits = measured peak x 1.5 (D579-13).
   resources:
     requests: {cpu: 100m, memory: 256Mi}
-    limits: {cpu: 500m, memory: 512Mi}
+    limits: {cpu: 500m, memory: 320Mi}
 
 backend:
   # Optional integer 1..60; omitted (including legacy reuse-values) defaults to 5.
@@ -175,6 +176,8 @@ backend:
     OPENSEARCH_USERNAME: nomosmart
     OPENSEARCH_VERIFY_TLS: "true"
     OPENSEARCH_INDEX_PREFIX: nomosmart
+    # CHG-579 REPLICA579-001: auto = 0 replicas on one data node, 1 on two or more; or a number 0-9.
+    OPENSEARCH_INDEX_REPLICAS: auto
     OPENSEARCH_STAGING_LIVE_WRITE: "true"
     NEO4J_DATABASE: neo4j
     NEO4J_USERNAME: nomosmart
@@ -238,9 +241,10 @@ backend:
     NOMOSMART_PROVIDER_ANTHROPIC_VERSION: "2023-06-01"
     NOMOSMART_PROVIDER_OPENAI_DEFAULT_MAX_OUTPUT_TOKENS: "8000"
     NOMOSMART_PROVIDER_PROBE_MAX_OUTPUT_TOKENS: "16"
+  # CHG-579 MEMORY579-001: one API process per Pod; limit = measured peak x 1.5 (D579-13).
   resources:
     requests: {cpu: 250m, memory: 512Mi}
-    limits: {cpu: "1", memory: 1Gi}
+    limits: {cpu: "1", memory: 768Mi}
 
 worker:
   concurrency: 2
@@ -249,9 +253,10 @@ worker:
   # CHG-549 HEART549-001: the file lives in the subdirectory heartbeat/, which the Worker creates
   # with mode 0700 (the emptyDir itself is root-owned, mode 0777).
   heartbeatDirectory: /run/nomosmart-worker
+  # CHG-579 MEMORY579-001: main process + 2 pool processes; limit = measured peak x 1.5 (D579-13).
   resources:
     requests: {cpu: 250m, memory: 512Mi}
-    limits: {cpu: "1", memory: 1Gi}
+    limits: {cpu: "1", memory: 1792Mi}
 
 migration:
   # Migration target from deploy/migrations/release-contract.json (076 since CHG-567).
@@ -511,6 +516,8 @@ beat:
   replicas: 1
   # Optional; omitted, null or {} inherits worker.resources (including reuse-values).
   # Partial requests/limits override only supplied fields, without changing Worker.
+  # CHG-579 MEMORY579-001: Beat alone measured a 179 MiB peak; a dedicated Beat fits in
+  #   resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: 500m, memory: 320Mi}}
   # resources:
   #   requests: {cpu: 250m} # Example only; memory and limits still inherit Worker.
   lease:

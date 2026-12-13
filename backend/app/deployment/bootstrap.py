@@ -450,6 +450,46 @@ def _ensure_graph_schema(settings: DeploymentBootstrapSettings, *, as_admin: boo
     return report
 
 
+def _drop_unassignable_replicas(settings: DeploymentBootstrapSettings) -> list[str]:
+    """CHG-579 REPLICA579-001: on a one-data-node bundled cluster no replica can ever be assigned, so the
+    cluster stays yellow. With the admin identity (also for OpenSearch's own indices, such as the security
+    audit log, which the runtime identity cannot change): make 0 the cluster default for new indices (only the
+    persistent cluster setting applies to index creation) and set every open, non-hidden index to 0 replicas.
+    With two or more data nodes the 0 default this step set is cleared again. Not fatal: a failure is
+    reported on stderr and the deployment continues."""
+    base_url = settings.opensearch_url.rstrip("/")
+    admin_auth = (settings.opensearch_admin_username.strip(), settings.opensearch_admin_password.get_secret_value())
+    changed: list[str] = []
+    try:
+        client = opensearch_client.client(settings)
+        health = client.get(f"{base_url}/_cluster/health", auth=admin_auth, timeout=10)
+        health.raise_for_status()
+        single = int(health.json().get("number_of_data_nodes") or 0) == 1
+        cluster = client.get(f"{base_url}/_cluster/settings", auth=admin_auth, params={"flat_settings": "true"}, timeout=10)
+        cluster.raise_for_status()
+        default = cluster.json().get("persistent", {}).get("cluster.default_number_of_replicas")
+        if single != (default == "0"):
+            response = client.put(f"{base_url}/_cluster/settings", auth=admin_auth, timeout=10,
+                                  json={"persistent": {"cluster.default_number_of_replicas": "0" if single else None}})
+            response.raise_for_status()
+        if not single:
+            return changed
+        current = client.get(f"{base_url}/_all/_settings/index.number_of_replicas", auth=admin_auth,
+                             params={"expand_wildcards": "open"}, timeout=30)
+        current.raise_for_status()
+        for index, body in sorted(current.json().items()):
+            replicas = int(body.get("settings", {}).get("index", {}).get("number_of_replicas", 0))
+            if index.startswith(".") or replicas == 0:
+                continue
+            response = client.put(f"{base_url}/{index}/_settings", auth=admin_auth,
+                                  json={"index": {"number_of_replicas": 0}}, timeout=30)
+            response.raise_for_status()
+            changed.append(index)
+    except Exception as exc:  # reported, never blocks the deployment
+        print(json.dumps({"warning": "opensearch_replica_alignment_failed", "error": type(exc).__name__}), file=sys.stderr)
+    return changed
+
+
 def run_bootstrap(settings: DeploymentBootstrapSettings, *, ensure: bool) -> list[BootstrapCheck]:
     _release_id(settings)
     _reject_retired_security_environment()
@@ -457,6 +497,7 @@ def run_bootstrap(settings: DeploymentBootstrapSettings, *, ensure: bool) -> lis
     provision_external = ensure and settings.deployment_profile != "external-services"
     if provision_external:
         _ensure_opensearch_service_identity(settings)
+        _drop_unassignable_replicas(settings)
         _ensure_neo4j_service_identity(settings)
     if ensure:
         _ensure_graph_schema(settings, as_admin=provision_external)

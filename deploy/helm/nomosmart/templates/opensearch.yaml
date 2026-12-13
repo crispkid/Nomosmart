@@ -137,6 +137,8 @@ spec:
           {{- include "nomosmart.initContainerResources" . | nindent 10 }}
           volumeMounts:
             - {name: official-plugins, mountPath: /work/plugins}
+      {{- if .Values.opensearch.snapshot.enabled }}
+        # CHG-579 OSPLUGIN579-001: the plugin download happens only when snapshots are enabled.
         - name: official-repository-s3
           image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.opensearch.image.pullPolicy }}
@@ -149,7 +151,6 @@ spec:
           volumeMounts:
             - {name: official-plugins, mountPath: /usr/share/opensearch/plugins}
             - {name: plugin-script, mountPath: /opt/nomosmart, readOnly: true}
-      {{- if .Values.opensearch.snapshot.enabled }}
         - name: snapshot-keystore
           image: {{ $image | quote }}
           imagePullPolicy: {{ .Values.opensearch.image.pullPolicy }}
@@ -272,9 +273,11 @@ spec:
             {{- toYaml .Values.opensearch.resources | nindent 12 }}
       volumes:
         - {name: official-plugins, emptyDir: {sizeLimit: 2Gi}}
+        {{- if .Values.opensearch.snapshot.enabled }}
         - name: plugin-script
           configMap:
             name: {{ include "nomosmart.fullname" . }}-opensearch-plugin
+        {{- end }}
         - name: tls
           secret:
             secretName: {{ .Values.opensearch.tls.secretName }}
