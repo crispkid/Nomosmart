@@ -1006,30 +1006,10 @@ def _embedding_profile(session: Session, model: AIModel, version: DocumentVersio
     model_version = _model_name(model)
     distance_method = _string(config.get("distance_method") or "cosine") or "cosine"
     mapping_version = _int(config.get("mapping_version"), default=1)
-    profile = session.scalar(
-        select(EmbeddingProfile).where(
-            EmbeddingProfile.model_id == model.id,
-            EmbeddingProfile.model_version == model_version,
-            EmbeddingProfile.vector_dimension == dimension,
-            EmbeddingProfile.distance_method == distance_method,
-            EmbeddingProfile.mapping_version == mapping_version,
-        )
-    )
-    if profile is None:
-        profile = EmbeddingProfile(
-            id=uuid4(),
-            model_id=model.id,
-            model_version=model_version,
-            vector_dimension=dimension,
-            distance_method=distance_method,
-            chunk_strategy=version.chunk_strategy or {},
-            mapping_version=mapping_version,
-            created_at=datetime.now(UTC),
-            updated_at=datetime.now(UTC),
-        )
-        session.add(profile)
-        session.flush()
-    return profile
+    from app.domain.embeddings import ensure_embedding_profile
+    return ensure_embedding_profile(session, model_id=model.id, model_version=model_version, vector_dimension=dimension,
+                                    distance_method=distance_method, mapping_version=mapping_version,
+                                    chunk_strategy=version.chunk_strategy or {})
 
 
 def _post_openai_embeddings(model: AIModel, settings: Settings, texts: list[str]) -> dict[str, Any]:
