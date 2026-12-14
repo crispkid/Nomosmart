@@ -554,7 +554,7 @@ def _profile_for_vectors(session: Session, model: AIModel, version: DocumentVers
             model_version=model_version,
             vector_dimension=dimension,
             distance_method=distance_method,
-            chunk_strategy=version.chunk_strategy or {},
+            chunk_strategy={},  # CHG-598 EMBPROF598-001
             mapping_version=mapping_version,
             created_at=datetime.now(UTC),
             updated_at=datetime.now(UTC),

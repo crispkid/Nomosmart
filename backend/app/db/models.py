@@ -572,7 +572,8 @@ class EmbeddingProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     model_version: Mapped[str] = mapped_column(String(100), nullable=False)
     vector_dimension: Mapped[int] = mapped_column(Integer, nullable=False)
     distance_method: Mapped[str] = mapped_column(String(32), nullable=False)
-    chunk_strategy: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    # CHG-598 EMBPROF598-001: kept empty; profiles no longer copy a document version's chunk_strategy.
+    chunk_strategy: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     mapping_version: Mapped[int] = mapped_column(Integer, nullable=False)
 
 
@@ -1141,10 +1142,19 @@ class Chunk(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             unique=True,
             postgresql_where=text("status = 'active'"),
         ),
+        # CHG-598 CUID598-001 (V079): lookups of one content update's pending chunks.
+        Index(
+            "ix_chunks_pending_content_update",
+            "document_version_id",
+            "content_update_id",
+            postgresql_where=text("status = 'pending_content_update'"),
+        ),
     )
     project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id"), nullable=False)
     document_version_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("document_versions.id"), nullable=False)
+    # CHG-598 CUID598-001: the content update that produced a pending chunk (no longer in chunk_strategy).
+    content_update_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     title: Mapped[str | None] = mapped_column(String(500))
     content: Mapped[str] = mapped_column(Text, nullable=False)
