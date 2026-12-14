@@ -132,7 +132,9 @@ def check_chunk_fks(session):
     """A new CASCADE or unknown referencing table must stop retirement."""
     # chunk_references (V064) is known: its rows stop retirement in reference_inventory (CHG-477 SOFTRES477-001).
     allowed = {("chunks", "parent_chunk_id"), ("chunks", "superseded_by_id"),
-        ("chunk_tags", "chunk_id"), ("embedding_build_vectors", "chunk_id"), ("chunk_references", "chunk_id")}
+        ("chunk_tags", "chunk_id"), ("embedding_build_vectors", "chunk_id"), ("chunk_references", "chunk_id"),
+        # CHG-599 (V080): derived JSON mentions, rebuilt by triggers and deleted with their chunk.
+        ("chunk_id_mentions", "chunk_id")}
     actual = session.execute(text("""
         SELECT src.relname, a.attname, cardinality(c.conkey) AS width,
                src.relnamespace=dst.relnamespace AS same_namespace, da.attname AS dest
@@ -228,6 +230,19 @@ def reference_inventory(session, scope, identities):
     return digest(summaries)
 
 
+def referenced_from_other_versions(session, version_id, ids):
+    """True when a chunk of another version links to one of `ids` by column or mentions it anywhere in its JSON.
+
+    CHG-599 CLEANUP599-001: the JSON mentions come from chunk_id_mentions (kept by database triggers, V080), an index
+    lookup, instead of casting every chunk's JSON to text. Two separate queries keep each one on its own index.
+    """
+    if session.scalar(select(m.Chunk.id).where(m.Chunk.document_version_id != version_id,
+            or_(m.Chunk.parent_chunk_id.in_(ids), m.Chunk.superseded_by_id.in_(ids))).limit(1)):
+        return True
+    return session.scalar(select(m.ChunkIdMention.chunk_id).join(m.Chunk, m.Chunk.id == m.ChunkIdMention.chunk_id)
+        .where(m.ChunkIdMention.mentioned_chunk_id.in_(ids), m.Chunk.document_version_id != version_id).limit(1)) is not None
+
+
 def database_items(session, scope, current_pipeline_id):
     """Inventory storage rows only. This does not certify a ready candidate."""
     old = list(session.scalars(select(m.Chunk).where(m.Chunk.document_version_id == scope.version_id,
@@ -242,10 +257,7 @@ def database_items(session, scope, current_pipeline_id):
         build = next((b for b in builds if b.id == row.embedding_build_id), None)
         if build is None or build.project_id != scope.project_id or build.document_id != scope.document_id:
             reject()
-    if old_ids and session.scalar(select(m.Chunk.id).where(m.Chunk.document_version_id != scope.version_id,
-            or_(m.Chunk.parent_chunk_id.in_(old_ids), m.Chunk.superseded_by_id.in_(old_ids),
-                *(cast(m.Chunk.chunk_strategy, Text).contains(str(identity), autoescape=True) for identity in old_ids),
-                *(cast(m.Chunk.source_mapping, Text).contains(str(identity), autoescape=True) for identity in old_ids))).limit(1)):
+    if old_ids and referenced_from_other_versions(session, scope.version_id, old_ids):
         reject("soft_residue_history_reference")
     steps = list(session.scalars(select(m.PipelineRunStep).join(m.PipelineRun, m.PipelineRun.id == m.PipelineRunStep.run_id)
         .where(m.PipelineRun.project_id == scope.project_id, m.PipelineRun.document_id == scope.document_id,
@@ -414,10 +426,7 @@ def retire_database_items(session, scope, items, *, run_id, revision):
             if digest(row_value(chunk)) != item["sha256"] or chunk.status != "superseded" or (chunk.project_id, chunk.document_id, chunk.document_version_id) != (scope.project_id, scope.document_id, scope.version_id):
                 reject("soft_residue_stale")
             old.append(chunk)
-    if chunk_ids and session.scalar(select(m.Chunk.id).where(m.Chunk.document_version_id != scope.version_id,
-            or_(m.Chunk.parent_chunk_id.in_(chunk_ids), m.Chunk.superseded_by_id.in_(chunk_ids),
-                *(cast(m.Chunk.chunk_strategy, Text).contains(str(identity), autoescape=True) for identity in chunk_ids),
-                *(cast(m.Chunk.source_mapping, Text).contains(str(identity), autoescape=True) for identity in chunk_ids))).limit(1)):
+    if chunk_ids and referenced_from_other_versions(session, scope.version_id, chunk_ids):
         reject()
     # All checks above precede writes, including unchanged link payloads.
     if vector_ids:
@@ -437,9 +446,10 @@ def retire_database_items(session, scope, items, *, run_id, revision):
     session.flush()
     kept = []
     for chunk in old:
-        if session.scalar(select(m.Chunk.id).where(m.Chunk.id != chunk.id, or_(m.Chunk.parent_chunk_id == chunk.id,
-                m.Chunk.superseded_by_id == chunk.id, cast(m.Chunk.chunk_strategy, Text).contains(str(chunk.id), autoescape=True),
-                cast(m.Chunk.source_mapping, Text).contains(str(chunk.id), autoescape=True))).limit(1)):
+        if (session.scalar(select(m.Chunk.id).where(m.Chunk.id != chunk.id, or_(m.Chunk.parent_chunk_id == chunk.id,
+                m.Chunk.superseded_by_id == chunk.id)).limit(1))
+                or session.scalar(select(m.ChunkIdMention.chunk_id).where(m.ChunkIdMention.mentioned_chunk_id == chunk.id,
+                    m.ChunkIdMention.chunk_id != chunk.id).limit(1))):
             kept.append(str(chunk.id))
         else:
             session.delete(chunk)

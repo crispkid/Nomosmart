@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.4",
-  "required_version": "079",
+  "required_version": "080",
   "targets": {
     "SQL": {
-      "file": "V079__chunk_content_update_id.sql",
-      "checksum": -166937399,
-      "sha256": "7d06755920eb3e6b8884c23f3fb022911776dc03a347b74e891a89cc6734eae8"
+      "file": "V080__chunk_id_mentions.sql",
+      "checksum": 1262419919,
+      "sha256": "e3ece13299ec2e52c1d42bb888af9441e07c4b0b14c6e3041f525500fbb4174d"
     }
   }
 }
