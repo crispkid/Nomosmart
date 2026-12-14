@@ -6,7 +6,9 @@
 -- same facts once, at write time, so the check becomes an index lookup.
 --
 -- Every UUID in chunk_strategy and source_mapping is recorded, at any depth and under any key, except the top-level
--- previous_chunk_id / next_chunk_id of chunk_strategy (always the same version; Q2 A) and the chunk's own id.
+-- previous_chunk_id / next_chunk_id of chunk_strategy (always the same version; Q2 A), the chunk's own id, and the two
+-- model ids tag_receipt.model_id and embedding_input_contract.model_id (CHG-600: about two of every three rows, never a
+-- chunk id; other values in those objects are still recorded).
 -- mentioned_chunk_id has no foreign key: it may be a document, version or deleted chunk id.
 CREATE TABLE chunk_id_mentions (
     mentioned_chunk_id uuid NOT NULL,
@@ -21,6 +23,7 @@ LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
       FROM regexp_matches(
                coalesce(CASE WHEN jsonb_typeof(strategy) = 'object'
                              THEN strategy - 'previous_chunk_id' - 'next_chunk_id'
+                                           #- '{tag_receipt,model_id}' #- '{embedding_input_contract,model_id}'
                              ELSE strategy END::text, '')
                || ' ' || coalesce(mapping::text, ''),
                '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})', 'g') AS match

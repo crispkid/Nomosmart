@@ -5,8 +5,8 @@
   "targets": {
     "SQL": {
       "file": "V080__chunk_id_mentions.sql",
-      "checksum": 1262419919,
-      "sha256": "e3ece13299ec2e52c1d42bb888af9441e07c4b0b14c6e3041f525500fbb4174d"
+      "checksum": -355683449,
+      "sha256": "e966c7ea1fc8f8635cbf9081f433c07eb23609f844eba2fa4f2b0dfc0452a817"
     }
   }
 }
