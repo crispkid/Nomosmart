@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, case, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy.types import TypeDecorator
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID as PGUUID
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -720,6 +722,27 @@ class EmbeddingBuild(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class Float32Vector(TypeDecorator):
+    """CHG-602 VEC602-001: a vector stored as big-endian float32 bytes, read back as a list of floats."""
+    impl = LargeBinary
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None or isinstance(value, (bytes, bytearray, memoryview)):
+            return value
+        from app.domain.vector_checksum import pack_vector
+        return pack_vector(value)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        from app.domain.vector_checksum import unpack_vector
+        try:
+            return unpack_vector(value)
+        except ValueError:
+            return []  # a damaged row fails the loader's dimension check
+
+
 class EmbeddingBuildVector(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "embedding_build_vectors"
     __table_args__ = (
@@ -730,15 +753,14 @@ class EmbeddingBuildVector(UUIDPrimaryKeyMixin, Base):
     embedding_build_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("embedding_builds.id", ondelete="CASCADE"), nullable=False)
     chunk_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("chunks.id", ondelete="CASCADE"), nullable=False)
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    vector: Mapped[list] = mapped_column(JSONB, nullable=False)
-    vector_checksum: Mapped[str] = mapped_column(String(64), nullable=False)
-    token_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    vector: Mapped[list] = mapped_column(Float32Vector, nullable=False)  # CHG-602 VEC602-001 (V081)
+    vector_checksum: Mapped[str] = mapped_column(String(64), nullable=False)  # SHA256 of the float32 bytes
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
 class ActiveVersionManifest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "active_version_manifests"
-    __table_args__ = (UniqueConstraint("document_id"),)
+    __table_args__ = (UniqueConstraint("document_id"), Index("ix_active_version_manifests_project", "project_id"))  # CHG-602 V081
     project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id"), nullable=False)
     document_version_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("document_versions.id"), nullable=False)
@@ -860,6 +882,7 @@ class ChunkIdMention(Base):
 class ChunkReference(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """CHG-442 REF442-001..005 (V064): a textual reference from a chunk to another document (not DocumentReference)."""
     __tablename__ = "chunk_references"
+    __table_args__ = (Index("ix_chunk_references_chunk", "chunk_id"),)  # CHG-602 IDX602-001 (V081); other indexes are partial (V064/V066)
     project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id"), nullable=False)
     document_version_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("document_versions.id"), nullable=False)
@@ -1159,6 +1182,10 @@ class Chunk(UUIDPrimaryKeyMixin, TimestampMixin, Base):
             "content_update_id",
             postgresql_where=text("status = 'pending_content_update'"),
         ),
+        # CHG-602 IDX602-001 (V081)
+        Index("ix_chunks_project", "project_id"),
+        Index("ix_chunks_document", "document_id"),
+        Index("ix_chunks_document_version", "document_version_id"),
     )
     project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id"), nullable=False)
@@ -1169,7 +1196,11 @@ class Chunk(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     title: Mapped[str | None] = mapped_column(String(500))
     content: Mapped[str] = mapped_column(Text, nullable=False)
     markdown_content: Mapped[str | None] = mapped_column(Text)
-    display_markdown: Mapped[str | None] = mapped_column(Text)
+    # CHG-602 COPY602-003 (V081): when the display markdown is the raw markdown without its trailing newlines (most
+    # prose chunks), only the flag is stored. Read and write `display_markdown`; flushes normalize (see
+    # document_version_artifacts._normalize_display_markdown).
+    display_markdown_stored: Mapped[str | None] = mapped_column("display_markdown", Text)
+    display_markdown_same: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
     retrieval_text: Mapped[str | None] = mapped_column(Text)
     embedding_content_hash: Mapped[str | None] = mapped_column(String(64))
     content_type: Mapped[str] = mapped_column(String(32), nullable=False, default="text")
@@ -1199,6 +1230,22 @@ class Chunk(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     change_type: Mapped[str] = mapped_column(String(32), nullable=False, default="generated", server_default=text("'generated'"))
     superseded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     superseded_by_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("chunks.id"))
+
+    @hybrid_property
+    def display_markdown(self) -> str | None:
+        if self.display_markdown_same:
+            return self.markdown_content.rstrip("\n") if self.markdown_content is not None else None
+        return self.display_markdown_stored
+
+    @display_markdown.inplace.setter
+    def _display_markdown_setter(self, value: str | None) -> None:
+        self.display_markdown_stored = value
+        self.display_markdown_same = False
+
+    @display_markdown.inplace.expression
+    @classmethod
+    def _display_markdown_expression(cls):
+        return case((cls.display_markdown_same.is_(True), func.rtrim(cls.markdown_content, "\n")), else_=cls.display_markdown_stored)
 
 
 class Tag(UUIDPrimaryKeyMixin, Base):

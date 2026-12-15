@@ -16,7 +16,7 @@ from datetime import UTC, datetime
 from sqlalchemy import event, inspect
 from sqlalchemy.orm import Session
 
-from app.db.models import ChatRecord, DocumentVersion, DocumentVersionArtifact
+from app.db.models import ChatRecord, Chunk, DocumentVersion, DocumentVersionArtifact
 
 ARTIFACT_KEYS = ("document_layout", "source_text", "source_text_origin")
 
@@ -52,11 +52,32 @@ def _move_artifacts(session: Session, _context, _instances) -> None:
         version.chunk_strategy = {key: value for key, value in strategy.items() if key not in ARTIFACT_KEYS}
 
 
+def _normalize_display_markdown(session: Session, _context, _instances) -> None:
+    """CHG-602 COPY602-003: store only the flag when the display markdown equals the raw markdown without trailing newlines."""
+    for chunk in [*session.new, *session.dirty]:
+        if not isinstance(chunk, Chunk):
+            continue
+        if chunk.display_markdown_same:
+            history = inspect(chunk).attrs.markdown_content.history
+            if history.deleted:
+                # The raw markdown changed but the display markdown was not set: keep what it showed before.
+                old = history.deleted[0]
+                chunk.display_markdown_stored = old.rstrip("\n") if old is not None else None
+                chunk.display_markdown_same = False
+            elif chunk.display_markdown_stored is not None:
+                chunk.display_markdown_stored = None
+        stored, raw = chunk.display_markdown_stored, chunk.markdown_content
+        if not chunk.display_markdown_same and stored is not None and raw is not None and stored == raw.rstrip("\n"):
+            chunk.display_markdown_stored = None
+            chunk.display_markdown_same = True
+
+
 def _count_chat_references(_mapper, _connection, record: ChatRecord) -> None:
     """CHG-591 REFCOUNT591-001 (D591-07): every writer stores len(reference_docs) with the record."""
     record.reference_count = len(record.reference_docs or [])
 
 
 event.listen(Session, "before_flush", _move_artifacts)
+event.listen(Session, "before_flush", _normalize_display_markdown)
 event.listen(ChatRecord, "before_insert", _count_chat_references)
 event.listen(ChatRecord, "before_update", _count_chat_references)
