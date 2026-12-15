@@ -9,6 +9,7 @@ from time import perf_counter
 from typing import Any
 from uuid import UUID, uuid4, uuid5
 
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
@@ -538,30 +539,32 @@ def _profile_for_vectors(session: Session, model: AIModel, version: DocumentVers
     )
     configured_mapping_version = _int(config.get("mapping_version"), default=2 if structure_aware else 1)
     mapping_version = max(2, configured_mapping_version) if structure_aware else configured_mapping_version
-    profile = session.scalar(
-        select(EmbeddingProfile).where(
-            EmbeddingProfile.model_id == model.id,
-            EmbeddingProfile.model_version == model_version,
-            EmbeddingProfile.vector_dimension == dimension,
-            EmbeddingProfile.distance_method == distance_method,
-            EmbeddingProfile.mapping_version == mapping_version,
-        )
-    )
-    if profile is None:
-        profile = EmbeddingProfile(
-            id=uuid4(),
-            model_id=model.id,
-            model_version=model_version,
-            vector_dimension=dimension,
-            distance_method=distance_method,
-            chunk_strategy={},  # CHG-598 EMBPROF598-001
-            mapping_version=mapping_version,
-            created_at=datetime.now(UTC),
-            updated_at=datetime.now(UTC),
-        )
-        session.add(profile)
-        session.flush()
-    return profile
+    return ensure_embedding_profile(session, model_id=model.id, model_version=model_version, vector_dimension=dimension,
+                                    distance_method=distance_method, mapping_version=mapping_version,
+                                    chunk_strategy={})  # CHG-598 EMBPROF598-001
+
+
+def ensure_embedding_profile(session: Session, *, model_id, model_version: str, vector_dimension: int, distance_method: str,
+                             mapping_version: int, chunk_strategy: dict) -> EmbeddingProfile:
+    """Return the one profile for these settings, creating it if needed (CHG-597 EMBPROF597-001).
+
+    Two documents can reach their first embedding step for a new model at the same moment. A plain select-then-insert
+    let both insert and the unique constraint failed one document. The insert now skips an existing row (it waits for a
+    concurrent insert to commit), and the row is then read."""
+    key = (EmbeddingProfile.model_id == model_id, EmbeddingProfile.model_version == model_version,
+           EmbeddingProfile.vector_dimension == vector_dimension, EmbeddingProfile.distance_method == distance_method,
+           EmbeddingProfile.mapping_version == mapping_version)
+    profile = session.scalar(select(EmbeddingProfile).where(*key))
+    if profile is not None:
+        return profile
+    now = datetime.now(UTC)
+    session.flush()
+    session.execute(pg_insert(EmbeddingProfile).values(
+        id=uuid4(), model_id=model_id, model_version=model_version, vector_dimension=vector_dimension,
+        distance_method=distance_method, chunk_strategy=chunk_strategy, mapping_version=mapping_version,
+        created_at=now, updated_at=now,
+    ).on_conflict_do_nothing(index_elements=["model_id", "model_version", "vector_dimension", "distance_method", "mapping_version"]))
+    return session.scalars(select(EmbeddingProfile).where(*key).execution_options(populate_existing=True)).one()
 
 
 def _post_openai_embeddings(model: AIModel, settings: Settings, texts: list[str], *, before_dispatch=None) -> dict[str, Any]:
