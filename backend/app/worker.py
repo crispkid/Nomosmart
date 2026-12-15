@@ -30,6 +30,7 @@ from app.domain.project_archival import ARCHIVE_CLEANUP_TOPIC, execute_project_a
 from app.domain.embedding_rebuild import TOPIC as EMBEDDING_REBUILD_TOPIC, execute_embedding_rebuild, rebuild_running_projects, recover_embedding_rebuilds, retry_rebuild_cleanup
 from app.domain.public_api_retention import enforce_public_api_retention
 from app.domain.staging_retention import TOPIC as STAGING_RETENTION_TOPIC, execute_retention, recover_due_jobs
+from app.domain.published_index_reconcile import TOPIC as PUBLISHED_INDEX_TOPIC, reconcile_published_document
 from app.domain.validation_runner import execute_validation_run
 from app.services.audit import add_audit
 from app.services.identity_sync_jobs import (
@@ -259,7 +260,7 @@ def dispatch_outbox() -> None:
     with factory.begin() as session:
         now = datetime.now(UTC)
         events = list(session.scalars(select(OutboxEvent).where(
-            OutboxEvent.topic.in_(("identity.directory-sync.v2.requested", "validation.run.requested", "data_source.sync.requested", GRAPH_SYNC_TOPIC, NOTIFICATION_TOPIC, RECONCILIATION_TOPIC, CONTENT_UPDATE_TOPIC, ARCHIVE_CLEANUP_TOPIC, STAGING_RETENTION_TOPIC, EMBEDDING_REBUILD_TOPIC)),
+            OutboxEvent.topic.in_(("identity.directory-sync.v2.requested", "validation.run.requested", "data_source.sync.requested", GRAPH_SYNC_TOPIC, NOTIFICATION_TOPIC, RECONCILIATION_TOPIC, CONTENT_UPDATE_TOPIC, ARCHIVE_CLEANUP_TOPIC, STAGING_RETENTION_TOPIC, EMBEDDING_REBUILD_TOPIC, PUBLISHED_INDEX_TOPIC)),
             OutboxEvent.available_at <= now,
             or_(OutboxEvent.status == "pending", (OutboxEvent.status == "dispatching") & (OutboxEvent.lease_expires_at < now)),
         ).with_for_update(skip_locked=True).limit(20)))
@@ -440,6 +441,7 @@ def _outbox_task(topic: str):
         ARCHIVE_CLEANUP_TOPIC: run_project_archive_cleanup,
         STAGING_RETENTION_TOPIC: run_staging_retention,
         EMBEDDING_REBUILD_TOPIC: run_embedding_rebuild,
+        PUBLISHED_INDEX_TOPIC: run_published_index_reconcile,
     }
     return tasks[topic]
 
@@ -697,6 +699,15 @@ def cleanup_authentication_retention() -> None:
 def run_staging_retention(job_id: str) -> None:
     with get_session_factory()() as session:
         execute_retention(session, settings, UUID(job_id))
+
+
+@celery_app.task(name="app.worker.run_published_index_reconcile", autoretry_for=(Exception,), retry_backoff=True,
+                 retry_backoff_max=600, retry_jitter=True, max_retries=8)
+def run_published_index_reconcile(document_id: str) -> None:
+    """CHG-602 SCOPE602-001: idempotent; retried until the published index matches the database."""
+    with get_session_factory()() as session:
+        reconcile_published_document(session, UUID(document_id), settings)
+        session.commit()
 
 
 @celery_app.task(name="app.worker.recover_staging_retention")

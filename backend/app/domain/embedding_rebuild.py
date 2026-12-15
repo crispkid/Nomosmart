@@ -7,7 +7,6 @@ the project back on its previous Embedding model (REEMB511-005). The project is 
 """
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 from dataclasses import dataclass
@@ -25,6 +24,7 @@ from app.db.models import (ActiveVersionManifest, AIModel, Chunk, Document, Docu
                            EmbeddingBuild, EmbeddingBuildVector, EmbeddingProfile, OutboxEvent, PipelineRun, Project,
                            ProjectEmbeddingRebuildRun, User)
 from app.domain.retrieval_text import embedding_content_hash
+from app.domain.vector_checksum import vector_checksum
 from app.services.audit import add_audit
 
 TOPIC = "project.embedding_rebuild.requested"
@@ -404,7 +404,7 @@ def _build_target(session: Session, run: ProjectEmbeddingRebuildRun, target: dic
     build = _persist_pending_build(session, model, profile, version, views, texts, vectors, fingerprint, usage)
     version_view = _View(version, embedding_model_id=model.id, embedding_profile_id=profile.id)
     for view, vector in zip(views, vectors, strict=True):
-        checksum = hashlib.sha256(json.dumps(vector, separators=(",", ":")).encode()).hexdigest()
+        checksum = vector_checksum(vector)
         object.__getattribute__(view, "_overrides")["embedding_vector_ref"] = (
             f"embedding://profiles/{profile.id}/versions/{version.id}/chunks/{view.id}#{checksum}")
     if target["kind"] == "published":

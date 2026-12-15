@@ -977,6 +977,9 @@ def update_document_lifecycle(
         from app.domain.graph_references import sync_reference_edges
         sync_reference_edges(session, request.app.state.settings, project.id)
     document.lock_version += 1
+    # CHG-602 SCOPE602-001: an inactive or deleted document leaves the published index; an active one returns to it.
+    from app.domain.published_index_reconcile import enqueue_published_index_reconcile
+    enqueue_published_index_reconcile(session, project=project, document_id=document.id)
     event_type = {"active": "source_activated", "inactive": "source_deactivated", "deleted": "source_deleted"}[payload.status]
     create_source_reference_events(session, source_document=document, event_type=event_type)
     add_audit(session, actor_user_id=context.user_id, action="document.lifecycle.update", resource_type="document", resource_id=document.id, result="success", request_id=request.state.request_id, summary={"status": payload.status, "reason": payload.reason, "impact": impact.model_dump(mode="json"), "cancelled_extraction_runs": cancelled_runs, **relink})

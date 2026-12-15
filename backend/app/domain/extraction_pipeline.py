@@ -24,6 +24,7 @@ from app.domain.tag_store import get_or_create_project_tag, get_or_create_projec
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.db.models import AIModel, AIModelUsageEvent, Chunk, ChunkTag, Document, DocumentVersion, DocumentVersionTag, EmbeddingProfile, OutboxEvent, PipelineRun, PipelineRunStep, Project, Tag
+from app.domain.vector_checksum import vectors_equal
 from app.domain.ai_provider import AIProviderResult, generate_knowledge_tags
 from app.domain.document_layout import RenderableAnchorIndex, build_document_layout
 from app.integrations import opensearch_client
@@ -339,7 +340,8 @@ class LiveOpenSearchStagingIndexAdapter:
                     raise StagingEvidenceError("missing_item", "Staging content or vector identity is inconsistent")
                 if row.get("_id") != f"{version.id}:{chunk.id}" or row.get("_index") != index:
                     raise StagingEvidenceError("identity", "Staging content or vector identity is inconsistent")
-                mismatched = [key for key in fields if source.get(key) != expected[key]]
+                mismatched = [key for key in fields if (not vectors_equal(source.get(key), expected[key]) if key == "embedding_vector"
+                                                        else source.get(key) != expected[key])]
                 if mismatched:
                     reason = ("vector" if "embedding_vector" in mismatched else
                               "content" if {"retrieval_text", "embedding_content_hash"}.intersection(mismatched) else "identity")
@@ -860,7 +862,6 @@ def _execute_step(
         structure = _apply_header_footer_policy(parser.parse(markdown_source, page_ranges=page_ranges), page_ranges=page_ranges, config=config)
         paragraphs = _split_paragraphs(markdown_source)
         layout = _document_layout_artifact(structure)
-        structure_metadata = _structure_metadata_for(version, structure)
         version.chunk_strategy = {
             **(version.chunk_strategy or {}),
             "document_layout": layout,
@@ -871,9 +872,10 @@ def _execute_step(
             "tokenizer_version": UnicodeTokenCounter().version,
             "effective_chunk_config": config.snapshot(),
             "page_ranges": page_ranges,
-            "document_structure": structure_metadata,
         }
-        return _artifact(version, step_name, {"paragraphs": paragraphs, "document_layout": layout, "document_structure": structure_metadata, "adapter_source": f"markdown-structure-parser:{adapter_source}"})
+        # CHG-602 COPY602-001/002: the paragraphs, layout and structure summary had no reader here; the layout lives
+        # in document_version_artifacts.
+        return _artifact(version, step_name, {"paragraph_count": len(paragraphs), "adapter_source": f"markdown-structure-parser:{adapter_source}"})
     if step_name == "chunk_knowledge":
         markdown_source, _adapter_source = _canonical_markdown_source(artifacts)
         from app.domain.station_reuse import active_chunks, carry_from_pool, take_reuse_pool
@@ -884,7 +886,7 @@ def _execute_step(
         reuse = carry_from_pool(session, version, chunks, pool, markdown_source) if pool else {}
         if pool:
             chunks = active_chunks(session, version.id)
-        return _artifact(version, step_name, {"chunk_count": len(chunks), "chunk_ids": [str(chunk.id) for chunk in chunks], "adapter_source": (version.chunk_strategy or {}).get("chunker_version"), "processing_versions": _processing_versions(version), **({"station_reuse": reuse} if pool else {})})
+        return _artifact(version, step_name, {"chunk_count": len(chunks), "adapter_source": (version.chunk_strategy or {}).get("chunker_version"), "processing_versions": _processing_versions(version), **({"station_reuse": reuse} if pool else {})})
     if step_name == "generate_markdown":
         markdown, adapter_source = _canonical_markdown_source(artifacts)
         from app.domain.document_text_limit import require_text_within_limit
@@ -1316,7 +1318,6 @@ def _create_structure_chunks(
         "normalizer_version": normalizer.version,
         "tokenizer_version": token_counter.version,
         "effective_chunk_config": config.snapshot(),
-        "document_structure": structure_metadata,
     }
     session.flush()
     logger.info(

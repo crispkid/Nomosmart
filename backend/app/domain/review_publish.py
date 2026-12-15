@@ -36,6 +36,7 @@ from app.db.models import (
     User,
 )
 from app.integrations import opensearch_client
+from app.domain.vector_checksum import vectors_equal
 from app.domain.embeddings import EmbeddingBatch, load_canonical_embeddings, load_published_embeddings, resolve_index_retrieval_text
 from app.domain.graph_sync_jobs import enqueue_graph_sync, notify_graph_failure
 from app.domain.notifications import emit_notification_event, resolve_review_task_notifications
@@ -129,7 +130,9 @@ class LiveOpenSearchPublishedAdapter:
                 }
                 source = row.get("_source", {})
                 if (row.get("found") is not True or row.get("_id") != doc_id or row.get("_index") != index
-                        or not isinstance(source, dict) or any(source.get(key) != value for key, value in expected_source.items())):
+                        or not isinstance(source, dict) or any(
+                            not vectors_equal(source.get(key), value) if key == "embedding_vector" else source.get(key) != value
+                            for key, value in expected_source.items())):
                     _invalid_published_evidence()
 
     def _read_evidence(self, index: str, operation: str, payload: dict | None = None) -> dict:
@@ -546,6 +549,7 @@ def publish_version(
         )
     except AppError as exc:
         _fail_pipeline_step(session, version.id, "production_index", exc.message)
+        _remove_unpublished_documents(search_adapter, version)
         raise
     if len(index_result.document_ids) != len(chunks):
         _fail_pipeline_step(session, version.id, "production_index", "Published index chunk count does not match")
@@ -579,6 +583,9 @@ def publish_version(
     version.inactive_reason = None
     version.lock_version += 1
     document.status = "active"
+    # CHG-602 SCOPE602-001: after this commit the previous version's index documents are removed.
+    from app.domain.published_index_reconcile import enqueue_published_index_reconcile
+    enqueue_published_index_reconcile(session, project=project, document_id=document.id)
     graph_job = GraphSyncJob(project_id=version.project_id, document_id=document.id, document_version_id=version.id, trigger_type="document_published", status="running", created_at=now)
     session.add(graph_job)
     session.flush()
@@ -606,6 +613,10 @@ def publish_version(
         _fail_pipeline_step(session, version.id, GRAPH_SYNC_STAGE, exc.message)
         add_audit(session, actor_user_id=actor_user_id, action="graph_sync.failed", resource_type="document_version", resource_id=version.id, result="failed", request_id=request_id, summary={"code": exc.code})
         notify_graph_failure(session, graph_job)
+        # CHG-602 SCOPE602-001: the documents just written for this version are not live; remove them.
+        if project is not None:
+            from app.domain.published_index_reconcile import enqueue_published_index_reconcile
+            enqueue_published_index_reconcile(session, project=project, document_id=scope[1])
         session.commit()
         raise
     # CHG-520 PUB520-001: the staging index goes only after the graph is synchronized; a graph failure rolls the
@@ -674,9 +685,20 @@ def switch_active_version(
             .order_by(Chunk.chunk_index).execution_options(populate_existing=True)))
         if not chunks:
             raise AppError("publish_chunks_required", "Switchable version requires chunks", status_code=409)
+        # CHG-602 SCOPE602-001: the published index holds only live versions. A target version whose documents were
+        # removed is written again from its stored vectors (no provider call); documents that are present are checked
+        # read-only as before, so a mismatched index is still refused. The previous version is removed after the commit.
+        from app.domain.published_index_reconcile import enqueue_published_index_reconcile, version_document_count
+        adapter = LiveOpenSearchPublishedAdapter(settings or get_settings())
         batch = load_published_embeddings(session, project=project, version=version, chunks=chunks, build=build)
-        LiveOpenSearchPublishedAdapter(settings or get_settings()).verify_published_build(
-            document=document, version=version, chunks=chunks, batch=batch)
+        canonical_index = published_index_name(adapter.settings.opensearch_index_prefix, version.embedding_profile_id)
+        if build.index_name == canonical_index and version_document_count(adapter, adapter.settings, build.index_name, version.id) == 0:
+            written = adapter.write_published_chunks(project_id=project.id, document=document, version=version, chunks=chunks,
+                                                     vectors=batch.vectors, profile=batch.profile)
+            if len(written.document_ids) != len(chunks):
+                raise AppError("published_index_verification_failed", "Published index chunk count does not match", status_code=502)
+        adapter.verify_published_build(document=document, version=version, chunks=chunks, batch=batch)
+        enqueue_published_index_reconcile(session, project=project, document_id=document.id)
 
         old_version = session.get(DocumentVersion, existing_manifest.document_version_id, populate_existing=True, with_for_update=True)
         if old_version is None or old_version.project_id != project.id or old_version.document_id != document.id:
@@ -706,6 +728,17 @@ def switch_active_version(
     _notify(session, actor_user_id, version.project_id, "document.active_switched", "生效版本已切換", f"文件版本 {version.version_label} 已切換為正式生效版本", _version_payload(session, version, manifest_id=str(existing_manifest.id)))
     add_audit(session, actor_user_id=actor_user_id, action="document_version.switch_active", resource_type="document_version", resource_id=version.id, result="success", request_id=request_id, summary={"manifest_id": str(existing_manifest.id), "generation": existing_manifest.publication_generation, "graph_sync_job_id": str(graph_job.id), "reason": audit_reason})
     return existing_manifest, graph_job
+
+
+def _remove_unpublished_documents(search_adapter, version: DocumentVersion) -> None:
+    """A failed publish of a version that is not live leaves no documents in the published index (SCOPE602-001)."""
+    if version.status == "active" or not hasattr(search_adapter, "request"):
+        return
+    from app.domain.published_index_reconcile import delete_version_documents
+    try:
+        delete_version_documents(search_adapter, search_adapter.settings, version.id)
+    except AppError as exc:
+        logger.warning("publish_partial_index_delete_failed", extra={"document_version_id": str(version.id), "error_code": exc.code})
 
 
 def _invalid_published_evidence() -> None:

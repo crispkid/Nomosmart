@@ -190,7 +190,7 @@ def copy_chunks(session: Session, *, source: DocumentVersion, target: DocumentVe
             created_at=now, updated_at=now))
     inherited = {key: deepcopy(source_strategy[key]) for key in (
         "page_ranges", "parser_version", "chunker_version", "normalizer_version", "tokenizer_version",
-        "effective_chunk_config", "document_structure", "document_layout") if key in source_strategy}
+        "effective_chunk_config", "document_layout") if key in source_strategy}
     if "document_layout" not in inherited:
         inherited["document_layout"] = build_document_layout(MarkdownStructureParser().parse(markdown))
     target.chunk_strategy = {**(target.chunk_strategy or {}), **inherited, "structure_aware": True,
@@ -220,9 +220,8 @@ def complete_copied_steps(session: Session, *, source: DocumentVersion, target: 
         "parse_document": {"text": markdown, "page_ranges": strategy.get("page_ranges", [])},
         "ocr_extract": {"markdown": markdown, "reused_source_ocr": True},
         "generate_markdown": {"markdown": markdown},
-        "split_paragraphs": {"document_layout": strategy["document_layout"],
-            "document_structure": strategy.get("document_structure", {})},
-        "chunk_knowledge": {"chunk_count": len(chunks), "chunk_ids": [str(chunk.id) for chunk in chunks]},
+        "split_paragraphs": {"source": "copied"},
+        "chunk_knowledge": {"chunk_count": len(chunks)},
         "auto_tag": {"reused_source_tags": True, "source": "copied"},
         "extract_references": {"source": "copied"},
     }

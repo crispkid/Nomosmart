@@ -27,7 +27,7 @@ from app.domain.review_publish import published_index_name
 from app.domain.staging_retention import require_unexpired
 from app.domain.system_prompts import resolve_system_prompt
 from app.integrations import opensearch_client
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, defer
 from uuid import UUID
 
@@ -118,10 +118,25 @@ def _search_document_staging_chunks(session: Session, project_id: UUID, version_
 
 
 def _search_published_chunks(session: Session, project_id: UUID, version_ids: set[UUID], question: str, top_k: "RetrievalTuning | int", *, source_channel: str = "chat_test", actor_user_id: UUID | None = None) -> list[ProjectChatCitation]:
-    return _search_hybrid_chunks(session, project_id, version_ids, question, top_k, scope="published", source_channel=source_channel, actor_user_id=actor_user_id)
+    # CHG-602 SCOPE602-002: a scope that is every live version of the project is searched by project, not by listing them.
+    live_count = session.scalar(select(func.count()).select_from(_live_version_ids(project_id).subquery()))
+    whole_project = bool(version_ids) and len(version_ids) == live_count
+    return _search_hybrid_chunks(session, project_id, version_ids, question, top_k, scope="published", source_channel=source_channel,
+                                 actor_user_id=actor_user_id, whole_project=whole_project)
 
 
-def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[UUID], question: str, top_k: "RetrievalTuning | int", *, scope: str, source_channel: str, actor_user_id: UUID | None) -> list[ProjectChatCitation]:
+def _live_version_ids(project_id: UUID):
+    """The version ids of every live (searchable) document of the project, as a subquery (CHG-602 SCOPE602-002)."""
+    return (_active_retrieval_manifest_query(project_id).where(ActiveVersionManifest.index_ready.is_(True))
+            .with_only_columns(ActiveVersionManifest.document_version_id))
+
+
+def _version_scope(column, project_id: UUID, version_ids, whole_project: bool):
+    """SQL condition limiting `column` to the scope: a join on the live versions, or the selected list."""
+    return column.in_(_live_version_ids(project_id)) if whole_project else column.in_(list(version_ids))
+
+
+def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[UUID], question: str, top_k: "RetrievalTuning | int", *, scope: str, source_channel: str, actor_user_id: UUID | None, whole_project: bool = False) -> list[ProjectChatCitation]:
     # CHG-511 REEMB511-004 (Q511-2 B): no searching while the project's vectors are rebuilt, from any channel.
     from app.domain.embedding_rebuild import require_project_not_rebuilding
     require_project_not_rebuilding(session, project_id)
@@ -129,7 +144,8 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
 
     tuning = as_tuning(top_k)
     top_k = tuning.top_k
-    statement = select(DocumentVersion).where(DocumentVersion.id.in_(version_ids))
+    whole_project = whole_project and scope == "published"
+    statement = select(DocumentVersion).where(_version_scope(DocumentVersion.id, project_id, version_ids, whole_project))
     if scope == "published":
         # CHG-575 PERF575-007: published search never reads chunk_strategy (staging may build its index from it).
         statement = statement.options(defer(DocumentVersion.chunk_strategy))
@@ -137,7 +153,7 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
     if {version.id for version in versions} != version_ids or any(version.project_id != project_id for version in versions):
         raise AppError("retrieval_scope_inconsistent", "Retrieval versions are inconsistent with project scope", status_code=409)
     # CHG-523 RETLOAD523-002: chunks are read for the hits that need them, not the whole scope up front.
-    chunks_by_id = _ScopedChunks(session, project_id, version_ids)
+    chunks_by_id = _ScopedChunks(session, project_id, version_ids, whole_project=whole_project)
     if not chunks_by_id.exist():
         return []
     chunks_by_position = chunks_by_id.positions
@@ -186,7 +202,7 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
                     project_id,
                     question,
                     query_vector,
-                    [str(item) for item in scoped_version_ids],
+                    None if whole_project else [str(item) for item in scoped_version_ids],
                     top_k,
                     scope=scope,
                     mapping_version=profile.mapping_version,
@@ -227,14 +243,17 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
             if decision is not None:
                 with tuning.stage("reference_routing"):
                     citations.extend(_route_reference_question(session, project_id, versions, citations, question, query_targets, decision,
+                                                               whole_project=whole_project,
                                                                chunks_by_id=chunks_by_id, chunks_by_position=chunks_by_position,
                                                                limit=qa["reference_routing_max_documents"]))
                 with tuning.stage("subquestions"):
                     citations.extend(_search_sub_questions(session, project_id, profile_versions, citations, decision.sub_questions,
                                                            chunks_by_id=chunks_by_id, chunks_by_position=chunks_by_position, settings=settings,
-                                                           source_channel=source_channel, actor_user_id=actor_user_id, tuning=tuning))
+                                                           source_channel=source_channel, actor_user_id=actor_user_id, tuning=tuning,
+                                                           whole_project=whole_project))
         with tuning.stage("reference_expansion"):
             citations.extend(_expand_along_references(session, project_id, versions, citations, question, query_targets,
+                                                      whole_project=whole_project,
                                                       chunks_by_id=chunks_by_id, chunks_by_position=chunks_by_position, settings=settings,
                                                       enabled=qa["reference_expansion_enabled"], limit=qa["reference_expansion_max_chunks"],
                                                       tuning=tuning))
@@ -251,9 +270,10 @@ class _ScopedChunks:
     every active chunk in the scope; each batch of hits is read with one query (`prefetch`) and kept for the question.
     """
 
-    def __init__(self, session: Session, project_id: UUID, version_ids: set[UUID]) -> None:
+    def __init__(self, session: Session, project_id: UUID, version_ids: set[UUID], *, whole_project: bool = False) -> None:
         self._session = session
-        self._scope = (Chunk.project_id == project_id, Chunk.document_version_id.in_(list(version_ids)), Chunk.status == "active")
+        self._scope = (Chunk.project_id == project_id, _version_scope(Chunk.document_version_id, project_id, version_ids, whole_project),
+                       Chunk.status == "active")
         self._by_id: dict[UUID, Chunk | None] = {}
         self._by_position: dict[tuple[UUID, UUID, int], Chunk | None] = {}
         self.positions = _ScopedChunkPositions(self)
@@ -343,7 +363,8 @@ def _start_classification(session: Session, project_id: UUID, versions: list[Doc
 
 def _search_sub_questions(session: Session, project_id: UUID, profile_versions: dict[UUID, list[DocumentVersion]],
                           citations: list[ProjectChatCitation], sub_questions: list[str], *, chunks_by_id: dict, chunks_by_position: dict,
-                          settings, source_channel: str, actor_user_id: UUID | None, tuning: RetrievalTuning) -> list[ProjectChatCitation]:
+                          settings, source_channel: str, actor_user_id: UUID | None, tuning: RetrievalTuning,
+                          whole_project: bool = False) -> list[ProjectChatCitation]:
     """CHG-450 SUBQ450-002/003, CHG-486 TOPKP486-004: each sub-question gets its own query vector and hybrid search over
     the same authorized published scope and inherits K and P: up to K chunks not cited yet (RRF order), or with
     reranking the chunks its own rerank keeps. A failing sub-question is skipped."""
@@ -377,7 +398,8 @@ def _search_sub_questions(session: Session, project_id: UUID, profile_versions: 
                 for index_name, scoped_version_ids in _hybrid_index_scopes(settings.opensearch_index_prefix, project_id, scoped_versions, "published"):
                     if len(pool) >= limit and not tuning.reranking:
                         break
-                    hits = _opensearch_hybrid_search(index_name, project_id, sub_question, vector, [str(item) for item in scoped_version_ids],
+                    hits = _opensearch_hybrid_search(index_name, project_id, sub_question, vector,
+                                                     None if whole_project else [str(item) for item in scoped_version_ids],
                                                      limit + len(taken), scope="published", mapping_version=profile.mapping_version)
                     for hit, chunk in _select_prompt_chunks(hits, chunks_by_id=chunks_by_id, chunks_by_position=chunks_by_position,
                                                             project_id=project_id, scoped_version_ids=scoped_version_ids,
@@ -401,7 +423,7 @@ def _search_sub_questions(session: Session, project_id: UUID, profile_versions: 
 
 def _route_reference_question(session: Session, project_id: UUID, versions: list[DocumentVersion], citations: list[ProjectChatCitation],
                               question: str, query_targets: dict[UUID, tuple[str, list[float], int]], decision, *, chunks_by_id: dict,
-                              chunks_by_position: dict, limit: int) -> list[ProjectChatCitation]:
+                              chunks_by_position: dict, limit: int, whole_project: bool = False) -> list[ProjectChatCitation]:
     """CHG-445 ROUTE445-001/002: a reference question gets the named document and the documents linked to it.
 
     Linked documents come from resolved references inside this authorized published scope, ordered by reference
@@ -413,7 +435,8 @@ def _route_reference_question(session: Session, project_id: UUID, versions: list
         return []
     if decision.intent in ("supersedes", "superseded_by"):
         return _route_supersede_question(session, project_id, versions, citations, question, query_targets, decision,
-                                         chunks_by_id=chunks_by_id, chunks_by_position=chunks_by_position, limit=limit)
+                                         chunks_by_id=chunks_by_id, chunks_by_position=chunks_by_position, limit=limit,
+                                         whole_project=whole_project)
     named = set(decision.document_ids)
     column, other = ((ChunkReference.target_document_id, ChunkReference.document_id) if decision.intent == "referenced_by"
                      else (ChunkReference.document_id, ChunkReference.target_document_id))
@@ -421,7 +444,8 @@ def _route_reference_question(session: Session, project_id: UUID, versions: list
         select(other).join(Chunk, Chunk.id == ChunkReference.chunk_id)
         .where(ChunkReference.project_id == project_id, ChunkReference.status == "resolved", ChunkReference.is_deleted.is_(False),
                ChunkReference.relation_type == "references",
-               Chunk.status == "active", ChunkReference.document_version_id.in_([version.id for version in versions]), column.in_(named))))
+               Chunk.status == "active", _version_scope(ChunkReference.document_version_id, project_id, [version.id for version in versions], whole_project),
+               column.in_(named))))
     ordered = list(decision.document_ids) + [doc for doc, _count in sorted(linked.items(), key=lambda item: (-item[1], str(item[0])))
                                              if doc not in named and doc in version_by_document]
     found = {citation.document_id for citation in citations}
@@ -467,7 +491,7 @@ def _hybrid_citation(chunk: Chunk, hit: dict, index_name: str, *, via_reference:
 
 def _route_supersede_question(session: Session, project_id: UUID, versions: list[DocumentVersion], citations: list[ProjectChatCitation],
                               question: str, query_targets: dict[UUID, tuple[str, list[float], int]], decision, *, chunks_by_id: dict,
-                              chunks_by_position: dict, limit: int) -> list[ProjectChatCitation]:
+                              chunks_by_position: dict, limit: int, whole_project: bool = False) -> list[ProjectChatCitation]:
     """CHG-446 SUPER446-005: the chunk that states the supersede is the evidence, so it is added directly.
 
     `supersedes` X: the supersede chunks of X, then the superseded documents that are in scope (best chunk each).
@@ -479,7 +503,7 @@ def _route_supersede_question(session: Session, project_id: UUID, versions: list
     version_by_document = {version.document_id: version for version in versions}
     rows = select(ChunkReference).join(Chunk, Chunk.id == ChunkReference.chunk_id).where(
         ChunkReference.project_id == project_id, ChunkReference.relation_type == "supersedes", ChunkReference.is_deleted.is_(False),
-        Chunk.status == "active", ChunkReference.document_version_id.in_(version_ids))
+        Chunk.status == "active", _version_scope(ChunkReference.document_version_id, project_id, version_ids, whole_project))
     if decision.intent == "supersedes":
         rows = rows.where(ChunkReference.document_id.in_(decision.document_ids))
     else:
@@ -551,7 +575,7 @@ def _mark_superseded(session: Session, project_id: UUID, citations: list[Project
 def _expand_along_references(session: Session, project_id: UUID, versions: list[DocumentVersion], citations: list[ProjectChatCitation],
                              question: str, query_targets: dict[UUID, tuple[str, list[float], int]], *, chunks_by_id: dict,
                              chunks_by_position: dict, settings, enabled: bool, limit: int,
-                             tuning: RetrievalTuning | None = None) -> list[ProjectChatCitation]:
+                             tuning: RetrievalTuning | None = None, whole_project: bool = False) -> list[ProjectChatCitation]:
     """CHG-442 REF442-006: one best chunk from each document linked to a retrieved one by a resolved reference.
 
     Depth 1, both directions, only documents already inside this authorized published scope, ordered by
@@ -571,7 +595,8 @@ def _expand_along_references(session: Session, project_id: UUID, versions: list[
             .join(Chunk, Chunk.id == ChunkReference.chunk_id)
             .where(ChunkReference.project_id == project_id, ChunkReference.status == "resolved", ChunkReference.is_deleted.is_(False),
                    ChunkReference.relation_type == "references",
-                   Chunk.status == "active", ChunkReference.document_version_id.in_([version.id for version in versions]),
+                   Chunk.status == "active",
+                   _version_scope(ChunkReference.document_version_id, project_id, [version.id for version in versions], whole_project),
                    or_(ChunkReference.document_id.in_(found), ChunkReference.target_document_id.in_(found)))):
         other = target if source in found else source
         if other in version_by_document and other not in found:
@@ -636,7 +661,7 @@ def _opensearch_hybrid_search(
     project_id: UUID,
     question: str,
     query_vector: list[float],
-    version_ids: list[str],
+    version_ids: list[str] | None,
     top_k: int,
     *,
     scope: str,
@@ -752,18 +777,18 @@ def _same_section_ancestry(left: str | list | tuple | None, right: str | list | 
 HIT_SOURCE_FIELDS = ("chunk_id", "document_version_id", "document_id")
 
 
-def _scope_filters(project_id: UUID, version_ids: list[str], scope: str) -> list[dict]:
-    return [
-        {"term": {"project_id": str(project_id)}},
-        {"term": {"index_scope": scope}},
-        {"terms": {"document_version_id": version_ids}},
-    ]
+def _scope_filters(project_id: UUID, version_ids: list[str] | None, scope: str) -> list[dict]:
+    """`version_ids=None` is the whole project: the published index holds only live versions (CHG-602 SCOPE602-002)."""
+    filters: list[dict] = [{"term": {"project_id": str(project_id)}}, {"term": {"index_scope": scope}}]
+    if version_ids is not None:
+        filters.append({"terms": {"document_version_id": version_ids}})
+    return filters
 
 
 def _keyword_query_body(
     project_id: UUID,
     question: str,
-    version_ids: list[str],
+    version_ids: list[str] | None,
     top_k: int,
     scope: str,
     *,
@@ -800,7 +825,7 @@ def _legacy_keyword_fields() -> list[str]:
     ]
 
 
-def _vector_query_body(project_id: UUID, query_vector: list[float], version_ids: list[str], top_k: int, scope: str) -> dict:
+def _vector_query_body(project_id: UUID, query_vector: list[float], version_ids: list[str] | None, top_k: int, scope: str) -> dict:
     """CHG-578 KNNFILTER578-001: the scope goes into `knn.filter`, so the K nearest are found among this scope's chunks.
 
     The published index is shared by every project on one Embedding Profile; filtering after the k-NN search could

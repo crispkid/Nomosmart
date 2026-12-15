@@ -21,7 +21,7 @@ from app.db.models import AIModel, Chunk, DocumentVersion, EmbeddingBuild, Embed
 from app.domain.model_usage import record_model_usage, record_query_embedding_usage, record_reconciliation_embedding_usage
 from app.domain.retrieval_text import embedding_content_hash, provisional_retrieval_hash
 from app.domain.tokenization import UnicodeTokenCounter
-from app.domain.vector_checksum import normalize_vector, stored_vector_matches
+from app.domain.vector_checksum import normalize_vector, stored_vector_matches, vector_checksum
 
 
 @dataclass(frozen=True)
@@ -202,11 +202,11 @@ def _bind_chunk_vectors(model: AIModel, profile: EmbeddingProfile, version_id, c
     """Point each chunk at its vector: content hash, model, vector reference and token count.
 
     Without an exact ``counter`` the token count is estimated, or left as it is when ``estimate_missing`` is False.
-    The checksum is the SHA-256 of the compact JSON vector (numbers only, so ASCII escaping does not change it).
+    The checksum is the SHA256 of the float32 vector bytes (CHG-602 VEC602-001).
     """
     for chunk, vector, text in zip(chunks, vectors, texts, strict=True):
         strategy = chunk.chunk_strategy if isinstance(chunk.chunk_strategy, dict) else {}
-        checksum = hashlib.sha256(json.dumps(vector, separators=(",", ":"), ensure_ascii=False).encode("utf-8")).hexdigest()
+        checksum = vector_checksum(vector)
         chunk.embedding_content_hash = embedding_content_hash(retrieval_text=text, embedding_model=str(model.id),
             embedding_model_version=model_name(model), embedding_dimension=profile.vector_dimension,
             normalizer_version=str(strategy["normalizer_version"]), tokenizer_version=str(strategy["tokenizer_version"]))
@@ -451,7 +451,7 @@ def _persist_embedding_build(
     latest_revision = session.scalar(select(EmbeddingBuild.build_revision).where(EmbeddingBuild.document_version_id == version.id, EmbeddingBuild.embedding_profile_id == profile.id).order_by(desc(EmbeddingBuild.build_revision)).limit(1)) or 0
     now = datetime.now(UTC)
     token_count = sum(chunk.token_count or estimated_tokens(text) for chunk, text in zip(chunks, texts, strict=True))
-    vector_checksums = [hashlib.sha256(json.dumps(vector, separators=(",", ":")).encode("utf-8")).hexdigest() for vector in vectors]
+    vector_checksums = [vector_checksum(vector) for vector in vectors]
     build = EmbeddingBuild(
         id=uuid4(),
         project_id=version.project_id,
@@ -473,7 +473,7 @@ def _persist_embedding_build(
     )
     session.add(build)
     session.flush()
-    for chunk, text, vector, checksum in zip(chunks, texts, vectors, vector_checksums, strict=True):
+    for chunk, vector, checksum in zip(chunks, vectors, vector_checksums, strict=True):
         session.add(EmbeddingBuildVector(
             id=uuid4(),
             embedding_build_id=build.id,
@@ -481,7 +481,6 @@ def _persist_embedding_build(
             chunk_index=chunk.chunk_index,
             vector=vector,
             vector_checksum=checksum,
-            token_count=chunk.token_count or estimated_tokens(text),
             created_at=now,
         ))
     return build
