@@ -114,6 +114,7 @@
     "deploy/helm/nomosmart/files/sql/V080__chunk_id_mentions.sql",
     "deploy/helm/nomosmart/files/sql/V081__data_shape_before_bulk_import.sql",
     "deploy/helm/nomosmart/files/sql/V082__drop_moved_version_payload_copies.sql",
+    "deploy/helm/nomosmart/files/sql/V083__embedding_profile_index_layout.sql",
     "deploy/helm/nomosmart/templates/NOTES.txt",
     "deploy/helm/nomosmart/templates/_auth-keyring.tpl",
     "deploy/helm/nomosmart/templates/_bootstrap-init.tpl",
@@ -158,6 +159,7 @@
     "deploy/helm/nomosmart/values-dev.yaml",
     "deploy/helm/nomosmart/values-docker-desktop.yaml",
     "deploy/helm/nomosmart/values-external-services.example.yaml",
+    "deploy/helm/nomosmart/values-opensearch-large.example.yaml",
     "deploy/helm/nomosmart/values-prod.yaml",
     "deploy/helm/nomosmart/values.schema.json",
     "deploy/helm/nomosmart/values.yaml",
@@ -314,6 +316,7 @@
     "sql/migrations/V079__chunk_content_update_id.sql",
     "sql/migrations/V080__chunk_id_mentions.sql",
     "sql/migrations/V081__data_shape_before_bulk_import.sql",
-    "sql/migrations/V082__drop_moved_version_payload_copies.sql"
+    "sql/migrations/V082__drop_moved_version_payload_copies.sql",
+    "sql/migrations/V083__embedding_profile_index_layout.sql"
   ]
 }

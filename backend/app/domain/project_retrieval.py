@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from collections import Counter
 from concurrent.futures import Future, ThreadPoolExecutor
 import urllib.error
@@ -23,7 +22,7 @@ from app.domain.chunk_artifacts import chunk_artifacts_verified, require_ready_c
 from app.domain.embeddings import embed_queries, embed_query
 from app.domain.extraction_pipeline import staging_index_name
 from app.domain.retrieval_tuning import RetrievalTuning, as_tuning, rerank_select
-from app.domain.review_publish import published_index_name
+from app.domain import index_layout
 from app.domain.staging_retention import require_unexpired
 from app.domain.system_prompts import resolve_system_prompt
 from app.integrations import opensearch_client
@@ -188,7 +187,7 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
         profile = session.get(EmbeddingProfile, profile_id)
         if profile is None:
             raise AppError("embedding_profile_required", "Embedding Profile is required before hybrid retrieval", status_code=409)
-        index_scopes = _hybrid_index_scopes(settings.opensearch_index_prefix, project_id, scoped_versions, scope)
+        index_scopes = _hybrid_index_scopes(settings.opensearch_index_prefix, project_id, scoped_versions, scope, profile=profile)
         with tuning.stage("query_embedding"):
             _model, query_vector = embed_query(session, profile=profile, question=question, settings=settings, project_id=project_id, actor_user_id=actor_user_id, source_channel=source_channel)
         for index_name, scoped_version_ids in index_scopes:
@@ -395,7 +394,7 @@ def _search_sub_questions(session: Session, project_id: UUID, profile_versions: 
                     continue
                 profile, profile_vectors = vectors[profile_id]
                 vector = profile_vectors[number - 1]
-                for index_name, scoped_version_ids in _hybrid_index_scopes(settings.opensearch_index_prefix, project_id, scoped_versions, "published"):
+                for index_name, scoped_version_ids in _hybrid_index_scopes(settings.opensearch_index_prefix, project_id, scoped_versions, "published", profile=profile):
                     if len(pool) >= limit and not tuning.reranking:
                         break
                     hits = _opensearch_hybrid_search(index_name, project_id, sub_question, vector,
@@ -633,13 +632,19 @@ def _ensure_document_staging_indices(session: Session, project_id: UUID, version
             require_ready_chunk_artifacts(session, version)
 
 
-def _hybrid_index_scopes(prefix: str, project_id: UUID, versions: list[DocumentVersion], scope: str) -> list[tuple[str, set[UUID]]]:
+def _hybrid_index_scopes(prefix: str, project_id: UUID, versions: list[DocumentVersion], scope: str, *,
+                         profile) -> list[tuple[str, set[UUID]]]:
+    """Index (or CHG-604 shared staging reference `<index>#<target>`) per group of versions; `profile` is the
+    Embedding Profile all `versions` share, whose index layout names the published index."""
     if scope == "published":
         grouped: dict[str, set[UUID]] = {}
+        layout = index_layout.layout_of(profile)
         for version in versions:
             if version.embedding_profile_id is None:
                 raise AppError("embedding_profile_required", "Embedding Profile is required before hybrid retrieval", status_code=409)
-            grouped.setdefault(published_index_name(prefix, version.embedding_profile_id), set()).add(version.id)
+            if version.embedding_profile_id != profile.id:
+                raise AppError("retrieval_scope_invalid", "Retrieval scope is invalid", status_code=422)
+            grouped.setdefault(index_layout.published_index(prefix, version.embedding_profile_id, layout), set()).add(version.id)
         return list(grouped.items())
     if scope == "staging":
         bound_scopes: list[tuple[str, set[UUID]]] = []
@@ -649,7 +654,7 @@ def _hybrid_index_scopes(prefix: str, project_id: UUID, versions: list[DocumentV
             uri = version.extraction_artifact_uri or ""
             base_name = staging_index_name(prefix, project_id, version.id)
             index_name = uri.removeprefix("opensearch://")
-            if not uri.startswith("opensearch://") or not re.fullmatch(re.escape(base_name) + r"(?:-edit-[0-9a-f]{32})?", index_name):
+            if not uri.startswith("opensearch://") or not index_layout.ref_belongs_to(index_name, base_name):
                 raise AppError("opensearch_index_not_ready", "OpenSearch retrieval index is not ready", status_code=409)
             bound_scopes.append((index_name, {version.id}))
         return bound_scopes
@@ -668,10 +673,13 @@ def _opensearch_hybrid_search(
     mapping_version: int = 1,
 ) -> list[dict]:  # pragma: no cover - covered by live acceptance
     candidate_limit = max(top_k * 2, 10)
+    # CHG-604 STAGE604-001: a shared staging reference searches its index, narrowed to the target.
+    physical, extra = index_layout.split_ref(index_name)[0], index_layout.target_filters(index_name)
     # CHG-578 MSEARCH578-001: the vector and keyword halves go to OpenSearch in one `_msearch` request.
-    vector_data, keyword_data = _opensearch_msearch(index_name, [
-        _vector_query_body(project_id, query_vector, version_ids, candidate_limit, scope),
-        _keyword_query_body(project_id, question, version_ids, candidate_limit, scope, mapping_version=mapping_version),
+    vector_data, keyword_data = _opensearch_msearch(physical, [
+        _vector_query_body(project_id, query_vector, version_ids, candidate_limit, scope, extra_filters=extra),
+        _keyword_query_body(project_id, question, version_ids, candidate_limit, scope, mapping_version=mapping_version,
+                            extra_filters=extra),
     ])
     vector_hits = vector_data.get("hits", {}).get("hits", [])
     keyword_hits = keyword_data.get("hits", {}).get("hits", [])
@@ -793,6 +801,7 @@ def _keyword_query_body(
     scope: str,
     *,
     mapping_version: int = 1,
+    extra_filters: list[dict] | None = None,
 ) -> dict:
     # Mapping v2 stores the complete document/heading context in the normalized
     # retrieval representation. BM25 and vector search must therefore evaluate
@@ -805,7 +814,7 @@ def _keyword_query_body(
         "query": {
             "bool": {
                 "must": [{"multi_match": {"query": question, "fields": fields}}],
-                "filter": _scope_filters(project_id, version_ids, scope),
+                "filter": _scope_filters(project_id, version_ids, scope) + list(extra_filters or []),
             }
         },
     }
@@ -825,7 +834,8 @@ def _legacy_keyword_fields() -> list[str]:
     ]
 
 
-def _vector_query_body(project_id: UUID, query_vector: list[float], version_ids: list[str] | None, top_k: int, scope: str) -> dict:
+def _vector_query_body(project_id: UUID, query_vector: list[float], version_ids: list[str] | None, top_k: int, scope: str,
+                       *, extra_filters: list[dict] | None = None) -> dict:
     """CHG-578 KNNFILTER578-001: the scope goes into `knn.filter`, so the K nearest are found among this scope's chunks.
 
     The published index is shared by every project on one Embedding Profile; filtering after the k-NN search could
@@ -839,7 +849,7 @@ def _vector_query_body(project_id: UUID, query_vector: list[float], version_ids:
                 "embedding_vector": {
                     "vector": query_vector,
                     "k": top_k,
-                    "filter": {"bool": {"filter": _scope_filters(project_id, version_ids, scope)}},
+                    "filter": {"bool": {"filter": _scope_filters(project_id, version_ids, scope) + list(extra_filters or [])}},
                 }
             }
         },

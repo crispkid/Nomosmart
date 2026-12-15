@@ -167,6 +167,7 @@ behavior unchanged from earlier versions. Set them in `deploy/docker/nomosmart.e
 | `BACKEND_WORKERS` (Compose) | 2 | API processes in the backend container. Helm runs one process per Pod; scale Helm with replicas |
 | `COMPOSE_LOG_MAX_SIZE` / `COMPOSE_LOG_MAX_FILES` (Compose) | 10m / 5 | Each container's log file size and how many rotated files are kept |
 | `OPENSEARCH_INDEX_REPLICAS` | auto | `auto` uses 0 replicas on one OpenSearch data node and 1 on two or more; or set 0–9. Existing indexes are aligned within about 10 minutes |
+| `OPENSEARCH_INDEX_SHARDS` | 1 | Primary shards of each new search index (1–1024). A shard cannot be resized once its index exists, so set this before upgrading to migration 083 or before importing at scale: aim for about 10–50 GB per shard and a multiple of the data-node count. See [Search index sizing](#search-index-sizing) |
 | `FRONTEND_MEM_LIMIT` / `BACKEND_MEM_LIMIT` / `WORKER_MEM_LIMIT` / `BEAT_MEM_LIMIT` (Compose) | 320m / 1792m / 2240m / 320m | `BACKEND_MEM_LIMIT` covers every `BACKEND_WORKERS` process; raise it with more workers. `WORKER_MEM_LIMIT` (Helm `worker.resources`, 2240Mi) covers two documents processed at once, each up to a 45 MB PDF through OCR or about 290,000 tokens of text (about 2 MiB of English, the default `NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS`); raise it with `CELERY_WORKER_CONCURRENCY` or a higher text limit |
 | `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS` / `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS` | 0 / 30 | Retries after HTTP 429, 503 or 529 for Tagging (processing, content updates and the auto-tag buttons), Embedding builds and OCR (OCR also only while its document deadline allows the wait). Each wait follows `Retry-After` when the provider sends it (giving up at once when it asks for longer than the maximum), otherwise 1, 2, 4… seconds with jitter. A Tagging, OCR or Embedding model's own retry settings take precedence. Chat, streaming answers, Judge, reranking and query embeddings never retry. A 503 or 529 can mean the provider already handled the request, so a resend may be billed twice; OCR usage records how many such resends happened (`unconfirmed_retries`). If you set `NOMOSMART_CELERY_LONG_TASK_SOFT_TIME_LIMIT_SECONDS`, keep it above retries × maximum wait |
 | `NOMOSMART_TAGGING_MAX_CONCURRENCY` | 1 | Tagging Model calls one document's auto-tag step sends at once (1–16). Calls at once across the deployment are worker replicas × `CELERY_WORKER_CONCURRENCY` (Helm `worker.concurrency`, default 2) × this value; for example 1 replica, 2 documents and 4 give up to 8. Raise it only within the Tagging Model provider's rate limit; a single-GPU local model may not get faster |
@@ -188,6 +189,27 @@ filesystem with writable `emptyDir` for `.next/cache` and `/tmp`, and
 `autoscaling.frontend|backend.enabled` adds an HPA with `replicaCount` as the
 minimum. Pods already roll on every Helm upgrade through the release-revision
 annotation. Pin images by digest with `tag: "<version>@sha256:<digest>"`.
+
+### Search index sizing
+
+From migration 083, search indexes use the scale layout: vectors are stored at half precision (faiss fp16, cosine
+similarity) and left out of each document's stored source (a checksum stands in for them), and each Embedding Profile
+has one published index and one shared staging index. After the upgrade the Worker rebuilds the existing indexes in
+this layout from the vectors PostgreSQL keeps, about every 10 minutes until done (no model is called); search keeps
+using the old indexes until each profile has been rebuilt and checked, then the old indexes are deleted. To start
+the rebuild at once and wait for it, run `python -m app.deployment.rebuild_search_indexes` in the backend container.
+OpenSearch needs room for a second copy of the indexes while it runs. Going back to the previous release after the
+switch means restoring the PostgreSQL backup and the OpenSearch snapshot taken before the upgrade.
+
+| Item | Guidance |
+| --- | --- |
+| Vector memory | About 1.1 × (2 × dimensions + 128) bytes per chunk per copy, outside the JVM heap; for 1,536 dimensions about 3.5 KB. 900 million chunks need about 3.2 TB per copy (one replica doubles it) |
+| k-NN memory limit | `knn.memory.circuit_breaker.limit` (cluster setting, default 50%) is a share of the memory left after the heap. Example: 256 GB node, 31 GB heap, limit 90% → about 200 GB for vectors |
+| Heap | At most half the node memory and at most 31 GB; vectors do not use the heap |
+| Disk | Text, keyword fields and the vector index; about 7–9 KB per chunk per copy (estimate). 900 million chunks with one replica need about 13–16 TB plus room for one rebuild |
+| Shards | `OPENSEARCH_INDEX_SHARDS`: about 10–50 GB per primary shard and a multiple of the data-node count; fixed once an index exists. Example: 900 million chunks ≈ 7 TB per copy → 140–700 shards; 160 on 16 data nodes |
+| Topology | Production bundled OpenSearch runs three nodes (`values-opensearch-large.example.yaml` gives each a 31 GB heap and 64 GiB). Larger collections use an operator-managed cluster (`opensearch.mode: external`) with dedicated cluster-manager nodes |
+| Bulk import | Keep `refresh_interval` enabled (never `-1`): publishing and staging wait for the next refresh before they report success. A longer interval (for example `30s`) during a large import is acceptable but delays each publish by up to that interval |
 
 ### Public API edge routing
 

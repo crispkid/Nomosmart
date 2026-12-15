@@ -173,23 +173,27 @@ def _delete_staging_scope(session, settings, project, version):
         {"term": {"document_id": str(version.document_id)}}, {"term": {"document_version_id": str(version.id)}}]}}}
     options = {"read_json": True, "allow_missing": True}
     completed = []
-    for index in sorted(names):
+    from app.domain import index_layout
+    for ref in sorted(names):
+        # CHG-604: a shared staging reference is `<index>#<target>`; only the target's documents are deleted.
+        index, _target = index_layout.split_ref(ref)
         if not re.fullmatch(re.escape(settings.opensearch_index_prefix.lower()) + r"-staging-[a-z0-9_.-]+", index):
             raise _protected()
         url = settings.opensearch_url.rstrip("/") + "/" + index
         mapping = adapter.request("GET", url + "/_mapping", **options)
         if mapping is None:
-            completed.append(index)
+            completed.append(ref)
             continue
         # Reject aliases resolving to another index, including published indices.
         if not isinstance(mapping, dict) or set(mapping) != {index}:
             raise _protected()
+        scoped = {"query": {"bool": {"filter": index_layout.target_filters(ref) + query["query"]["bool"]["filter"]}}}
         result = adapter.request("POST", url + "/_delete_by_query?conflicts=abort&refresh=true&wait_for_completion=true",
-                                  json.dumps(query).encode(), **options)
+                                  json.dumps(scoped).encode(), **options)
         if result is not None and (result.get("timed_out") is not False or result.get("failures")):
             raise AppError("staging_retention_unconfirmed", "Staging cleanup is unconfirmed", status_code=503)
-        count = adapter.request("POST", url + "/_count", json.dumps(query).encode(), **options)
+        count = adapter.request("POST", url + "/_count", json.dumps(scoped).encode(), **options)
         if count is not None and (count.get("count") != 0 or count.get("_shards", {}).get("failed") != 0):
             raise AppError("staging_retention_unconfirmed", "Staging cleanup is unconfirmed", status_code=503)
-        completed.append(index)
+        completed.append(ref)
     return completed

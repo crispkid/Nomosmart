@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import BigInteger, Boolean, CheckConstraint, case, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, String, Text, UniqueConstraint, func, text
+from sqlalchemy import BigInteger, Boolean, CheckConstraint, case, DateTime, ForeignKey, Index, Integer, LargeBinary, Numeric, SmallInteger, String, Text, UniqueConstraint, func, text
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID as PGUUID
 from sqlalchemy.ext.hybrid import hybrid_property
@@ -577,6 +577,8 @@ class EmbeddingProfile(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     # CHG-598 EMBPROF598-001: kept empty; profiles no longer copy a document version's chunk_strategy.
     chunk_strategy: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
     mapping_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # CHG-604 LAYOUT604-001 (V083): 1 = original index layout, 3 = scale layout; new profiles start at 3.
+    index_layout: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=3, server_default="3")
 
 
 class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):

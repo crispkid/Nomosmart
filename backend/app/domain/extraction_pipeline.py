@@ -25,6 +25,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.db.models import AIModel, AIModelUsageEvent, Chunk, ChunkTag, Document, DocumentVersion, DocumentVersionTag, EmbeddingProfile, OutboxEvent, PipelineRun, PipelineRunStep, Project, Tag
 from app.domain.vector_checksum import vectors_equal
+from app.domain import index_layout
 from app.domain.ai_provider import AIProviderResult, generate_knowledge_tags
 from app.domain.document_layout import RenderableAnchorIndex, build_document_layout
 from app.integrations import opensearch_client
@@ -213,8 +214,8 @@ class LiveOpenSearchStagingIndexAdapter:
                                      known=True, intent=self.ownership)
 
     def write_chunks(self, *, project: Project, document: Document, version: DocumentVersion, chunks: list[Chunk], vectors: list[list[float]], profile: EmbeddingProfile) -> StagingIndexResult:
-        index = self.index_override or bound_staging_index(self.settings.opensearch_index_prefix, project.id, version)
-        document_ids = [f"{version.id}:{chunk.id}" for chunk in chunks]
+        index = self.staging_ref(project.id, version, profile)
+        document_ids = [index_layout.document_id(index, version.id, chunk.id) for chunk in chunks]
         if not self.settings.opensearch_staging_live_write:
             raise AppError("opensearch_staging_not_configured", "OpenSearch staging live write is not configured", status_code=503)
         _validate_staging_inputs(chunks, vectors, profile)
@@ -222,8 +223,7 @@ class LiveOpenSearchStagingIndexAdapter:
             self.has_owned_index(project=project, document=document, version=version)
         # A corrected version can select an '-edit-' index. Delete the exact
         # index we will replace, rather than leaving its former chunk IDs.
-        LiveOpenSearchStagingIndexAdapter(self.settings, index_override=index).delete_version(
-            project_id=project.id, version_id=version.id)
+        index_layout.ref_delete(self, index, project_id=project.id, version_id=version.id)
         self._write_live(index, project, document, version, chunks, vectors, profile)
         # No submission_ready/staged receipt until search visibility and the
         # exact canonical corpus agree. This does not replay a failed write.
@@ -231,24 +231,38 @@ class LiveOpenSearchStagingIndexAdapter:
                                     chunks=chunks, vectors=vectors, profile=profile)
         return StagingIndexResult(index_name=index, document_ids=document_ids, adapter_source="live-opensearch-staging-adapter")
 
+    def staging_ref(self, project_id: UUID, version: DocumentVersion, profile: EmbeddingProfile) -> str:
+        """The reference this write uses, in the layout of the profile whose vectors it writes (CHG-604)."""
+        ref = self.index_override or bound_staging_index(self.settings.opensearch_index_prefix, project_id, version)
+        if index_layout.is_current(profile) != index_layout.is_shared(ref):
+            ref = index_layout.staging_ref(self.settings.opensearch_index_prefix, profile, index_layout.ref_target(ref))
+        return ref
+
     def delete_version(self, *, project_id: UUID, version_id: UUID) -> None:
         if not self.settings.opensearch_staging_live_write:
             raise AppError("opensearch_staging_not_configured", "OpenSearch staging live write is not configured", status_code=503)
-        index = self.index_override or staging_index_name(self.settings.opensearch_index_prefix, project_id, version_id)
-        base = self.settings.opensearch_url.rstrip("/")
-        self.request("DELETE", f"{base}/{index}", allow_missing=True)
+        if self.index_override:
+            index_layout.ref_delete(self, self.index_override, project_id=project_id, version_id=version_id)
+            return
+        # The version's base staging name: its legacy index and its target in any shared staging index (CHG-604).
+        prefix = self.settings.opensearch_index_prefix
+        base = staging_index_name(prefix, project_id, version_id)
+        index_layout.ref_delete(self, base, project_id=project_id, version_id=version_id)
+        index_layout.ref_delete(self, f"{index_layout.shared_staging_pattern(prefix)}{index_layout.REF_SEPARATOR}{base}",
+                                project_id=project_id, version_id=version_id)
 
-    def _write_live(self, index: str, project: Project, document: Document, version: DocumentVersion, chunks: list[Chunk], vectors: list[list[float]], profile: EmbeddingProfile) -> None:
+    def _write_live(self, ref: str, project: Project, document: Document, version: DocumentVersion, chunks: list[Chunk], vectors: list[list[float]], profile: EmbeddingProfile) -> None:
         _validate_staging_inputs(chunks, vectors, profile)
         base = self.settings.opensearch_url.rstrip("/")
+        index = index_layout.split_ref(ref)[0]
         self._ensure_index(base, index, profile)
         entries: list[tuple[str, str]] = []
         document_ids: list[str] = []
         for chunk, vector in zip(chunks, vectors, strict=True):
-            doc_id = f"{version.id}:{chunk.id}"
+            doc_id = index_layout.document_id(ref, version.id, chunk.id)
             document_ids.append(doc_id)
             entries.append((json.dumps({"index": {"_index": index, "_id": doc_id}}, ensure_ascii=False),
-                            json.dumps(_staging_chunk_document(project, document, version, chunk, vector, profile), ensure_ascii=False)))
+                            json.dumps(_staging_chunk_document(project, document, version, chunk, vector, profile, ref), ensure_ascii=False)))
         for refresh, body, batch_ids in with_refresh(bulk_batches(entries, document_ids)):
             payload = self.request("POST", f"{base}/_bulk{refresh}", body,
                                    content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
@@ -268,12 +282,9 @@ class LiveOpenSearchStagingIndexAdapter:
                             read_json=read_json, timeout=timeout)
 
     def _ensure_index(self, base: str, index: str, profile: EmbeddingProfile) -> None:
-        mapping = _vector_index_mapping(profile)
-        from app.domain.index_replicas import index_replica_count
-
-        # CHG-579 REPLICA579-001: a single-node cluster gets no replica it could never place.
-        mapping["settings"]["index"]["number_of_replicas"] = index_replica_count(self.settings)
-        if self.ownership is not None:
+        # CHG-579: a single-node cluster gets no replica it could never place; CHG-604: shards of a layout-3 index.
+        mapping = index_layout.apply_index_settings(_vector_index_mapping(profile), profile, self.settings)
+        if self.ownership is not None and not index_layout.is_current(profile):
             from app.domain.index_residue import OWNER_META
             mapping["mappings"]["_meta"] = {OWNER_META: self.ownership}
         try:
@@ -302,8 +313,10 @@ class LiveOpenSearchStagingIndexAdapter:
                                 chunks: list[Chunk], vectors: list[list[float]], profile: EmbeddingProfile) -> None:
         _validate_staging_inputs(chunks, vectors, profile)
         base = self.settings.opensearch_url.rstrip("/")
-        index = self.index_override or bound_staging_index(self.settings.opensearch_index_prefix, project.id, version)
+        ref = self.staging_ref(project.id, version, profile)
+        index = index_layout.split_ref(ref)[0]
         self._verify_vector_mapping(base, index, profile)
+        current = index_layout.is_current(profile)
 
         def read(path: str, payload: dict) -> dict:
             try:
@@ -317,33 +330,35 @@ class LiveOpenSearchStagingIndexAdapter:
                 reason = "transport" if isinstance(exc, OSError) else "invalid_response"
                 raise StagingEvidenceError(reason, "Existing staging evidence is unavailable") from exc
 
-        count_result = read("_count", {"query": {"match_all": {}}})
+        count_result = read("_count", {"query": {"bool": {"filter": index_layout.target_filters(ref)}}})
         shards = count_result.get("_shards")
         if not isinstance(shards, dict) or type(shards.get("failed")) is not int or shards["failed"] != 0:
             raise StagingEvidenceError("count_shards", "Staging chunk count is inconsistent")
         if type(count_result.get("count")) is not int or count_result["count"] != len(chunks):
             raise StagingEvidenceError("count", "Staging chunk count is inconsistent")
         fields = ["index_scope", "project_id", "document_id", "document_version_id", "chunk_id", "chunk_index",
-                  "retrieval_text", "embedding_content_hash", "embedding_vector", "embedding_profile_id", "mapping_version"]
+                  "retrieval_text", "embedding_content_hash", "embedding_profile_id", "mapping_version"]
+        # SOURCE604-001: a layout-3 index keeps the vector checksum (and target) instead of the vector.
+        fields += ["vector_checksum", "staging_target"] if current else ["embedding_vector"]
         for offset in range(0, len(chunks), 256):
             group = chunks[offset:offset + 256]
             payload = read("_mget", {"docs": [
-                {"_id": f"{version.id}:{chunk.id}", "_source": fields} for chunk in group
+                {"_id": index_layout.document_id(ref, version.id, chunk.id), "_source": fields} for chunk in group
             ]})
             rows = payload.get("docs")
             if not isinstance(rows, list) or len(rows) != len(group):
                 raise StagingEvidenceError("missing_item", "Staging chunk evidence is incomplete")
             for row, chunk, vector in zip(rows, group, vectors[offset:offset + 256], strict=True):
-                expected = _staging_chunk_document(project, document, version, chunk, vector, profile)
+                expected = _staging_chunk_document(project, document, version, chunk, vector, profile, ref)
                 source = row.get("_source") if isinstance(row, dict) else None
                 if not isinstance(source, dict) or row.get("found") is not True or "error" in row:
                     raise StagingEvidenceError("missing_item", "Staging content or vector identity is inconsistent")
-                if row.get("_id") != f"{version.id}:{chunk.id}" or row.get("_index") != index:
+                if row.get("_id") != index_layout.document_id(ref, version.id, chunk.id) or row.get("_index") != index:
                     raise StagingEvidenceError("identity", "Staging content or vector identity is inconsistent")
                 mismatched = [key for key in fields if (not vectors_equal(source.get(key), expected[key]) if key == "embedding_vector"
                                                         else source.get(key) != expected[key])]
                 if mismatched:
-                    reason = ("vector" if "embedding_vector" in mismatched else
+                    reason = ("vector" if {"embedding_vector", "vector_checksum"}.intersection(mismatched) else
                               "content" if {"retrieval_text", "embedding_content_hash"}.intersection(mismatched) else "identity")
                     raise StagingEvidenceError(reason, "Staging content or vector identity is inconsistent")
 
@@ -358,7 +373,8 @@ class LiveOpenSearchStagingIndexAdapter:
         mappings = index_payload.get("mappings") if isinstance(index_payload, dict) else None
         properties = mappings.get("properties", {}) if isinstance(mappings, dict) else {}
         vector_field = properties.get("embedding_vector") if isinstance(properties, dict) else None
-        if not isinstance(vector_field, dict) or vector_field.get("dimension") != profile.vector_dimension:
+        source = mappings.get("_source") if isinstance(mappings, dict) else None
+        if not index_layout.mapping_matches_layout(vector_field, source, profile):
             raise StagingEvidenceError("mapping", "OpenSearch staging vector mapping is not ready")
 
 def _validate_staging_inputs(chunks: list[Chunk], vectors: list[list[float]], profile: EmbeddingProfile) -> None:
@@ -377,8 +393,9 @@ def _staging_chunk_document(
     chunk: Chunk,
     vector: list[float],
     profile: EmbeddingProfile,
+    ref: str | None = None,
 ) -> dict[str, object]:
-    return without_unread_copies({
+    document_body = without_unread_copies({
         "index_scope": "staging",
         "project_id": str(project.id),
         "document_id": str(document.id),
@@ -412,12 +429,17 @@ def _staging_chunk_document(
         "version_status": version.status,
         "adapter_source": "live-opensearch-staging-adapter",
     }, int(profile.mapping_version or 1))
+    if index_layout.is_current(profile):
+        # SOURCE604-001: the index leaves the vector out of `_source`; the checksum stands for it in verification.
+        document_body.update(index_layout.layout_fields(profile, vector, ref))
+    return document_body
 
 
 def bound_staging_index(prefix: str, project_id: UUID, version: DocumentVersion) -> str:
+    """The staging reference the version is bound to (legacy or shared, CHG-604), else its legacy base name."""
     base = staging_index_name(prefix, project_id, version.id)
     bound = str(version.extraction_artifact_uri or "").removeprefix("opensearch://")
-    if bound.startswith(base + "-edit-") and re.fullmatch(re.escape(base) + r"-edit-[0-9a-f]{32}", bound):
+    if bound and index_layout.ref_belongs_to(bound, base):
         return bound
     return base
 
@@ -463,7 +485,7 @@ def _vector_index_mapping(profile: EmbeddingProfile) -> dict[str, object]:
         if mapping_version >= 2
         else {"type": "text"}
     )
-    return {
+    mapping = {
         "settings": {"index": {"knn": True}},
         "mappings": {
             "properties": {
@@ -513,6 +535,7 @@ def _vector_index_mapping(profile: EmbeddingProfile) -> dict[str, object]:
             }
         },
     }
+    return index_layout.apply_layout(mapping, profile)
 
 
 def initialize_pipeline_steps(session: Session, pipeline: PipelineRun, *, ocr_model_id: UUID | None, ocr_name: str, force_ocr: bool) -> None:

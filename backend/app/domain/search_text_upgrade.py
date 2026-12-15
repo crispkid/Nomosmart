@@ -21,6 +21,7 @@ import logging
 
 from app.core.config import Settings, get_settings
 from app.domain.extraction_pipeline import SEARCH_TEXT_REVISION, UNREAD_TEXT_COPIES
+from app.domain.index_layout import excludes_vector
 from app.integrations import opensearch_client
 
 logger = logging.getLogger("nomosmart.search_upgrade")
@@ -71,6 +72,11 @@ def upgrade_search_text_indices(settings: Settings | None = None, *, pattern: st
         properties = ((body or {}).get("mappings") or {}).get("properties") or {}
         if "embedding_vector" not in properties or "retrieval_text" not in properties:
             continue  # not a chunk index
+        if excludes_vector(body or {}):
+            # CHG-604 SOURCE604-001: `_source` has no vector, so an update-by-query would drop it. Layout-3 indexes
+            # are written in the current text layout; later layout changes rewrite them from PostgreSQL.
+            outcome["current"].append(index)
+            continue
         pending = _request(settings, "POST", f"/{index}/_count", {"query": PENDING_QUERY}).get("count")
         if not pending:
             outcome["current"].append(index)

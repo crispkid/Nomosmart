@@ -89,6 +89,8 @@ SHORT_TASKS = (
     "app.worker.align_index_replicas",
 )
 LONG_TASKS = (
+    # CHG-604 LAYOUT604-001: rewrites index documents from PostgreSQL until every profile uses layout 3.
+    "app.worker.upgrade_index_layouts",
     "app.worker.run_directory_sync_v2",
     "app.worker.run_graph_sync",
     "app.worker.run_project_archive_cleanup",
@@ -144,6 +146,8 @@ celery_app.conf.beat_schedule = {
     "upgrade-search-text-indices": {"task": "app.worker.upgrade_search_text_indices", "schedule": SEARCH_TEXT_UPGRADE_SECONDS},
     # CHG-579 REPLICA579-001: same cadence; idle once every index has the configured replica count.
     "align-index-replicas": {"task": "app.worker.align_index_replicas", "schedule": SEARCH_TEXT_UPGRADE_SECONDS},
+    # CHG-604 LAYOUT604-001: same cadence; idle once every profile uses index layout 3 and old indexes are gone.
+    "upgrade-index-layouts": {"task": "app.worker.upgrade_index_layouts", "schedule": SEARCH_TEXT_UPGRADE_SECONDS},
 }
 # CHG-575 PERF575-001: a fixed-interval tick that waited longer than its own interval is dropped, so a
 # backlog never releases a burst of duplicate ticks; the next tick runs as usual. The daily directory
@@ -515,6 +519,13 @@ def upgrade_search_text_indices_task() -> None:
     from app.domain.search_text_upgrade import upgrade_search_text_indices
 
     upgrade_search_text_indices(settings)
+
+
+@celery_app.task(name="app.worker.upgrade_index_layouts")
+def upgrade_index_layouts_task() -> None:
+    from app.domain.index_layout_upgrade import upgrade_index_layouts
+
+    upgrade_index_layouts(get_session_factory(), settings)
 
 
 @celery_app.task(name="app.worker.align_index_replicas")
