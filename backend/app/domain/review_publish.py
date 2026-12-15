@@ -37,6 +37,7 @@ from app.db.models import (
 )
 from app.integrations import opensearch_client
 from app.domain.vector_checksum import vectors_equal
+from app.domain import index_layout
 from app.domain.embeddings import EmbeddingBatch, load_canonical_embeddings, load_published_embeddings, resolve_index_retrieval_text
 from app.domain.graph_sync_jobs import enqueue_graph_sync, notify_graph_failure
 from app.domain.notifications import emit_notification_event, resolve_review_task_notifications
@@ -98,6 +99,9 @@ class LiveOpenSearchPublishedAdapter:
         if set(mapping) != {index}:
             _invalid_published_evidence()
         properties = mapping.get(index, {}).get("mappings", {}).get("properties", {})
+        if not index_layout.mapping_matches_layout(properties.get("embedding_vector", {}),
+                                                   mapping.get(index, {}).get("mappings", {}).get("_source"), batch.profile):
+            _invalid_published_evidence()
         expected = _vector_index_mapping(batch.profile)["mappings"]["properties"]
         for name in ("index_scope", "project_id", "document_id", "document_version_id", "chunk_id",
                      "embedding_profile_id", "embedding_content_hash", "retrieval_text", "embedding_vector"):
@@ -125,7 +129,8 @@ class LiveOpenSearchPublishedAdapter:
                     "vector_dimension": batch.profile.vector_dimension, "mapping_version": batch.profile.mapping_version,
                     "version_status": "published", "embedding_content_hash": chunk.embedding_content_hash,
                     "retrieval_text": resolve_index_retrieval_text(chunk, profile=batch.profile),
-                    "embedding_vector": vector,
+                    **({"vector_checksum": index_layout.layout_fields(batch.profile, vector)["vector_checksum"]}
+                       if index_layout.is_current(batch.profile) else {"embedding_vector": vector}),
                     **{key: strategy.get(key) for key in ("parser_version", "chunker_version", "normalizer_version", "tokenizer_version")},
                 }
                 source = row.get("_source", {})
@@ -166,7 +171,7 @@ class LiveOpenSearchPublishedAdapter:
             if len(vector) != profile.vector_dimension:
                 raise AppError("embedding_profile_mismatch", "Chunk vector dimension does not match the published index profile", status_code=409)
             retrieval_texts.append(resolve_index_retrieval_text(chunk, profile=profile))
-        index = published_index_name(self.settings.opensearch_index_prefix, version.embedding_profile_id)
+        index = index_layout.published_index(self.settings.opensearch_index_prefix, profile.id, index_layout.layout_of(profile))
         document_ids = [vector_document_id(version.embedding_profile_id, version.id, chunk.id) for chunk in chunks]
         checksum = chunk_checksum(chunks)
         base = self.settings.opensearch_url.rstrip("/")
@@ -210,6 +215,8 @@ class LiveOpenSearchPublishedAdapter:
                         "mapping_version": profile.mapping_version,
                         "version_status": "published",
                         "published_at": datetime.now(UTC).isoformat(),
+                        # SOURCE604-001: a layout-3 index keeps the vector checksum instead of the vector in `_source`.
+                        **index_layout.layout_fields(profile, vector),
                     }, int(profile.mapping_version or 1)),
                     ensure_ascii=False,
                 ),
@@ -229,14 +236,17 @@ class LiveOpenSearchPublishedAdapter:
     def delete_staging_documents(self, *, version: DocumentVersion) -> None:
         if not version.extraction_artifact_uri or not version.extraction_artifact_uri.startswith("opensearch://"):
             return
-        index = version.extraction_artifact_uri.removeprefix("opensearch://")
-        base = self.settings.opensearch_url.rstrip("/")
-        self.request("DELETE", f"{base}/{index}", allow_missing=True)
+        ref = version.extraction_artifact_uri.removeprefix("opensearch://")
+        # CHG-604: a shared staging reference deletes only its target's documents of this version.
+        index_layout.ref_delete(self, ref, project_id=version.project_id, version_id=version.id)
 
     def staging_index_exists(self, *, version: DocumentVersion) -> bool:
         if not version.extraction_artifact_uri or not version.extraction_artifact_uri.startswith("opensearch://"):
             return False
-        index = version.extraction_artifact_uri.removeprefix("opensearch://")
+        ref = version.extraction_artifact_uri.removeprefix("opensearch://")
+        if index_layout.is_shared(ref):
+            return index_layout.ref_exists(self, ref)
+        index = ref
         base = self.settings.opensearch_url.rstrip("/")
         try:
             with opensearch_client.open_request(self.settings, "HEAD", f"{base}/{index}", timeout=10) as response:
@@ -264,11 +274,8 @@ class LiveOpenSearchPublishedAdapter:
                             allow_missing=allow_missing, read_json=read_json, timeout=timeout)
 
     def _ensure_index(self, base: str, index: str, profile: EmbeddingProfile, *, verify: bool = True) -> None:
-        mapping = _vector_index_mapping(profile)
-        from app.domain.index_replicas import index_replica_count
-
-        # CHG-579 REPLICA579-001: a single-node cluster gets no replica it could never place.
-        mapping["settings"]["index"]["number_of_replicas"] = index_replica_count(self.settings)
+        # CHG-579: a single-node cluster gets no replica it could never place; CHG-604: shards of a layout-3 index.
+        mapping = index_layout.apply_index_settings(_vector_index_mapping(profile), profile, self.settings)
         try:
             self.request("PUT", f"{base}/{index}", json.dumps(mapping).encode("utf-8"), allow_existing_index=False)
         except AppError:
@@ -280,9 +287,10 @@ class LiveOpenSearchPublishedAdapter:
                 payload = json.loads(response.read().decode("utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise AppError("vector_index_not_ready", "OpenSearch published vector mapping could not be verified", status_code=503) from exc
-        properties = next(iter(payload.values()), {}).get("mappings", {}).get("properties", {})
+        mappings = next(iter(payload.values()), {}).get("mappings", {})
+        properties = mappings.get("properties", {})
         vector_field = properties.get("embedding_vector") if isinstance(properties, dict) else None
-        if not isinstance(vector_field, dict) or vector_field.get("dimension") != profile.vector_dimension:
+        if not index_layout.mapping_matches_layout(vector_field, mappings.get("_source"), profile):
             raise AppError("vector_index_not_ready", "OpenSearch published vector mapping is not ready", status_code=409)
 
 
@@ -691,7 +699,8 @@ def switch_active_version(
         from app.domain.published_index_reconcile import enqueue_published_index_reconcile, version_document_count
         adapter = LiveOpenSearchPublishedAdapter(settings or get_settings())
         batch = load_published_embeddings(session, project=project, version=version, chunks=chunks, build=build)
-        canonical_index = published_index_name(adapter.settings.opensearch_index_prefix, version.embedding_profile_id)
+        canonical_index = index_layout.published_index(adapter.settings.opensearch_index_prefix, batch.profile.id,
+                                                       index_layout.layout_of(batch.profile))
         if build.index_name == canonical_index and version_document_count(adapter, adapter.settings, build.index_name, version.id) == 0:
             written = adapter.write_published_chunks(project_id=project.id, document=document, version=version, chunks=chunks,
                                                      vectors=batch.vectors, profile=batch.profile)
@@ -746,6 +755,7 @@ def _invalid_published_evidence() -> None:
 
 
 def published_index_name(prefix: str, embedding_profile_id: UUID) -> str:
+    """The layout-1 published index name (CHG-604: layout-aware callers use `index_layout.published_index`)."""
     return f"{prefix}-published-profile-{str(embedding_profile_id)[:8]}".lower()
 
 
@@ -763,7 +773,7 @@ def _vector_index_mapping(profile: EmbeddingProfile) -> dict[str, object]:
         if mapping_version >= 2
         else {"type": "text"}
     )
-    return {
+    mapping = {
         "settings": {"index": {"knn": True}},
         "mappings": {
             "properties": {
@@ -813,6 +823,7 @@ def _vector_index_mapping(profile: EmbeddingProfile) -> dict[str, object]:
             }
         },
     }
+    return index_layout.apply_layout(mapping, profile)
 
 
 def chunk_checksum(chunks: list[Chunk]) -> str:

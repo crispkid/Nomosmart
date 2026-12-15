@@ -837,7 +837,10 @@ def execute_content_update(session: Session, update_id: UUID, settings: Settings
                 _checkpoint(session,job,provider_inflight=None,embedding_profile_id=str(batch.profile.id),embedding_model_id=str(batch.model.id))
             _complete_step(session,job,"embedding",{"embedding_build_id":str(batch.build.id),"usage":batch.usage})
             _step(session,job,"staging_index")
-            index = staging_index_name(settings.opensearch_index_prefix,project.id,version.id)+"-edit-"+job.id.hex
+            from app.domain import index_layout
+            # CHG-604: in the profile's layout (a target in the shared staging index for layout 3).
+            index = index_layout.staging_ref(settings.opensearch_index_prefix,batch.profile,
+                staging_index_name(settings.opensearch_index_prefix,project.id,version.id)+"-edit-"+job.id.hex)
             from app.domain.index_residue import persist_index_intent
             _fence(session,job.id,token,settings)
             intent = persist_index_intent(session,job,project,version,index)

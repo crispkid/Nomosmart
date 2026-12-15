@@ -178,6 +178,8 @@ backend:
     OPENSEARCH_INDEX_PREFIX: nomosmart
     # CHG-579 REPLICA579-001: auto = 0 replicas on one data node, 1 on two or more; or a number 0-9.
     OPENSEARCH_INDEX_REPLICAS: auto
+    # CHG-604: primary shards of each new search index (1-1024); fixed once the index exists.
+    OPENSEARCH_INDEX_SHARDS: "1"
     OPENSEARCH_STAGING_LIVE_WRITE: "true"
     NEO4J_DATABASE: neo4j
     NEO4J_USERNAME: nomosmart
@@ -266,8 +268,8 @@ worker:
 
 migration:
   # Migration target from deploy/migrations/release-contract.json (077 since CHG-586).
-  requiredVersion: "082"
-  requiredChecksum: "1712431476"
+  requiredVersion: "083"
+  requiredChecksum: "-149434183"
   baselineChecksum: ""
   checkTimeoutSeconds: 10
   jdbcUrl: ""

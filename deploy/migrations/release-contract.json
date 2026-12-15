@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.4",
-  "required_version": "082",
+  "required_version": "083",
   "targets": {
     "SQL": {
-      "file": "V082__drop_moved_version_payload_copies.sql",
-      "checksum": 1712431476,
-      "sha256": "a4bf77e813e40338c57bb0174847c1447b9b11130cf90afe33655f02a4d3f000"
+      "file": "V083__embedding_profile_index_layout.sql",
+      "checksum": -149434183,
+      "sha256": "604cb55443c3e68e59abad8209f36796404d411b034f3b54b0bd0e9ff1672a4c"
     }
   }
 }

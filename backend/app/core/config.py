@@ -174,6 +174,8 @@ class Settings(MigrationProbeSettings):
     opensearch_staging_live_write: bool = True
     # CHG-579 REPLICA579-001: "auto" (0 on one data node, 1 on more) or a whole number.
     opensearch_index_replicas: str = Field(default="auto", pattern=r"^(auto|[0-9])$")
+    # CHG-604 SHARD604-001: primary shards of every new layout-3 index (fixed once the index exists).
+    opensearch_index_shards: int = Field(default=1, ge=1, le=1024)
     opensearch_ca_cert_path: str = ""
 
     neo4j_uri: str = "bolt://127.0.0.1:7687"

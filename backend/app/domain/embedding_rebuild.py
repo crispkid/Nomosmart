@@ -550,20 +550,25 @@ def _cleanup_old(factory, run_id: UUID, cleanup: list[dict[str, str]], settings:
 
 def _delete_version_documents(settings: Settings, index: str, project_id: UUID, version_id: UUID) -> None:
     """Delete one version's documents; published indexes are shared by projects, so never the whole index."""
-    if not index or not re.fullmatch(re.escape(settings.opensearch_index_prefix.lower()) + r"-(published|staging)-[a-z0-9_.-]+", index):
+    from app.domain import index_layout
+    physical = index_layout.split_ref(index)[0] if index else ""
+    if not physical or not re.fullmatch(re.escape(settings.opensearch_index_prefix.lower()) + r"-(published|staging)-[a-z0-9_.-]+", physical):
         return
     from app.domain.extraction_pipeline import LiveOpenSearchStagingIndexAdapter
     adapter = LiveOpenSearchStagingIndexAdapter(settings, index_override=index)
-    query = {"query": {"bool": {"filter": [{"term": {"project_id": str(project_id)}}, {"term": {"document_version_id": str(version_id)}}]}}}
-    adapter.request("POST", settings.opensearch_url.rstrip("/") + f"/{index}/_delete_by_query?conflicts=proceed&refresh=true",
+    # CHG-604: a shared staging reference narrows the deletion to its target.
+    query = {"query": {"bool": {"filter": index_layout.target_filters(index) + [
+        {"term": {"project_id": str(project_id)}}, {"term": {"document_version_id": str(version_id)}}]}}}
+    adapter.request("POST", settings.opensearch_url.rstrip("/") + f"/{physical}/_delete_by_query?conflicts=proceed&refresh=true",
                     json.dumps(query).encode(), allow_missing=True, read_json=True)
 
 
 def _delete_staging_index(settings: Settings, index: str, project_id: UUID, version_id: UUID) -> None:
     from app.domain.extraction_pipeline import LiveOpenSearchStagingIndexAdapter, staging_index_name
+    from app.domain import index_layout
     base = staging_index_name(settings.opensearch_index_prefix, project_id, version_id)
-    if index != base and not re.fullmatch(re.escape(base) + r"-edit-[0-9a-f]{32}", index):
-        return  # Only this version's own staging index may be deleted.
+    if not index_layout.ref_belongs_to(index, base):
+        return  # Only this version's own staging index (or shared target, CHG-604) may be deleted.
     LiveOpenSearchStagingIndexAdapter(settings, index_override=index).delete_version(project_id=project_id, version_id=version_id)
 
 

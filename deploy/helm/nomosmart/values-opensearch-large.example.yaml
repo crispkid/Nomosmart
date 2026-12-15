@@ -1,0 +1,24 @@
+# Larger bundled OpenSearch (CHG-604 HELM604-001). Layer after values-prod.yaml and values-bundled.example.yaml.
+#
+# Production bundled OpenSearch always runs three nodes. Each node here gets a 31 GB JVM heap in a 64 GiB container;
+# the k-NN vectors (faiss, fp16) live outside the heap, in the remaining memory. By default the k-NN plugin may use
+# half of the memory left after the heap (`knn.memory.circuit_breaker.limit`, 50%): about 16 GB per node here.
+#
+# Rough vector capacity: memory per vector is about 1.1 x (2 x dimensions + 8 x 16) bytes; for 1,536 dimensions
+# about 3.5 KB. Three such nodes with one replica hold about 7 million chunks in memory. For hundreds of millions of
+# chunks use an operator-managed cluster (`opensearch.mode: external`, see values-external-services.example.yaml)
+# sized with the "Search index sizing" section of deploy/README.md.
+#
+# OPENSEARCH_INDEX_SHARDS applies to search indexes created from now on; set it before upgrading to migration 083
+# (the upgrade creates the new indexes) or before importing at scale. A multiple of the data-node count, about
+# 10-50 GB per shard.
+backend:
+  env:
+    OPENSEARCH_INDEX_SHARDS: "6"
+
+opensearch:
+  javaOpts: -Xms31g -Xmx31g
+  persistence: {enabled: true, size: 2Ti, storageClass: ""}
+  resources:
+    requests: {cpu: "8", memory: 64Gi}
+    limits: {cpu: "16", memory: 64Gi}

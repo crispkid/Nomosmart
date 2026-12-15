@@ -7,13 +7,13 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 
 from sqlalchemy import delete, or_, select
 
 from app.core.errors import AppError
 from app.db.models import ActiveVersionManifest, ApprovalEvidenceManifest, ApprovalRequest, Chunk, ChunkTag, DocumentContentState, DocumentReference, EmbeddingBuild, EmbeddingBuildVector, EmbeddingProfile, PipelineRun, PipelineRunStep
 from app.domain.content_pipeline_evidence import BODY_KEYS, DERIVED_BODY_STEPS, obsolete_step_bodies
+from app.domain import index_layout
 from app.domain.extraction_pipeline import LiveOpenSearchStagingIndexAdapter, staging_index_name
 from app.domain.graph_projection import build_graph_projection
 from app.domain.vector_checksum import stored_vector_matches
@@ -120,7 +120,7 @@ def verify_committed_candidate(session, settings, project, document, version, *,
 def delete_retired_index(session, settings, project, document, version, index, selected_index):
     """Only an exclusive staging index with full UUID scope may be deleted."""
     base_name = staging_index_name(settings.opensearch_index_prefix, project.id, version.id)
-    if (index == selected_index or not re.fullmatch(re.escape(base_name) + r"(?:-edit-[0-9a-f]{32})?", index)
+    if (index == selected_index or not index_layout.ref_belongs_to(index, base_name)
         or session.scalar(select(EmbeddingBuild.id).where(EmbeddingBuild.index_name == index,
             or_(EmbeddingBuild.project_id != project.id, EmbeddingBuild.document_id != document.id,
                 EmbeddingBuild.document_version_id != version.id)).limit(1))
@@ -134,19 +134,16 @@ def delete_retired_index(session, settings, project, document, version, index, s
                                    known=index in known_index_names(session, version.id))
     if not exists:
         return False
-    url = settings.opensearch_url.rstrip("/") + "/" + index
     # An HTTP 404 proves absence. A timeout/503 never does.
-    payload = adapter.request("POST", url + "/_count", json.dumps({"query": {"bool": {"must_not": [
+    payload = index_layout.ref_count(adapter, index, must_not=[
         {"bool": {"filter": [{"term": {"project_id": str(project.id)}},
-            {"term": {"document_id": str(document.id)}}, {"term": {"document_version_id": str(version.id)}}]}}
-    ]}}}).encode(), allow_missing=True, read_json=True)
+            {"term": {"document_id": str(document.id)}}, {"term": {"document_version_id": str(version.id)}}]}}])
     if payload is not None:
         if (not isinstance(payload, dict) or payload.get("count") != 0
             or payload.get("_shards", {}).get("failed") != 0):
             raise AppError("content_cleanup_protected", "Index contains other scope data", status_code=409)
-        adapter.delete_version(project_id=project.id, version_id=version.id)
-    remains = adapter.request("GET", url, allow_missing=True, read_json=True)
-    if remains is not None:
+        index_layout.ref_delete(adapter, index, project_id=project.id, version_id=version.id)
+    if index_layout.ref_exists(adapter, index):
         raise AppError("content_cleanup_failed", "Retired index remains", status_code=502)
     return True
 

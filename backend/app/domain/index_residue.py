@@ -1,5 +1,8 @@
 """Durable content-index ownership and complete external residue discovery.
 
+CHG-604: in the scale layout a version's staging content is a target inside a shared staging index (reference
+`<index>#<target>`, see index_layout); discovery, ownership and deletion handle both forms.
+
 Content edits write to their own OpenSearch staging index (`<staging base>-edit-<update id hex>`). Before the first
 external write, document_content_updates calls `persist_index_intent` to commit an ownership intent to the update's
 checkpoint; extraction_pipeline writes the same intent into the index mapping `_meta`. Cleanup
@@ -44,8 +47,10 @@ def index_intent(job, project, version, index_name: str) -> dict:
 def persist_index_intent(session, job, project, version, index_name: str) -> dict:
     from app.domain.extraction_pipeline import staging_index_name
     from app.core.config import get_settings
+    from app.domain import index_layout
     base = staging_index_name(get_settings().opensearch_index_prefix, project.id, version.id)
-    if index_name != base+"-edit-"+job.id.hex:
+    # CHG-604: the name may be a shared staging reference; its target is the edit name.
+    if index_layout.ref_target(index_name) != base+"-edit-"+job.id.hex or not index_layout.ref_belongs_to(index_name, base):
         raise protected()
     intent = index_intent(job, project, version, index_name)
     existing = (job.checkpoint or {}).get("staging_index_intent")
@@ -76,6 +81,9 @@ def verify_external_owner(adapter, index_name, project_id, document_id, version_
     the name, scope and foreign-document checks still apply, CHG-562 D562-01), and no documents from another project/document/version. `known` means the name is recorded in PostgreSQL (known_index_names);
     only then may an empty index without documents to prove scope be accepted. Raises protected() otherwise.
     """
+    from app.domain import index_layout
+    if index_layout.is_shared(index_name):
+        return _verify_shared_owner(adapter, index_name, project_id, document_id, version_id)
     base = adapter.settings.opensearch_url.rstrip("/") + "/" + index_name
     options = {"allow_missing": True, "read_json": True}
     mapping = adapter.request("GET", base+"/_mapping", **options)
@@ -110,6 +118,29 @@ def verify_external_owner(adapter, index_name, project_id, document_id, version_
     if count["count"] == 0 and not known:
         raise protected()
     return True
+
+
+def _verify_shared_owner(adapter, ref, project_id, document_id, version_id):
+    """CHG-604 STAGE604-001: a target inside a shared staging index belongs to the version when every document of the
+    target carries the version's full scope. The index itself is shared, so it has no per-version `_meta` record and
+    is never deleted; only the target's documents are. An empty target does not exist (False)."""
+    from app.domain import index_layout
+    index = index_layout.split_ref(ref)[0]
+    mapping = adapter.request("GET", adapter.settings.opensearch_url.rstrip("/")+"/"+index+"/_mapping",
+                              allow_missing=True, read_json=True)
+    if mapping is None:
+        return False
+    if not isinstance(mapping, dict) or set(mapping) != {index}:
+        raise protected()  # An alias or a pattern would make the reference ambiguous.
+    count = index_layout.ref_count(adapter, ref)
+    foreign = index_layout.ref_count(adapter, ref, must_not=[{"bool": {"filter": [
+        {"term": {"project_id": str(project_id)}}, {"term": {"document_id": str(document_id)}},
+        {"term": {"document_version_id": str(version_id)}}]}}])
+    if (not isinstance(count, dict) or not isinstance(foreign, dict) or foreign.get("count") != 0
+        or not isinstance(count.get("count"), int) or count["count"] < 0
+        or count.get("_shards", {}).get("failed") != 0 or foreign.get("_shards", {}).get("failed") != 0):
+        raise protected()
+    return count["count"] > 0
 
 
 def check_index_references(session, version, index_name):
@@ -161,4 +192,9 @@ def discover_indices(adapter, base_name):
     names = {row["index"] for row in payload}
     if any(not re.fullmatch(re.escape(base_name)+r"(?:-edit-[0-9a-f]{32})?", name) for name in names):
         raise protected()
-    return names
+    # CHG-604: the version's targets inside shared staging indexes, under the same naming rule.
+    from app.domain import index_layout
+    shared = index_layout.discover_shared_refs(adapter, base_name)
+    if any(not index_layout.ref_belongs_to(ref, base_name) for ref in shared):
+        raise protected()
+    return names | shared

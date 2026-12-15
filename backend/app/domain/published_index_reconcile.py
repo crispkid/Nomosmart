@@ -111,14 +111,15 @@ def write_version_from_stored_vectors(session: Session, adapter, *, project: Pro
 
 def _ensure_live_documents(session: Session, adapter, settings: Settings, document: Document,
                            version: DocumentVersion, manifest: ActiveVersionManifest) -> None:
-    from app.domain.review_publish import published_index_name
+    from app.domain.index_layout import published_index_for
 
     build = session.get(EmbeddingBuild, manifest.embedding_build_id) if manifest.embedding_build_id else None
     if build is None:
         logger.warning("published_index_reconcile_no_build", extra={"document_id": str(document.id)})
         return
     expected = session.query(Chunk).filter(Chunk.document_version_id == version.id, Chunk.status == "active").count()
-    index = published_index_name(settings.opensearch_index_prefix, build.embedding_profile_id)
+    # CHG-604: the index of the profile's current layout (the layout upgrade switches it).
+    index = published_index_for(session, settings.opensearch_index_prefix, build.embedding_profile_id)
     if version_document_count(adapter, settings, index, version.id) == expected:
         return
     project = session.get(Project, document.project_id)
