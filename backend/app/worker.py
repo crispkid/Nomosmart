@@ -83,6 +83,9 @@ SHORT_TASKS = (
     "app.worker.run_notification_event",
     "app.worker.recover_staging_retention",
     "app.worker.recover_embedding_rebuilds",
+    # CHG-592: both only start or adjust OpenSearch work (update-by-query runs inside OpenSearch).
+    "app.worker.upgrade_search_text_indices",
+    "app.worker.align_index_replicas",
 )
 LONG_TASKS = (
     "app.worker.run_directory_sync_v2",
