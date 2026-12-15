@@ -360,61 +360,6 @@ class IdentityUnlockGrant(UUIDPrimaryKeyMixin, Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
 
 
-class IdentityReauthFlow(UUIDPrimaryKeyMixin, Base):
-    __tablename__ = "identity_reauth_flows"
-    __table_args__ = (
-        UniqueConstraint("state_digest"),
-        UniqueConstraint("completion_token_digest"),
-        Index("ix_identity_reauth_flows_expires_at", "expires_at"),
-        Index("ix_identity_reauth_flows_user_session_scope", "user_id", "session_id", "scope"),
-    )
-
-    user_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
-    subject: Mapped[str] = mapped_column(String(255), nullable=False)
-    session_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    scope: Mapped[str] = mapped_column(String(100), nullable=False)
-    state_digest: Mapped[str] = mapped_column(String(64), nullable=False)
-    nonce_digest: Mapped[str] = mapped_column(String(64), nullable=False)
-    pkce_verifier_encrypted: Mapped[str] = mapped_column(Text, nullable=False)
-    issuer_url: Mapped[str] = mapped_column(String(500), nullable=False)
-    jwks_url: Mapped[str] = mapped_column(String(500), nullable=False)
-    client_id: Mapped[str] = mapped_column(String(255), nullable=False)
-    redirect_uri: Mapped[str] = mapped_column(String(1000), nullable=False)
-    return_path: Mapped[str] = mapped_column(String(1000), nullable=False)
-    completion_token_digest: Mapped[str | None] = mapped_column(String(64))
-    authenticated_subject: Mapped[str | None] = mapped_column(String(255))
-    authenticated_session_id: Mapped[str | None] = mapped_column(String(255))
-    authenticated_auth_time: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    authenticated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-
-
-class RevokedAuthToken(UUIDPrimaryKeyMixin, Base):
-    __tablename__ = "revoked_auth_tokens"
-    __table_args__ = (
-        UniqueConstraint("token_identity"),
-        Index("ix_revoked_auth_tokens_expires_at", "expires_at"),
-        Index("ix_revoked_auth_tokens_subject_session", "subject", "session_id"),
-    )
-
-    token_identity: Mapped[str] = mapped_column(String(64), nullable=False)
-    token_digest: Mapped[str] = mapped_column(String(64), nullable=False)
-    issuer: Mapped[str] = mapped_column(String(500), nullable=False)
-    subject: Mapped[str] = mapped_column(String(255), nullable=False)
-    audience: Mapped[str] = mapped_column(String(500), nullable=False)
-    token_id: Mapped[str | None] = mapped_column(String(255))
-    session_id: Mapped[str | None] = mapped_column(String(255))
-    issued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    revoked_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
-    revoked_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id"))
-    reason: Mapped[str] = mapped_column(String(64), nullable=False)
-    metadata_json: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-
-
 class SessionExpiredFormDraft(UUIDPrimaryKeyMixin, Base):
     __tablename__ = "session_expired_form_drafts"
     __table_args__ = (
@@ -685,6 +630,25 @@ class DocumentVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     source_snapshot_created_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     lock_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # CHG-591 FLAG591-001: a cancelled content update; queried directly instead of through chunk_strategy.
+    content_update_cancelled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, server_default=text("false"))
+    # CHG-591 ARTIF591-001: the large per-version payloads live in document_version_artifacts (see
+    # app/domain/document_version_artifacts.py); read them through full_strategy(), never chunk_strategy alone.
+    artifacts: Mapped["DocumentVersionArtifact | None"] = relationship(
+        back_populates="version", uselist=False, cascade="all, delete-orphan", passive_deletes=True)
+
+
+class DocumentVersionArtifact(Base):
+    """Large payloads of one document version (CHG-591 ARTIF591-001), split out of document_versions.chunk_strategy."""
+    __tablename__ = "document_version_artifacts"
+    document_version_id: Mapped[UUID] = mapped_column(
+        PGUUID(as_uuid=True), ForeignKey("document_versions.id", ondelete="CASCADE"), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
+    document_layout: Mapped[dict | None] = mapped_column(JSONB)
+    source_text: Mapped[str | None] = mapped_column(Text)
+    source_text_origin: Mapped[str | None] = mapped_column(String(64))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    version: Mapped[DocumentVersion] = relationship(back_populates="artifacts")
 
 
 class DocumentContentState(Base):
@@ -1258,6 +1222,8 @@ class ChatRecord(UUIDPrimaryKeyMixin, Base):
     question: Mapped[str] = mapped_column(Text, nullable=False)
     answer: Mapped[str | None] = mapped_column(Text)
     reference_docs: Mapped[list] = mapped_column(JSONB, nullable=False, default=list)
+    # CHG-591 REFCOUNT591-001: len(reference_docs), written with the record so reports need not scan the JSON.
+    reference_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default=text("0"))
     evaluation: Mapped[str] = mapped_column(String(32), nullable=False, default="not_evaluated")
     revision_suggestion: Mapped[str | None] = mapped_column(Text)
     llm_model_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"))
@@ -1591,3 +1557,8 @@ class OCRDocumentReceipt(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     content_removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     content_cleanup_run_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("project_archive_runs.id"))
+
+
+# CHG-591: register the flush hooks that move large version payloads to document_version_artifacts (ARTIF591-001)
+# and store each chat record's citation count (REFCOUNT591-001).
+from app.domain import document_version_artifacts as _document_version_artifacts  # noqa: E402,F401

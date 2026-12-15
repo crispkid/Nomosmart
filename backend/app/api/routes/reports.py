@@ -578,7 +578,7 @@ def _summary_metrics(session: Session, project_ids: set[UUID] | None, date_from:
     # CHG-524 QBATCH524-006: the full-range chat figures in one query.
     chat_count, citation_count, avg_latency = session.execute(_chat_filters(select(
         func.count(ChatRecord.id),
-        func.coalesce(func.sum(func.jsonb_array_length(ChatRecord.reference_docs)), 0),
+        func.coalesce(func.sum(ChatRecord.reference_count), 0),
         func.avg(ChatRecord.latency_ms),
     ), project_ids, date_from, date_to)).one()
     chat_count, citation_count = int(chat_count or 0), int(citation_count or 0)
@@ -685,7 +685,7 @@ def _count_new_documents(session: Session, project_ids: set[UUID] | None, date_f
 
 def _recent_chats(session: Session, project_ids: set[UUID] | None, date_from: datetime, date_to: datetime) -> tuple[int, int]:
     query = _chat_filters(
-        select(func.count(), func.count().filter(func.jsonb_array_length(ChatRecord.reference_docs) > 0)), project_ids, date_from, date_to)
+        select(func.count(), func.count().filter(ChatRecord.reference_count > 0)), project_ids, date_from, date_to)
     total, cited = session.execute(query).one()
     return int(total or 0), int(cited or 0)
 
@@ -1360,7 +1360,7 @@ def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_
             ).label("no_answer_count"),
             func.sum(
                 case(
-                    (func.jsonb_array_length(ChatRecord.reference_docs) > 0, 1),
+                    (ChatRecord.reference_count > 0, 1),
                     else_=0,
                 )
             ).label("cited_count"),
@@ -1410,7 +1410,7 @@ def _project_rankings(session: Session, project_ids: set[UUID] | None, date_from
         ChatRecord.project_id,
         {row["project_id"] for row in rows},
         *_date_conditions(ChatRecord.created_at, date_from, date_to),
-        value=func.coalesce(func.sum(func.jsonb_array_length(ChatRecord.reference_docs)), 0),
+        value=func.coalesce(func.sum(ChatRecord.reference_count), 0),
     )
     return [
         ReportProjectRankingItem(project_id=row["project_id"], project_name=row["project_name"], chat_count=row["qa_count"], validation_run_count=row["validation_runs"], citation_count=int(citations.get(row["project_id"], 0)))
@@ -1576,7 +1576,7 @@ def _rag_quality_rows(session: Session, project_ids: set[UUID] | None, date_from
             ).label("no_answer_count"),
             func.sum(
                 case(
-                    (func.jsonb_array_length(ChatRecord.reference_docs) > 0, 1),
+                    (ChatRecord.reference_count > 0, 1),
                     else_=0,
                 )
             ).label("cited_count"),

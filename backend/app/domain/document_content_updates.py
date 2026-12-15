@@ -13,6 +13,7 @@ from app.db.models import (ApprovalRequest, Chunk, ChunkTag, Document, DocumentC
     DocumentContentUpdate, DocumentVersion, DocumentVersionTag, OutboxEvent, PipelineRun,
     PipelineRunStep, Project, User)
 from app.domain.content_diff import equal_source_ranges, rebase_range, text_digest
+from app.domain.document_version_artifacts import full_strategy
 from app.domain.markdown_artifacts import resolve_markdown_artifact
 from app.domain.project_access import get_scoped_project
 from app.security.effective_permissions import user_grants
@@ -211,6 +212,9 @@ def cancel_failed_update(session, project, document, version, job, payload, acto
     if not own_success and version.id != job.source_version_id and not recovering:
         version.status = "review_cancelled"
         version.chunk_strategy = {"content_update_cancelled":True, "source_version_id":str(job.source_version_id)}
+        # CHG-591 FLAG591-001: the column is what queries read; the cancelled version keeps no large payloads either.
+        version.content_update_cancelled = True
+        version.artifacts = None
         session.execute(delete(DocumentContentState).where(DocumentContentState.document_version_id == version.id))
         target = session.get(DocumentVersion, job.source_version_id)
     else:
@@ -241,12 +245,13 @@ def _new_revision(session, project, document, source, actor):
     revision = (session.scalar(select(func.max(DocumentVersion.extraction_revision)).where(
         DocumentVersion.document_id == document.id, DocumentVersion.version_major == source.version_major)) or 0) + 1
     excluded = {"id","created_at","updated_at","version_major","extraction_revision","version_label","status",
-                "published_at","published_by","inactive_reason","lock_version","chunk_strategy","markdown_artifact_uri","extraction_artifact_uri"}
+                "published_at","published_by","inactive_reason","lock_version","chunk_strategy","markdown_artifact_uri","extraction_artifact_uri",
+                "content_update_cancelled"}
     fields = {column.key:getattr(source,column.key) for column in DocumentVersion.__table__.columns if column.key not in excluded}
     now = datetime.now(UTC)
     version = DocumentVersion(**fields, id=uuid4(), version_major=source.version_major, extraction_revision=revision,
         version_label=f"v{source.version_major}.{revision}", status="processing", lock_version=1, created_at=now, updated_at=now,
-        chunk_strategy={key:value for key,value in (source.chunk_strategy or {}).items() if key not in {"graph_preview","chunk_artifacts"}})
+        chunk_strategy={key:value for key,value in full_strategy(source).items() if key not in {"graph_preview","chunk_artifacts"}})
     version.source_version_id = source.id
     version.source_document_id = document.id
     version.source_snapshot_created_at = now
@@ -534,7 +539,7 @@ def _prepare_chunks(session, settings, project, document, version, job):
                                                           Chunk.status == "active").order_by(Chunk.chunk_index)))
     equal = equal_source_ranges(old,new)
     shadow = _copy_entity(version)
-    shadow.chunk_strategy = {**(version.chunk_strategy or {}),"page_ranges":[],
+    shadow.chunk_strategy = {**full_strategy(version),"page_ranges":[],
         "content_source":{"revision":job.target_revision,"canonical_sha256":job.target_sha256}}
     shadow.chunk_strategy.pop("embedding_input_contract", None)  # New explicit content operation gets a new contract.
     shadow.embedding_model_id = project.embedding_model_id or version.embedding_model_id

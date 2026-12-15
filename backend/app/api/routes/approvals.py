@@ -37,6 +37,7 @@ from app.api.schemas import (
 from app.domain.chat_citations import compact_citation_view, hydrate_citation_groups
 from app.domain.approval_access import allowed_decisions, approval_request_read_predicate, owner_fallback_reject, require_approval_read, unavailable_reviewer_ids
 from app.domain.document_layout import project_document_layout as _document_layout
+from app.domain.document_version_artifacts import full_strategy
 from app.domain import approval_insights as _insights
 from app.core.errors import AppError
 from app.api.document_responses import original_file_metadata, version_summary as _version_summary
@@ -1211,7 +1212,7 @@ def _uuid_values(values: list | None) -> set[UUID]:
 
 
 def _source_text(version: DocumentVersion, chunks: list[ApprovalChunkEvidence]) -> str | None:
-    strategy = version.chunk_strategy or {}
+    strategy = full_strategy(version)
     source_text = strategy.get("source_text")
     if isinstance(source_text, str) and source_text.strip():
         return source_text.strip()

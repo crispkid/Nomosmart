@@ -1094,7 +1094,8 @@ def _float(value: object, *, default: float) -> float:
 
 
 def _parse_document_payload(settings: Settings, version: DocumentVersion) -> dict[str, object]:
-    strategy = version.chunk_strategy or {}
+    from app.domain.document_version_artifacts import full_strategy
+    strategy = full_strategy(version)
     require_extractable_source(version.canonical_extension, http_response=is_http_data_strategy(strategy))
     extension = (version.canonical_extension or "").lower()
     if extension == ".pdf":

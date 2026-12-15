@@ -28,7 +28,7 @@ from app.core.contracts import AuditAction
 from app.core.errors import AppError
 from app.db.models import (
     AIModel, AuditLog, ChatFeedbackEvent, DataConnection, IdempotencyKey,
-    IdentityReauthFlow, PublicApiRequestLog, SessionExpiredFormDraft,
+    PublicApiRequestLog, SessionExpiredFormDraft,
 )
 from app.domain.public_api_controls import decrypt_feedback_metadata
 from app.services.audit import add_audit
@@ -42,7 +42,6 @@ _PUBLIC_SCOPES = ("public-chat:", "public-responses:", "public-feedback:")
 _FIELDS = {
     AIModel: ("id", "name", "api_key_encrypted"),
     DataConnection: ("id", "project_id", "name", "credential_encrypted"),
-    IdentityReauthFlow: ("id", "pkce_verifier_encrypted"),
     SessionExpiredFormDraft: ("id", "user_id", "return_path", "form_key", "payload_encrypted"),
     PublicApiRequestLog: (
         "id", "question_encrypted", "answer_encrypted", "citations_encrypted",
@@ -218,8 +217,6 @@ def _plan(session: Session, *, current: bytes, candidate: bytes, before: str, af
                     contexts = [f"ai-model:{row.id}", f"ai-model:{row.name}"]
                 elif model is DataConnection:
                     contexts = [f"data-source-connection:{row.id}", f"data-source:{row.project_id}:{row.name}"]
-                elif model is IdentityReauthFlow:
-                    contexts = [f"oidc-reauth:{row.id}"]
                 elif model is SessionExpiredFormDraft:
                     contexts = [f"session-draft:{row.user_id}:{row.return_path}:{row.form_key}"]
                 elif model is ChatFeedbackEvent:

@@ -582,7 +582,7 @@ def latest_versions(
     # One DISTINCT ON query per relation instead of two queries per document.
     versions = {version.document_id: version for version in session.scalars(
         select(DocumentVersion).where(DocumentVersion.document_id.in_([document.id for document in documents]),
-            DocumentVersion.chunk_strategy["content_update_cancelled"].astext.is_distinct_from("true"))
+            DocumentVersion.content_update_cancelled.is_(False))
         .options(defer(DocumentVersion.chunk_strategy))  # CHG-575 PERF575-007
         .distinct(DocumentVersion.document_id)
         .order_by(DocumentVersion.document_id, desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision)))}
@@ -600,5 +600,5 @@ def latest_versions(
 
 def _latest_document_version(session: Session, document_id: UUID) -> DocumentVersion | None:
     return session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document_id,
-        DocumentVersion.chunk_strategy["content_update_cancelled"].astext.is_distinct_from("true"))
+        DocumentVersion.content_update_cancelled.is_(False))
         .order_by(desc(DocumentVersion.version_major), desc(DocumentVersion.extraction_revision), desc(DocumentVersion.created_at)).limit(1))

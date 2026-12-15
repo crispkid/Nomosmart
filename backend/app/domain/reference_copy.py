@@ -14,6 +14,7 @@ from app.core.config import Settings
 from app.db.models import Chunk, Document, DocumentVersion, EmbeddingProfile, PipelineRun, PipelineRunStep, Project
 from app.domain.chunk_representations import chunking_config_from_snapshot
 from app.domain.document_layout import build_document_layout
+from app.domain.document_version_artifacts import full_strategy
 from app.domain.embedding_capacity import EmbeddingInputContract, chunking_error, resolve_input_contract
 from app.domain.embeddings import _active_embedding_model, resolve_index_retrieval_text
 from app.domain.markdown_artifacts import markdown_artifact_ref, normalize_source_mappings, resolve_markdown_artifact
@@ -110,11 +111,11 @@ def copy_chunks(session: Session, *, source: DocumentVersion, target: DocumentVe
             or target_document.project_id != target.project_id
             or target_project.id != target.project_id
             or profile.model_id != source.embedding_model_id
-            or (target.chunk_strategy or {}).get("source_text") != markdown):
+            or full_strategy(target).get("source_text") != markdown):
         _invalid()
     copied = []
     ids = {chunk.id: uuid5(target.id, str(chunk.id)) for chunk in chunks}
-    source_strategy = source.chunk_strategy or {}
+    source_strategy = full_strategy(source)
     source_snapshot = source_strategy.get("embedding_input_contract")
     if isinstance(source_snapshot, dict) and source_snapshot.get("model_name") != profile.model_version:
         _invalid()
@@ -212,7 +213,7 @@ def complete_copied_steps(session: Session, *, source: DocumentVersion, target: 
     """Only called after target chunks/tags persist; all refs are target-owned."""
     from app.domain.extraction_pipeline import AUTO_EXTRACTION_STEPS
 
-    strategy = target.chunk_strategy or {}
+    strategy = full_strategy(target)
     markdown = strategy["source_text"]
     payloads = {
         "upload_received": {"source_sha256": target.content_sha256},
