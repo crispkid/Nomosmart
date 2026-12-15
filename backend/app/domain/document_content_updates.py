@@ -182,7 +182,7 @@ def cancel_failed_update(session, project, document, version, job, payload, acto
         or payload.base_content_revision != revision or payload.base_canonical_sha256 != sha):
         raise AppError("content_edit_conflict", "Failed update is no longer recoverable", status_code=409)
     pending = list(session.scalars(select(Chunk).where(Chunk.document_version_id == version.id,
-        Chunk.status == "pending_content_update", Chunk.chunk_strategy["content_update_id"].astext == str(job.id))))
+        Chunk.status == "pending_content_update", Chunk.content_update_id == job.id)))
     for chunk in pending:
         if chunk.project_id != project.id or chunk.document_id != document.id:
             raise AppError("content_update_stale", "Pending chunk scope changed", status_code=409)
@@ -519,7 +519,7 @@ def _complete_step(session, job, name, payload):
 
 def _pending_chunks(session, job):
     rows = list(session.scalars(select(Chunk).where(Chunk.document_version_id == job.document_version_id,
-        Chunk.status == "pending_content_update",Chunk.chunk_strategy["content_update_id"].astext == str(job.id)).order_by(Chunk.chunk_index)))
+        Chunk.status == "pending_content_update",Chunk.content_update_id == job.id).order_by(Chunk.chunk_index)))
     expected = (job.checkpoint or {}).get("chunk_ids")
     if expected is not None and [str(row.id) for row in rows] != expected:
         raise AppError("content_update_stale","Prepared chunk identities changed",status_code=409)
@@ -639,8 +639,10 @@ def _prepare_chunks(session, settings, project, document, version, job):
                 and parent.document_id == document.id and parent.document_version_id == job.source_version_id
                 and mapped_ranges[parent.id] == (chunk.start_offset,chunk.end_offset) and parent.markdown_content == raw):
                 original = parent
-        chunk.chunk_strategy = {**(chunk.chunk_strategy or {}),"content_update_id":str(job.id),
-            "content_update_source_chunk_id":str(original.id) if original else None}
+        # CUID598-001: the update id lives in its own indexed column, not in the JSON.
+        chunk.content_update_id = job.id
+        chunk.chunk_strategy = {key:value for key,value in (chunk.chunk_strategy or {}).items() if key != "content_update_id"}
+        chunk.chunk_strategy["content_update_source_chunk_id"] = str(original.id) if original else None
         chunk.page_start,chunk.page_end = (original.page_start,original.page_end) if original else (None,None)
         chunk.source_mapping = [{"source":"corrected-canonical-markdown","source_anchor":anchors[0]["source_anchor"],
             "source_anchors":[a["source_anchor"] for a in anchors],"source_anchor_ranges":anchors,

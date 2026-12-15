@@ -541,7 +541,7 @@ def _profile_for_vectors(session: Session, model: AIModel, version: DocumentVers
     mapping_version = max(2, configured_mapping_version) if structure_aware else configured_mapping_version
     return ensure_embedding_profile(session, model_id=model.id, model_version=model_version, vector_dimension=dimension,
                                     distance_method=distance_method, mapping_version=mapping_version,
-                                    chunk_strategy=version.chunk_strategy or {})
+                                    chunk_strategy={})  # CHG-598 EMBPROF598-001
 
 
 def ensure_embedding_profile(session: Session, *, model_id, model_version: str, vector_dimension: int, distance_method: str,

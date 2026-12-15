@@ -110,6 +110,7 @@
     "deploy/helm/nomosmart/files/sql/V076__auth_session_revoke_reason.sql",
     "deploy/helm/nomosmart/files/sql/V077__upload_default_20mb.sql",
     "deploy/helm/nomosmart/files/sql/V078__document_version_artifacts.sql",
+    "deploy/helm/nomosmart/files/sql/V079__chunk_content_update_id.sql",
     "deploy/helm/nomosmart/templates/NOTES.txt",
     "deploy/helm/nomosmart/templates/_auth-keyring.tpl",
     "deploy/helm/nomosmart/templates/_bootstrap-init.tpl",
@@ -306,6 +307,7 @@
     "sql/migrations/V075__lookup_indexes.sql",
     "sql/migrations/V076__auth_session_revoke_reason.sql",
     "sql/migrations/V077__upload_default_20mb.sql",
-    "sql/migrations/V078__document_version_artifacts.sql"
+    "sql/migrations/V078__document_version_artifacts.sql",
+    "sql/migrations/V079__chunk_content_update_id.sql"
   ]
 }
