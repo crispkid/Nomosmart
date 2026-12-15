@@ -29,6 +29,8 @@ REFERENCE_FKS = {
     ("chunk_tags", "chunk_id", "chunks"),
     # CHG-454 F454-CHUNKDEL-01: references extracted from (or added to) a chunk are deleted with it.
     ("chunk_references", "chunk_id", "chunks"),
+    # CHG-599 (V080): derived JSON mentions kept by database triggers; deleted with the chunk.
+    ("chunk_id_mentions", "chunk_id", "chunks"),
     # V062 (0.3.0) multi-turn link: a later staging chat that followed a deleted chat is detached, not erased.
     ("chat_records", "previous_response_id", "chat_records"),
     ("embedding_build_vectors", "chunk_id", "chunks"),

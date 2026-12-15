@@ -847,6 +847,16 @@ class DocumentVersionStation(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
 
 
+class ChunkIdMention(Base):
+    """CHG-599 MENTION599-001 (V080): chunk `chunk_id` mentions `mentioned_chunk_id` somewhere in its JSON.
+
+    Written only by database triggers on chunks; the application reads it.
+    """
+    __tablename__ = "chunk_id_mentions"
+    mentioned_chunk_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    chunk_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True)
+
+
 class ChunkReference(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """CHG-442 REF442-001..005 (V064): a textual reference from a chunk to another document (not DocumentReference)."""
     __tablename__ = "chunk_references"
