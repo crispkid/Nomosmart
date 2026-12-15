@@ -6,8 +6,8 @@ flag update rewrote them and every condition on the JSON decompressed them. They
 
 Writers keep building the strategy dict as before: a `before_flush` hook moves these keys out of any new or changed
 `DocumentVersion.chunk_strategy` into the version's artifact row, so nothing writes them to the JSON any more.
-Readers that need them call `full_strategy(version)`, which overlays the artifact row on the JSON; versions written
-before V078 copied them, and older JSON copies (kept until a later release, Q591-1 A) still answer when no row exists.
+Readers that need them call `full_strategy(version)`, which adds the artifact row to the JSON. V082 (CHG-603
+STRIP603-001) removed the JSON copies made before V078, so these keys are read from the artifact row only (READ603-001).
 """
 from __future__ import annotations
 
@@ -22,8 +22,15 @@ ARTIFACT_KEYS = ("document_layout", "source_text", "source_text_origin")
 
 
 def full_strategy(version: DocumentVersion) -> dict:
-    """`chunk_strategy` with the artifact payloads; a payload in the artifact row wins over an older JSON copy."""
+    """`chunk_strategy` with the artifact payloads, which come from the artifact row (CHG-603 READ603-001).
+
+    A payload stored in the JSON is never read. One this session put into `chunk_strategy` and has not flushed yet
+    still counts until the flush hook moves it to the row; as before, a value in the row wins over it."""
     strategy = dict(version.chunk_strategy or {})
+    stored = _stored_strategy(version, strategy)
+    for key in ARTIFACT_KEYS:
+        if key in stored and stored[key] == strategy.get(key):
+            strategy.pop(key, None)
     row = version.artifacts
     if row is not None:
         for key in ARTIFACT_KEYS:
@@ -31,6 +38,17 @@ def full_strategy(version: DocumentVersion) -> dict:
             if value is not None:
                 strategy[key] = value
     return strategy
+
+
+def _stored_strategy(version: DocumentVersion, current: dict) -> dict:
+    """The `chunk_strategy` as last loaded from the database ({} for a version not stored yet)."""
+    state = inspect(version)
+    if state.transient or state.pending:
+        return {}
+    history = state.attrs.chunk_strategy.history
+    if not history.has_changes():
+        return current
+    return dict(history.deleted[0] or {}) if history.deleted else {}
 
 
 def _move_artifacts(session: Session, _context, _instances) -> None:
