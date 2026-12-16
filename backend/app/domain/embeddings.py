@@ -19,6 +19,7 @@ from app.integrations.provider_http import (ProviderRejectedError, ProviderUnava
 from app.core.errors import AppError, error_code
 from app.domain.model_credentials import MODEL_CREDENTIAL_ERRORS, resolve_model_credential
 from app.db.models import AIModel, Chunk, DocumentVersion, EmbeddingBuild, EmbeddingBuildVector, EmbeddingProfile, Project
+from app.db.session import release_connection
 from app.domain.model_usage import record_model_usage, record_query_embedding_usage, record_reconciliation_embedding_usage
 from app.domain.retrieval_text import embedding_content_hash, provisional_retrieval_hash
 from app.domain.tokenization import UnicodeTokenCounter
@@ -333,6 +334,7 @@ def embed_queries(
     created_at = datetime.now(UTC)
     response: dict[str, Any] | None = None
     vectors: list[list[float]] | None = None
+    release_connection(session)  # CHG-606 ASKDB606-001: no database connection while the provider answers
     try:
         response = _post_openai_embeddings(model, settings or get_settings(), texts)
         if not isinstance(response, dict):

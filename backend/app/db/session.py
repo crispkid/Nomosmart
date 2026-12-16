@@ -51,3 +51,12 @@ def get_db() -> Generator[Session, None, None]:
         raise
     finally:
         session.close()
+
+
+def release_connection(session: Session) -> None:
+    """CHG-606 ASKDB606-001: end SESSION's transaction so its pooled connection is returned before a model call.
+
+    Question paths call this right before waiting on a provider; loaded objects stay usable (the factory
+    does not expire on commit) and the next read takes a connection again for as long as it runs."""
+    if session.in_transaction():
+        session.commit()

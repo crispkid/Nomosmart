@@ -1,18 +1,129 @@
 """Conversation identity is global; reading a Project is not owning its chats.
 
-Read projections use metadata only. Mutations serialize with the same PostgreSQL
-transaction lock before any provider work and hold it until record commit.
+Read projections use metadata only. Mutations serialize on one conversation lock before any
+provider work (CHG-606 CONVLOCK606-001: a Redis lock, so a question no longer keeps a database
+transaction open while it waits for a model). A question holds the lock for its whole turn with
+`hold_conversation`; a short write takes it with `lock_conversation` until its transaction ends.
 """
+import logging
+import secrets
+import threading
+import time
 from collections import defaultdict
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
-from hashlib import sha256
 from uuid import UUID
 
-from sqlalchemy import select, text
-from sqlalchemy.orm import Session
+import redis
+from sqlalchemy import event, select
+from sqlalchemy.orm import Session, SessionTransaction
 
+from app.core.config import get_settings
 from app.core.errors import AppError
 from app.db.models import ChatRecord
+from app.integrations.redis_ha import shared_redis_client
+
+logger = logging.getLogger(__name__)
+
+# D606-05: a lock lives 60 seconds and its holder renews it every 20 seconds, so a holder that dies
+# blocks its conversation for at most a minute while a slow model call keeps it.
+LOCK_TTL_MS = 60_000
+RENEW_SECONDS = 20
+LOCK_PREFIX = "nomosmart:chat:conversation-lock:"
+_RENEW = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('pexpire', KEYS[1], ARGV[2]) else return 0 end"
+_RELEASE = "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) else return 0 end"
+_HELD: ContextVar[frozenset[UUID]] = ContextVar("nomosmart_held_conversations", default=frozenset())
+_SESSION_LOCKS = "nomosmart.conversation_locks"
+
+
+class ConversationLock:
+    """One conversation's lock, owned by a random token; only the owner renews or releases it."""
+
+    def __init__(self, conversation_id: UUID):
+        self.key = LOCK_PREFIX + str(conversation_id)
+        self.token = secrets.token_hex(16)
+        self._released = False
+
+    @staticmethod
+    def _client():
+        return shared_redis_client(get_settings(), decode_responses=True)
+
+    def acquire(self) -> None:
+        try:
+            acquired = self._client().set(self.key, self.token, nx=True, px=LOCK_TTL_MS)
+        except redis.RedisError as exc:
+            raise AppError("conversation_lock_unavailable", "Conversation locking is unavailable; retry later", status_code=503) from exc
+        if not acquired:
+            # Do not wait on an in-flight model request; a retryable conflict cannot call a provider or write a turn.
+            raise AppError("conversation_busy", "Conversation is processing another request; retry later", status_code=409)
+        _RENEWER.add(self)
+
+    def renew(self) -> bool:
+        return bool(self._client().eval(_RENEW, 1, self.key, self.token, LOCK_TTL_MS))
+
+    def release(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        _RENEWER.discard(self)
+        try:
+            self._client().eval(_RELEASE, 1, self.key, self.token)
+        except redis.RedisError:
+            logger.warning("conversation lock release failed; it expires within %s ms", LOCK_TTL_MS)
+
+
+class _Renewer:
+    """One background thread renews every held lock (not one thread per question)."""
+
+    def __init__(self) -> None:
+        self._locks: set[ConversationLock] = set()
+        self._mutex = threading.Lock()
+        self._thread: threading.Thread | None = None
+
+    def add(self, lock: ConversationLock) -> None:
+        with self._mutex:
+            self._locks.add(lock)
+            if self._thread is None or not self._thread.is_alive():
+                self._thread = threading.Thread(target=self._run, name="conversation-lock-renewer", daemon=True)
+                self._thread.start()
+
+    def discard(self, lock: ConversationLock) -> None:
+        with self._mutex:
+            self._locks.discard(lock)
+
+    def _run(self) -> None:
+        while True:
+            time.sleep(RENEW_SECONDS)
+            with self._mutex:
+                locks = list(self._locks)
+            for lock in locks:
+                try:
+                    if not lock.renew():
+                        logger.warning("conversation lock expired before its holder finished")
+                        self.discard(lock)
+                except redis.RedisError:
+                    logger.warning("conversation lock renewal failed; retrying in %s seconds", RENEW_SECONDS)
+
+
+_RENEWER = _Renewer()
+
+
+@contextmanager
+def hold_conversation(conversation_id: UUID) -> Iterator[None]:
+    """Hold CONVERSATION_ID's lock for a whole question, across the commits that return its connection."""
+    if conversation_id in _HELD.get():
+        yield
+        return
+    lock = ConversationLock(conversation_id)
+    lock.acquire()
+    marker = _HELD.set(_HELD.get() | {conversation_id})
+    try:
+        yield
+    finally:
+        _HELD.reset(marker)
+        lock.release()
 
 
 @dataclass(frozen=True)
@@ -69,11 +180,30 @@ def conversation_identities(session: Session, ids: list[UUID]) -> dict[UUID, Con
 
 
 def lock_conversation(session: Session, conversation_id: UUID) -> None:
-    # Do not block a worker waiting on an in-flight LLM request. A retryable
-    # conflict is bounded and cannot call a provider or write a competing turn.
-    key = int.from_bytes(sha256(b"nomosmart.chat:" + conversation_id.bytes).digest()[:8], "big", signed=True)
-    if not session.scalar(text("SELECT pg_try_advisory_xact_lock(:key)"), {"key": key}):
-        raise AppError("conversation_busy", "Conversation is processing another request; retry later", status_code=409)
+    """Lock CONVERSATION_ID until SESSION's transaction ends, unless this question already holds it."""
+    if conversation_id in _HELD.get():
+        return
+    lock = ConversationLock(conversation_id)
+    if any(held.key == lock.key for held in session.info.get(_SESSION_LOCKS, [])):
+        return  # this transaction already holds it (re-entrant, as the transaction lock it replaces was)
+    lock.acquire()
+    try:
+        session.connection()  # the transaction whose end releases the lock begins now
+    except Exception:
+        lock.release()
+        raise
+    locks = session.info.setdefault(_SESSION_LOCKS, [])
+    locks.append(lock)
+    if len(locks) == 1 and not session.info.get(_SESSION_LOCKS + ".listening"):
+        session.info[_SESSION_LOCKS + ".listening"] = True
+        event.listen(session, "after_transaction_end", _release_session_locks)
+
+
+def _release_session_locks(session: Session, transaction: SessionTransaction) -> None:
+    if transaction.parent is not None:  # a savepoint, not the transaction the lock belongs to
+        return
+    for lock in session.info.pop(_SESSION_LOCKS, []):
+        lock.release()
 
 
 def validate_visible_identity(identity: ConversationIdentity, *, project_id: UUID, scope_mode: str,

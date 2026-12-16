@@ -14,7 +14,7 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project
-from app.domain.chat_conversations import conversation_identities, lock_conversation, require_conversation_identity, validate_visible_identity
+from app.domain.chat_conversations import conversation_identities, hold_conversation, lock_conversation, require_conversation_identity, validate_visible_identity
 from app.api.schemas import (
     NotificationCountResponse,
     NotificationPage,
@@ -285,8 +285,16 @@ def run_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, cont
     The former `POST /projects/{project_id}/chat/query` route was removed (ORESP434-008);
     `api/routes/responses.py` is the only caller.
     """
-    project = _get_scoped_project(session, project_id, context)
+    _get_scoped_project(session, project_id, context)  # project access is decided before the conversation lock
     conversation_id = payload.conversation_id or uuid4()
+    # CHG-606 CONVLOCK606-001: the whole question holds the conversation lock, across the commits that return its connection.
+    with hold_conversation(conversation_id):
+        return _answer_chat_test_query(project_id, payload, context, session, conversation_id)
+
+
+def _answer_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, context: IdentityContext, session: Session,
+                            conversation_id: UUID) -> ProjectChatQueryResponse:
+    project = _get_scoped_project(session, project_id, context)
     if payload.scope_mode == "document_staging" and len(set(payload.document_version_ids or [])) != 1:
         raise AppError("document_version_scope_required", "Document chat requires exactly one document version", status_code=422)
     # Identity denial precedes even retrieval readiness resolution. An unavailable

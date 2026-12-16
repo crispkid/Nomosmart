@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from time import perf_counter
 from uuid import UUID, uuid4
@@ -14,7 +15,8 @@ from app.core.errors import AppError
 from app.db.models import AIModel, ChatRecord, Project, ValidationRun, ValidationRunItem
 from app.domain.ai_provider import evaluate_rag_answer, generate_rag_answer
 from app.domain.chat_citations import citation_persistence_payload, validate_citation_markers
-from app.domain.chat_conversations import require_conversation_identity
+from app.domain.chat_conversations import hold_conversation, require_conversation_identity
+from app.db.session import release_connection
 from app.domain.conversation_history import ConversationContext, bound_history, chat_test_turns, rewrite_question
 from app.domain.validation_scenarios import execution_order
 from app.core.config import get_settings
@@ -138,6 +140,13 @@ def _previous_turn(session: Session, item: ValidationRunItem) -> ValidationRunIt
 
 
 def _execute_item(session: Session, run: ValidationRun, project: Project, item: ValidationRunItem, *, previous: ValidationRunItem | None = None) -> None:
+    # CHG-606 CONVLOCK606-001: the item holds its conversation's lock from the identity check to its commit.
+    with ExitStack() as held:
+        _execute_held_item(session, run, project, item, previous=previous, held=held)
+
+
+def _execute_held_item(session: Session, run: ValidationRun, project: Project, item: ValidationRunItem, *,
+                       previous: ValidationRunItem | None, held: ExitStack) -> None:
     item.status = "running"
     item.error_message = None
     item.error_code = None
@@ -160,10 +169,12 @@ def _execute_item(session: Session, run: ValidationRun, project: Project, item: 
         if previous_record is not None:
             # MTVAL436-003: later turns continue the scenario conversation from the earlier answer.
             conversation_id = previous_record.conversation_id
+            held.enter_context(hold_conversation(conversation_id))
             require_conversation_identity(session, project_id=project.id, conversation_id=conversation_id,
                 user_id=run.created_by, scope_mode=chat_scope_mode, requested_ids=selected_ids)
         else:
             conversation_id = uuid4()
+            held.enter_context(hold_conversation(conversation_id))
             require_conversation_identity(session, project_id=project.id, conversation_id=conversation_id,
                 user_id=run.created_by, scope_mode=chat_scope_mode, requested_ids=selected_ids, unused_only=True)
         turn = ConversationContext(previous_id=previous_record.id if previous_record else None, search_question=item.question)
@@ -184,6 +195,7 @@ def _execute_item(session: Session, run: ValidationRun, project: Project, item: 
         chat_model = _manifest_model(session, run, "chat_model_id", "Chat") if citations else None
         chat_prompt = _manifest_prompt(run, "chat_prompt") if chat_model is not None else None
         provider_started = perf_counter()
+        release_connection(session)  # CHG-606 ASKDB606-001: no database connection while the provider answers
         provider_result = generate_rag_answer(question=item.question, citations=citations, model=chat_model, system_prompt=chat_prompt, history=turn.history)
         validate_citation_markers(provider_result.answer, len(citations))
         session.refresh(run)
@@ -327,6 +339,7 @@ def _score_answer(session: Session, run: ValidationRun, item: ValidationRunItem,
     started = perf_counter()
     try:
         judge_prompt = _manifest_prompt(run, "judge_prompt")
+        release_connection(session)  # CHG-606 ASKDB606-001: the judge call waits without a connection
         judged = evaluate_rag_answer(question=item.question, answer=answer, expected_answer=item.expected_answer, expected_keywords=item.expected_keywords, citations=citations, model=judge_model, system_prompt=judge_prompt, history=history)
         _record_validation_usage(
             session,

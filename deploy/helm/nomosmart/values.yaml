@@ -228,6 +228,9 @@ backend:
     # Tagging Model calls one document's auto-tag step sends at once (1-16). Calls at once across the
     # deployment = worker replicas x worker.concurrency x this value; keep it within the provider's rate limit.
     NOMOSMART_TAGGING_MAX_CONCURRENCY: "1"
+    # Threads per backend Pod for requests; a question waits for its model on one (1-1000).
+    # Questions answered at once across the deployment are about backend replicas x this value.
+    NOMOSMART_API_THREADS: "40"
     # Retries after HTTP 429/503/529 for Tagging, Embedding build and OCR calls; 0 = never.
     # A model's own retry settings take precedence. A 503/529 resend may be billed twice.
     NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS: "0"
