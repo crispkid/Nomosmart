@@ -29,7 +29,7 @@ from app.db.models import AIModel, ChatRecord
 from app.db.session import get_db, get_session_factory
 from app.domain.ai_provider import stream_rag_answer
 from app.domain.chat_citations import CitationStreamCompactor, citation_persistence_payload, compact_citation_view, validate_citation_markers
-from app.domain.chat_conversations import require_conversation_identity
+from app.domain.chat_conversations import hold_conversation, require_conversation_identity
 from app.domain.conversation_history import ConversationContext, chat_test_context, chat_test_mode
 from app.domain.model_usage import record_model_usage
 from app.domain.retrieval_tuning import resolve_retrieval_tuning
@@ -131,9 +131,17 @@ def _internal_extra(conversation_id: UUID, title: str, manifest_ids, prompt_vers
 def _stream_chat_test(request: Request, parsed: CreateRequest, payload: ProjectChatQueryPayload, context: IdentityContext, session: Session) -> StreamingResponse:
     """Same checks as `run_chat_test_query`, answering with the streaming provider path."""
 
+    get_scoped_project(session, parsed.project_id, context)  # project access is decided before the conversation lock
+    conversation_id = payload.conversation_id or uuid4()
+    # CHG-606 CONVLOCK606-001: the lock covers the checks and retrieval up to the stream; the record write re-locks.
+    with hold_conversation(conversation_id):
+        return _prepare_chat_test_stream(request, parsed, payload, context, session, conversation_id)
+
+
+def _prepare_chat_test_stream(request: Request, parsed: CreateRequest, payload: ProjectChatQueryPayload, context: IdentityContext,
+                              session: Session, conversation_id: UUID) -> StreamingResponse:
     settings = request.app.state.settings
     project = get_scoped_project(session, parsed.project_id, context)
-    conversation_id = payload.conversation_id or uuid4()
     if payload.scope_mode == "document_staging" and len(set(payload.document_version_ids or [])) != 1:
         raise AppError("document_version_scope_required", "Document chat requires exactly one document version", status_code=422)
     require_conversation_identity(session, project_id=project.id, conversation_id=conversation_id,

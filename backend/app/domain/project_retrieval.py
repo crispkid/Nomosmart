@@ -15,6 +15,7 @@ import urllib.error
 from app.api.schemas import ProjectChatCitation
 from app.core.errors import AppError, error_code
 from app.db.models import AIModel, ActiveVersionManifest, Chunk, ChunkReference, Document, DocumentVersion, EmbeddingProfile, Project
+from app.db.session import release_connection
 from app.domain.ai_provider import generate_rag_answer
 from app.domain.chat_citations import attach_document_titles, chunk_display_markdown
 from app.domain.chat_retrieval import fuse_ranked_hits, is_markdown_heading_only, is_structural_only
@@ -107,6 +108,7 @@ def _select_chat_model(session: Session, project: Project) -> AIModel:
 def _generate_citation_bound_answer(session: Session, question: str, citations: list[ProjectChatCitation], model: AIModel | None, history: list[tuple[str, str]] | None = None, *, project_id: UUID | None = None):
     # CHG-510 PRMT510-003: the project's own Chat prompt layer applies to its answers.
     system_prompt = resolve_system_prompt(session, model=model, model_type="Chat", project_id=project_id) if model is not None else None
+    release_connection(session)  # CHG-606 ASKDB606-001: no database connection while the provider answers
     return generate_rag_answer(question=question, citations=citations, model=model, system_prompt=system_prompt, history=history)
 
 
@@ -228,6 +230,7 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
                     full = True
                     break
     if pool:
+        release_connection(session)  # CHG-606 ASKDB606-001: the rerank call waits without a connection
         chosen = rerank_select(tuning, question, pool, lambda item: _rerank_text(item[1]), step="main")
         if chosen is None:  # RERANK486-005: rerank failed; keep the RRF order of the pool
             chosen = pool[:top_k]
@@ -237,6 +240,7 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
         tuning.record_step("main", candidates=len(citations), selected=len(citations))
     if scope == "published" and qa is not None:
         if qa["reference_routing_enabled"]:
+            release_connection(session)  # CHG-606 ASKDB606-001: wait for the classification without a connection
             with tuning.stage("classification"):  # the wait for the classification started before the search
                 decision = classification.result() if classification is not None else None
             if decision is not None:
@@ -408,6 +412,7 @@ def _search_sub_questions(session: Session, project_id: UUID, profile_versions: 
                         pool.append((hit, chunk, index_name))
                         if len(pool) >= limit and not tuning.reranking:
                             break
+            release_connection(session)  # CHG-606 ASKDB606-001
             chosen = rerank_select(tuning, sub_question, pool, lambda item: _rerank_text(item[1]), step=f"subquestion_{number}")
             if chosen is None:
                 chosen = pool[:limit]
@@ -614,6 +619,8 @@ def _expand_along_references(session: Session, project_id: UUID, versions: list[
         for hit, chunk in _select_prompt_chunks(hits, chunks_by_id=chunks_by_id, chunks_by_position=chunks_by_position,
                                                 project_id=project_id, scoped_version_ids={version.id}, limit=1):
             pool.append((hit, chunk, index_name))
+    if reranking:
+        release_connection(session)  # CHG-606 ASKDB606-001
     chosen = rerank_select(tuning, question, pool, lambda item: _rerank_text(item[1]), limit=limit, step="expansion") if reranking else None
     if chosen is None:
         chosen = pool[:limit]

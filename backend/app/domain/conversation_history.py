@@ -19,6 +19,7 @@ from app.core.config import Settings
 from app.core.encryption import EnvelopeCipher
 from app.core.errors import AppError
 from app.db.models import AIModel, ChatRecord, PublicApiRequestLog
+from app.db.session import release_connection
 from app.domain.ai_provider import rewrite_follow_up_question
 from app.domain.model_usage import record_query_rewrite_usage
 
@@ -125,6 +126,7 @@ def rewrite_question(session: Session, settings: Settings, context: Conversation
         context.rewrite_status = "failed"
         return
     started = perf_counter()
+    release_connection(session)  # CHG-606 ASKDB606-001: no database connection while the provider answers
     try:
         rewritten, usage = rewrite_follow_up_question(model, context.history, question, settings)
     except AppError as exc:

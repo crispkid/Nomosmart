@@ -159,7 +159,8 @@ behavior unchanged from earlier versions. Set them in `deploy/docker/nomosmart.e
 | Setting | Default | Recommended production value |
 | --- | --- | --- |
 | `NOMOSMART_DB_POOL_SIZE` / `NOMOSMART_DB_MAX_OVERFLOW` | 10 / 20 | Keep unless PostgreSQL `max_connections` requires less |
-| `NOMOSMART_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | 0 (no limit) | `3900000` (65 min). Must exceed the longest upload and Chat Model timeout, because a chat turn holds its transaction-scoped conversation lock across the provider call |
+| `NOMOSMART_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS` | 0 (no limit) | `3900000` (65 min). Must exceed the longest upload. Questions return their database connection before every model call, so the Chat Model timeout no longer counts |
+| `NOMOSMART_API_THREADS` | 40 | Threads one backend process runs requests on (1–1000). A question waits for its model on one thread, so questions answered at once are about backend processes × this value (Compose: `BACKEND_WORKERS` per container; Helm: one process per Pod). See [Question capacity](#question-capacity) |
 | `NOMOSMART_DB_STATEMENT_TIMEOUT_MS` | 0 (no limit) | `0`; report exports and graph reconciliation can run long single statements |
 | `NOMOSMART_CELERY_SHORT_TASK_SOFT_TIME_LIMIT_SECONDS` | 300 | 300 for heartbeat, scheduling, outbox dispatch, notification and recovery tasks (hard limit +30 s) |
 | `NOMOSMART_CELERY_LONG_TASK_SOFT_TIME_LIMIT_SECONDS` | 0 (no limit) | Set only after measuring the longest OCR, directory sync, validation and graph sync runs |
@@ -171,6 +172,24 @@ behavior unchanged from earlier versions. Set them in `deploy/docker/nomosmart.e
 | `FRONTEND_MEM_LIMIT` / `BACKEND_MEM_LIMIT` / `WORKER_MEM_LIMIT` / `BEAT_MEM_LIMIT` (Compose) | 320m / 1792m / 2240m / 320m | `BACKEND_MEM_LIMIT` covers every `BACKEND_WORKERS` process; raise it with more workers. `WORKER_MEM_LIMIT` (Helm `worker.resources`, 2240Mi) covers two documents processed at once, each up to a 45 MB PDF through OCR or about 290,000 tokens of text (about 2 MiB of English, the default `NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS`); raise it with `CELERY_WORKER_CONCURRENCY` or a higher text limit |
 | `NOMOSMART_PROVIDER_RETRY_MAX_ATTEMPTS` / `NOMOSMART_PROVIDER_RETRY_MAX_WAIT_SECONDS` | 0 / 30 | Retries after HTTP 429, 503 or 529 for Tagging (processing, content updates and the auto-tag buttons), Embedding builds and OCR (OCR also only while its document deadline allows the wait). Each wait follows `Retry-After` when the provider sends it (giving up at once when it asks for longer than the maximum), otherwise 1, 2, 4… seconds with jitter. A Tagging, OCR or Embedding model's own retry settings take precedence. Chat, streaming answers, Judge, reranking and query embeddings never retry. A 503 or 529 can mean the provider already handled the request, so a resend may be billed twice; OCR usage records how many such resends happened (`unconfirmed_retries`). If you set `NOMOSMART_CELERY_LONG_TASK_SOFT_TIME_LIMIT_SECONDS`, keep it above retries × maximum wait |
 | `NOMOSMART_TAGGING_MAX_CONCURRENCY` | 1 | Tagging Model calls one document's auto-tag step sends at once (1–16). Calls at once across the deployment are worker replicas × `CELERY_WORKER_CONCURRENCY` (Helm `worker.concurrency`, default 2) × this value; for example 1 replica, 2 documents and 4 give up to 8. Raise it only within the Tagging Model provider's rate limit; a single-GPU local model may not get faster |
+
+### Question capacity
+
+A question uses a database connection only while it reads its scope and history and while it writes its record;
+it returns the connection before each model call (follow-up rewrite, query embedding, classification, reranking,
+answer). Two figures bound how many people can ask at once:
+
+- **Threads**: questions answered at once ≈ backend processes × `NOMOSMART_API_THREADS`. For example 1,500
+  people asking at once need about 38 processes at the default 40, or 8 at 200. More threads need more memory
+  per process; raise `BACKEND_MEM_LIMIT` or the Pod resources with them, and keep the Chat Model provider's
+  own concurrency limit in mind.
+- **Database connections**: backend processes × (`NOMOSMART_DB_POOL_SIZE` + `NOMOSMART_DB_MAX_OVERFLOW`) plus
+  the Worker and Beat must stay below PostgreSQL `max_connections` (100 by default). A connection pooler and
+  PostgreSQL tuning for large deployments are planned separately.
+
+A conversation answers one question at a time: a second request for the same conversation while one is in
+progress returns `409 conversation_busy`. The conversation lock lives in Redis; if Redis cannot be reached, a
+question returns `503 conversation_lock_unavailable` without calling a model.
 
 The Worker writes its liveness file `nomosmart-worker-heartbeat` in a directory of its own, `/run/nomosmart-worker`
 by default, and the Worker probes read it there. Compose mounts a 1 MiB tmpfs for it on the Worker; to use another

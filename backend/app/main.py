@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
+from anyio.to_thread import current_default_thread_limiter
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
@@ -12,10 +16,17 @@ from app.core.logging import configure_logging
 from app.core.middleware import RequestIdMiddleware
 
 
+@asynccontextmanager
+async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
+    # CHG-606 APITHREADS606-001: synchronous routes and `run_blocking` share this process-wide thread limit.
+    current_default_thread_limiter().total_tokens = application.state.settings.api_threads
+    yield
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     effective_settings = settings or get_settings()
     configure_logging(effective_settings.log_level, effective_settings.log_format)
-    application = FastAPI(title="NomoSmart API", version="0.6.4")
+    application = FastAPI(title="NomoSmart API", version="0.6.4", lifespan=_lifespan)
     application.state.settings = effective_settings
     application.add_middleware(RequestIdMiddleware)
     application.add_middleware(

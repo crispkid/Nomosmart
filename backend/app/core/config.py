@@ -142,9 +142,12 @@ class Settings(MigrationProbeSettings):
     db_pool_size: int = Field(default=10, ge=1, le=200, validation_alias="NOMOSMART_DB_POOL_SIZE")
     db_max_overflow: int = Field(default=20, ge=0, le=400, validation_alias="NOMOSMART_DB_MAX_OVERFLOW")
     db_pool_timeout_seconds: int = Field(default=30, ge=1, le=600, validation_alias="NOMOSMART_DB_POOL_TIMEOUT_SECONDS")
-    # 0 keeps the PostgreSQL server default (no limit). Chat turns intentionally
-    # hold a transaction-scoped advisory lock across the provider call, so an
-    # idle-in-transaction limit must exceed the longest provider timeout.
+    # CHG-606 APITHREADS606-001: threads one backend process runs synchronous requests and `run_blocking` work on
+    # (the framework default is 40). A question waits for its model on one of them.
+    api_threads: int = Field(default=40, ge=1, le=1000, validation_alias="NOMOSMART_API_THREADS")
+    # 0 keeps the PostgreSQL server default (no limit). Since CHG-606 a question returns its connection
+    # before every model call, so an idle-in-transaction limit (for example 60000) no longer has to
+    # exceed the provider timeout.
     db_statement_timeout_ms: int = Field(default=0, ge=0, le=86400000, validation_alias="NOMOSMART_DB_STATEMENT_TIMEOUT_MS")
     db_idle_in_transaction_timeout_ms: int = Field(default=0, ge=0, le=86400000, validation_alias="NOMOSMART_DB_IDLE_IN_TRANSACTION_TIMEOUT_MS")
     redis_url: SecretStr = SecretStr("redis://127.0.0.1:6379/0")
