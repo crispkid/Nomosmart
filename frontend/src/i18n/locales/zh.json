@@ -3244,5 +3244,12 @@
   "reportUnknownAlertType": "其他告警",
   "documentSourceService": "資料服務",
   "documentSourceOther": "其他來源",
-  "labelColon": "："
+  "labelColon": "：",
+  "graphLayerPathLabel": "圖譜層級路徑",
+  "graphLayerDocumentCount": "文件數",
+  "graphLayerDateRange": "發布期間",
+  "graphLayerHintMore": "放大看更多",
+  "graphLayerPublishedAt": "發布日期",
+  "graphLayerEnterHint": "在群組或文件上放大或點擊即可進入；縮到最小回到上一層",
+  "graphLayerLoading": "正在讀取這一層…"
 }

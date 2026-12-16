@@ -41,6 +41,9 @@ REFERENCE_FKS = {
     ("chat_feedback_events", "chat_record_id", "chat_records"),
     ("chunk_tags", "tag_id", "tags"),
     ("document_version_tags", "tag_id", "tags"),
+    # CHG-607 (V084): published-graph tag copies; a candidate chunk's deletion never deletes a tag row.
+    ("graph_document_tags", "tag_id", "tags"),
+    ("graph_project_tag_usage", "tag_id", "tags"),
 }
 
 

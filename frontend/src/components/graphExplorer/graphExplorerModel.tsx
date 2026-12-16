@@ -22,7 +22,13 @@ export type GraphExplorerNode = {
   chunkIndex?: number;
   chunkMarkdownContent?: string | null;
   contentType?: GraphExplorerContentType;
+  /** CHG-607: a placeholder for the level below this node's parent; selecting it enters the parent. */
+  enterParentId?: string;
+  /** CHG-607: zooming in on this node (or clicking it) opens its own layer. */
+  enterable?: boolean;
   focusParentId?: string;
+  /** CHG-607: a faint placeholder shown from this zoom on (it never becomes a full node). */
+  ghostFromZoom?: number;
   groupCount?: number;
   hideWhenParentSelectedId?: string;
   hintUntilZoom?: number;
@@ -97,6 +103,7 @@ export function nodeVisibilityAtZoom(node: GraphExplorerNode, zoom: number, sele
   if (selectedNodeId && node.hideWhenParentSelectedId === selectedNodeId) return { hint: false, visible: false };
   const selectedFocus = Boolean(selectedNodeId && node.focusParentId === selectedNodeId);
   if (selectedFocus || node.id === selectedNodeId) return { hint: false, visible: true };
+  if (node.ghostFromZoom !== undefined) return zoom >= node.ghostFromZoom ? { hint: true, visible: true } : { hint: false, visible: false };
   if (node.revealAtZoom && zoom < node.revealAtZoom) {
     const showHint = Boolean(node.hintUntilZoom && zoom < node.hintUntilZoom);
     return { hint: showHint, visible: showHint };

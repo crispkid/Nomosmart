@@ -762,7 +762,10 @@ class EmbeddingBuildVector(UUIDPrimaryKeyMixin, Base):
 
 class ActiveVersionManifest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __tablename__ = "active_version_manifests"
-    __table_args__ = (UniqueConstraint("document_id"), Index("ix_active_version_manifests_project", "project_id"))  # CHG-602 V081
+    __table_args__ = (UniqueConstraint("document_id"), Index("ix_active_version_manifests_project", "project_id"),  # CHG-602 V081
+                      # CHG-607 GRAPHDATA607-001 (V084): layer order of the visible documents of a project.
+                      Index("ix_active_version_manifests_graph_order", "project_id", "published_at", "document_id",
+                            postgresql_where=text("index_ready AND graph_visible")))
     project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id"), nullable=False)
     document_version_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("document_versions.id"), nullable=False)
@@ -771,6 +774,43 @@ class ActiveVersionManifest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     publication_generation: Mapped[int] = mapped_column(BigInteger, nullable=False)
     index_ready: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     lock_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # CHG-607 GRAPHDATA607-001 (V084): graph state of the live version, kept by app.domain.graph_layers.
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    graph_visible: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    graph_chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    graph_edge_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+
+
+class GraphDocumentTag(Base):
+    """CHG-607 (V084): distinct tags of a visible document's live version."""
+    __tablename__ = "graph_document_tags"
+    document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+
+
+class GraphProjectTagUsage(Base):
+    """CHG-607 (V084): visible documents of a project that use a tag; the Tag total counts these rows."""
+    __tablename__ = "graph_project_tag_usage"
+    __table_args__ = (CheckConstraint("document_count > 0", name="document_count"),)
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), primary_key=True)
+    tag_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("tags.id", ondelete="CASCADE"), primary_key=True)
+    document_count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class GraphDocumentRelation(Base):
+    """CHG-607 (V084): the document-to-document REFERENCES / SUPERSEDES edges of the formal graph."""
+    __tablename__ = "graph_document_relations"
+    __table_args__ = (CheckConstraint("relation IN ('references', 'supersedes')", name="relation"),
+                      CheckConstraint("reference_count > 0", name="reference_count"),
+                      Index("ix_graph_document_relations_project", "project_id"),
+                      Index("ix_graph_document_relations_target", "target_document_id"))
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id", ondelete="CASCADE"), nullable=False)
+    source_document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
+    target_document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id", ondelete="CASCADE"), primary_key=True)
+    relation: Mapped[str] = mapped_column(String(32), primary_key=True)
+    reference_count: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_version_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
 
 
 class IdempotencyKey(UUIDPrimaryKeyMixin, Base):

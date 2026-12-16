@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.core.errors import AppError, error_code
-from app.db.models import Chunk, Document, DocumentVersion, GraphSyncJob, OutboxEvent, Project, ProjectOwner
+from app.db.models import ActiveVersionManifest, Chunk, Document, DocumentVersion, GraphSyncJob, OutboxEvent, Project, ProjectOwner
 from app.domain.notifications import emit_notification_event, resolve_business_notifications
 from app.services.audit import add_audit
 from app.domain.graph_reconciliation import locked_projection, synchronize_graph
@@ -154,6 +154,15 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
         if not binding:
             raise AppError("graph_work_binding_required", _SAFE_FAILURE_MESSAGE, status_code=409)
         result = synchronize_graph(session, settings, job.project_id, document.id, version.id, expected_binding=binding)
+        # CHG-607 REFSYNC607-001: when this is the live version (a switch or a retry), its document's reference
+        # edges and graph state follow it.
+        live = session.scalar(select(ActiveVersionManifest.document_version_id).where(ActiveVersionManifest.document_id == document.id))
+        if live == version.id:
+            from app.domain.graph_layers import refresh_document_state, refresh_document_tags
+            from app.domain.graph_references import sync_reference_edges
+            refresh_document_state(session, [document.id])
+            sync_reference_edges(session, settings, job.project_id, [document.id])
+            refresh_document_tags(session, [document.id])
     except Exception as exc:
         # Preserve the committed claim but discard any aborted source/read
         # transaction before recording durable failure evidence.

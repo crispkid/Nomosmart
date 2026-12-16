@@ -6687,6 +6687,13 @@ small {
 .graph-explorer-node.is-hint .graph-explorer-node-copy { display: none; }
 .graph-explorer-node.is-hint .graph-explorer-node-count { display: none; }
 .graph-explorer-node.is-hint .graph-explorer-node-icon { width: 24px; height: 24px; }
+/* CHG-607 GRAPHVIEW607-001: in the layered project graph, the next level is drawn faintly to invite zooming in. */
+.graph-explorer[data-graph-layered="true"] .graph-explorer-node.is-hint:not(.is-selected) { opacity: 0.6; }
+.graph-explorer[data-graph-layered="true"] .graph-explorer-node.is-placeholder:not(.is-selected) { opacity: 0.35; border-style: dashed; }
+.graph-explorer-path { padding: 0 2px; }
+.graph-explorer-path button { padding: 0; border: 0; background: none; color: var(--text2); font: inherit; cursor: pointer; }
+.graph-explorer-path button:hover { color: var(--accent-ink); text-decoration: underline; }
+.graph-explorer-path button:focus-visible { outline: var(--focus-ring); outline-offset: 2px; border-radius: 4px; }
 
 .graph-explorer-node-copy { display: grid; min-width: 0; gap: 2px; }
 .graph-explorer-node-copy strong { overflow: hidden; font-size: 12px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
