@@ -3244,5 +3244,12 @@
   "reportUnknownAlertType": "Other alert",
   "documentSourceService": "Data service",
   "documentSourceOther": "Other source",
-  "labelColon": ": "
+  "labelColon": ": ",
+  "graphLayerPathLabel": "Graph layer path",
+  "graphLayerDocumentCount": "Documents",
+  "graphLayerDateRange": "Published between",
+  "graphLayerHintMore": "Zoom in for more",
+  "graphLayerPublishedAt": "Published on",
+  "graphLayerEnterHint": "Zoom in on a group or document, or click it, to open it; zoom all the way out to go back",
+  "graphLayerLoading": "Loading this layer…"
 }

@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections import deque
 from datetime import UTC, datetime
 from time import perf_counter
 from typing import Any, Literal
@@ -74,77 +73,79 @@ router = APIRouter(tags=["serving"])
 
 @router.get("/projects/{project_id}/graph", response_model=ProjectGraphResponse)
 def get_project_graph(project_id: UUID, node_limit: int = Query(default=120, ge=10, le=500), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
+    """CHG-607 GRAPHLAYER607-001: the top layer (project and its first groups or documents) with exact totals."""
     project = _get_scoped_project(session, project_id, context)
     # Needs the view_graph operation of the member's role template.
     require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
-    active_ids = _active_version_ids(session, project.id)
-    if not active_ids:
+    from app.domain import graph_layers
+    settings = get_settings()
+    top = graph_layers.layer(session, settings, project, None, node_limit)
+    if not top.nodes:
         return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit,
                                     total_node_count=0, total_edge_count=0)
-
-    graph = _project_graph_without_chunk_content(session, project, active_ids, node_limit)
-    graph.updated_at = session.scalar(  # CHG-495 UIRD-API-005: the last completed graph synchronization
-        select(func.max(GraphSyncJob.completed_at)).where(GraphSyncJob.project_id == project.id,
-            GraphSyncJob.document_version_id.in_(active_ids), GraphSyncJob.status == "completed"))
-    return _hydrate_graph_chunk_content(session, graph, project.id, active_ids)
+    graph_layers.check_documents(settings, top.document_versions or {})  # GRAPHCHECK607-001
+    total_nodes, total_edges, type_counts = graph_layers.graph_totals(session, project.id)  # GRAPHCOUNT607-001
+    return ProjectGraphResponse(project_id=project.id, nodes=[ProjectGraphNode(**node) for node in top.nodes],
+                                edges=[ProjectGraphEdge(**edge) for edge in top.edges], truncated=top.truncated, node_limit=node_limit,
+                                total_node_count=total_nodes, total_edge_count=total_edges, node_type_counts=type_counts,
+                                updated_at=graph_layers.last_synchronized(session, project.id))  # CHG-495 UIRD-API-005
 
 
 @router.get("/projects/{project_id}/graph/neighbors", response_model=ProjectGraphResponse)
-def get_project_graph_neighbors(project_id: UUID, node_id: str, node_limit: int = Query(default=80, ge=10, le=200), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
+def get_project_graph_neighbors(project_id: UUID, node_id: str, node_limit: int = Query(default=80, ge=10, le=500), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
+    """CHG-607 GRAPHLAYER607-001/002: the next layer of the project, a document group or a document."""
     project = _get_scoped_project(session, project_id, context)
     # Needs the view_graph operation of the member's role template.
     require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
-    active_ids = _active_version_ids(session, project.id)
-    if not active_ids:
-        return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit)
-    graph = _project_graph_without_chunk_content(session, project, active_ids, min(500, max(node_limit * 4, node_limit)))
-    neighbor_graph = _neighbor_graph(graph, node_id, node_limit)
-    return _hydrate_graph_chunk_content(session, neighbor_graph, project.id, active_ids)
+    from app.domain import graph_layers
+    settings = get_settings()
+    if node_id == str(project.id) or node_id.startswith(graph_layers.GROUP_PREFIX):
+        group = None if node_id == str(project.id) else graph_layers.GroupRange.parse(node_id)
+        part = graph_layers.layer(session, settings, project, group, node_limit)
+        graph_layers.check_documents(settings, part.document_versions or {})
+        return ProjectGraphResponse(project_id=project.id, nodes=[ProjectGraphNode(**node) for node in part.nodes],
+                                    edges=[ProjectGraphEdge(**edge) for edge in part.edges], truncated=part.truncated, node_limit=node_limit)
+    try:
+        document_id = UUID(node_id)
+    except ValueError as exc:
+        raise graph_layers.not_found() from exc
+    manifest = graph_layers.visible_manifest(session, project.id, document_id)
+    if manifest is None:
+        raise graph_layers.not_found()
+    version_ids = {manifest.document_version_id}
+    graph = _project_graph_without_chunk_content(session, project, version_ids, node_limit)  # compared with Neo4j
+    room = node_limit - len(graph.nodes)
+    relations, more = graph_layers.relations_of(session, project.id, document_id, max(0, room))
+    partner_ids = sorted({row.target_document_id if row.source_document_id == document_id else row.source_document_id for row in relations}, key=str)
+    partners = graph_layers.document_nodes(session, project.id, partner_ids)
+    graph_layers.check_documents(settings, partners.document_versions or {})
+    graph.nodes.extend(ProjectGraphNode(**node) for node in partners.nodes)
+    shown = {node.id for node in graph.nodes}
+    for row in relations:
+        source, target = str(row.source_document_id), str(row.target_document_id)
+        if source in shown and target in shown:
+            label = graph_layers.RELATION_LABELS[row.relation]
+            graph.edges.append(ProjectGraphEdge(id=f"{source}:{target}:{label}", source=source, target=target, type=label,
+                                                metadata={"count": row.reference_count}))
+    graph.truncated = graph.truncated or more
+    graph.total_node_count = graph.total_edge_count = None
+    graph.node_type_counts = {}
+    return _hydrate_graph_chunk_content(session, graph, project.id, version_ids)
 
 
 @router.get("/projects/{project_id}/graph/paths", response_model=ProjectGraphResponse)
 def get_project_graph_paths(project_id: UUID, source_id: str, target_id: str, max_depth: int = Query(default=4, ge=1, le=8), node_limit: int = Query(default=120, ge=10, le=500), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectGraphResponse:
+    """CHG-607 GRAPHPATH607-001: shortest path between two documents over REFERENCES / SUPERSEDES."""
     project = _get_scoped_project(session, project_id, context)
     # Needs the view_graph operation of the member's role template.
     require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "view_graph", code="project_graph_view_required")  # CHG-514
-    active_ids = _active_version_ids(session, project.id)
-    if not active_ids:
+    from app.domain import graph_layers
+    node_ids, edges = graph_layers.document_path(session, get_settings(), project.id, source_id, target_id, max_depth)
+    if not node_ids:
         return ProjectGraphResponse(project_id=project.id, nodes=[], edges=[], node_limit=node_limit)
-    graph = _project_graph_without_chunk_content(session, project, active_ids, node_limit)
-    node_ids = {node.id for node in graph.nodes}
-    if source_id not in node_ids or target_id not in node_ids:
-        raise AppError("graph_node_not_found", "Graph node was not found in the authorized Project scope", status_code=404)
-    adjacency: dict[str, list[tuple[str, str]]] = {}
-    for edge in graph.edges:
-        adjacency.setdefault(edge.source, []).append((edge.target, edge.id))
-        adjacency.setdefault(edge.target, []).append((edge.source, edge.id))
-    queue = deque([(source_id, [source_id], [])])
-    visited = {source_id}
-    found_nodes: list[str] | None = None
-    found_edges: list[str] | None = None
-    while queue:
-        current, path_nodes, path_edges = queue.popleft()
-        if current == target_id:
-            found_nodes, found_edges = path_nodes, path_edges
-            break
-        if len(path_edges) >= max_depth:
-            continue
-        for neighbor, edge_id in adjacency.get(current, []):
-            if neighbor in visited:
-                continue
-            visited.add(neighbor)
-            queue.append((neighbor, [*path_nodes, neighbor], [*path_edges, edge_id]))
-    if found_nodes is None or found_edges is None:
-        return ProjectGraphResponse(project_id=project_id, nodes=[], edges=[], truncated=graph.truncated, node_limit=node_limit)
-    node_set, edge_set = set(found_nodes), set(found_edges)
-    path_graph = ProjectGraphResponse(
-        project_id=project_id,
-        truncated=graph.truncated,
-        nodes=[node for node in graph.nodes if node.id in node_set],
-        edges=[edge for edge in graph.edges if edge.id in edge_set],
-        node_limit=node_limit,
-    )
-    return _hydrate_graph_chunk_content(session, path_graph, project.id, active_ids)
+    documents = graph_layers.document_nodes(session, project.id, [UUID(item) for item in node_ids])
+    return ProjectGraphResponse(project_id=project.id, nodes=[ProjectGraphNode(**node) for node in documents.nodes],
+                                edges=[ProjectGraphEdge(**edge) for edge in edges], node_limit=node_limit)
 
 
 @router.get(
@@ -2020,33 +2021,6 @@ def _hydrate_graph_chunk_content(
     return graph
 
 
-def _neighbor_graph(graph: ProjectGraphResponse, node_id: str, node_limit: int) -> ProjectGraphResponse:
-    node_by_id = {node.id: node for node in graph.nodes}
-    selected_node = node_by_id.get(node_id)
-    if selected_node is None:
-        return ProjectGraphResponse(project_id=graph.project_id, nodes=[], edges=[], truncated=graph.truncated, node_limit=node_limit)
-
-    neighbor_ids = {node_id}
-    selected_edges: list[ProjectGraphEdge] = []
-    for edge in graph.edges:
-        if edge.source == node_id or edge.target == node_id:
-            neighbor_ids.add(edge.source)
-            neighbor_ids.add(edge.target)
-            selected_edges.append(edge)
-
-    ordered_nodes = [selected_node] + [node for node in graph.nodes if node.id in neighbor_ids and node.id != node_id]
-    truncated = graph.truncated or len(ordered_nodes) > node_limit
-    limited_nodes = ordered_nodes[:node_limit]
-    limited_node_map = {node.id: node for node in limited_nodes}
-    return ProjectGraphResponse(
-        project_id=graph.project_id,
-        nodes=limited_nodes,
-        edges=_filter_graph_edges(selected_edges, limited_node_map),
-        truncated=truncated,
-        node_limit=node_limit,
-    )
-
-
 def _read_neo4j_project_graph(project: Project, active_version_ids: set[UUID], node_limit: int = 120,
                               *, session: Session, allow_preview: bool = False) -> ProjectGraphResponse:
     from neo4j.exceptions import Neo4jError, ServiceUnavailable, SessionExpired
@@ -2097,11 +2071,10 @@ def _read_neo4j_project_graph(project: Project, active_version_ids: set[UUID], n
             source, target = ids[edge["source"]], ids[edge["target"]]
             key = f'{source}:{target}:{edge["type"]}'
             edges[key] = ProjectGraphEdge(id=key, source=source, target=target, type=edge["type"], metadata=edge["properties"])
-    # CHG-442 REF442-007: reference lines. Unpublished previews link chunks to the documents they cite; published
-    # documents show the document-to-document REFERENCES relation kept in PostgreSQL and the formal graph.
-    from app.domain.graph_references import preview_reference_lines, published_reference_edges
+    # CHG-442 REF442-007: unpublished previews link chunks to the documents they cite. Edges between published
+    # documents come from the layers (CHG-607 GRAPHLAYER607-002), never from a project-wide read.
+    from app.domain.graph_references import RELATION_LABELS, preview_reference_lines
     preview_ids = [version_id for version_id in active_version_ids if allow_preview and (v := session.get(DocumentVersion, version_id)) is not None and v.published_at is None]
-    from app.domain.graph_references import RELATION_LABELS
     for chunk_id, target_id, title, relation in preview_reference_lines(session, preview_ids):
         if chunk_id not in nodes:
             continue
@@ -2110,11 +2083,6 @@ def _read_neo4j_project_graph(project: Project, active_version_ids: set[UUID], n
         label = RELATION_LABELS[relation]
         key = f"{chunk_id}:{target_id}:{label}"
         edges[key] = ProjectGraphEdge(id=key, source=chunk_id, target=target_id, type=label, metadata={})
-    for relation, label in RELATION_LABELS.items():
-        for (source_id, target_id), meta in published_reference_edges(session, project.id, relation).items():
-            if source_id in nodes and target_id in nodes:
-                key = f"{source_id}:{target_id}:{label}"
-                edges[key] = ProjectGraphEdge(id=key, source=source_id, target=target_id, type=label, metadata={"count": meta["count"]})
     priority = {"Project": 0, "Document": 1, "DocumentVersion": 2, "Chunk": 3, "Tag": 4}
     ordered = sorted(nodes.values(), key=lambda n: (priority[n.type], n.metadata.get("chunk_index", 0), n.id))
     visible = {n.id: n for n in ordered[:node_limit]}

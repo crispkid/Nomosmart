@@ -11,11 +11,12 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from uuid import UUID, uuid4
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, literal, or_, select
 
 from app.db.models import Chunk, ChunkReference, Document, DocumentVersion
 
@@ -182,27 +183,60 @@ def backfill_supersedes(session, version: DocumentVersion) -> int:
 
 
 def resolve_pending_references(session, project_id: UUID) -> int:
-    """REF442-005 / REN442-003: retry unresolved references of a project after a publish or rename."""
-    rows = session.scalars(select(ChunkReference).where(
-        ChunkReference.project_id == project_id, ChunkReference.status == "unresolved",
-        ChunkReference.is_deleted.is_(False)).with_for_update()).all()
+    """REF442-005 / REN442-003: retry every unresolved reference of a project (deployment backfill)."""
+    return _resolve_pending(session, project_id, None)[0]
+
+
+def resolve_pending_for(session, project_id: UUID, names: Iterable[str]) -> tuple[int, set[UUID]]:
+    """CHG-607 REFSYNC607-002: retry only the unresolved references a change of these document names can resolve.
+
+    A reference can only change when its key equals one of the names, or (both at least MIN_CONTAINMENT_LENGTH long)
+    one contains the other; `resolve_key` decides exactly as before, but only these rows are read and locked.
+    Returns the number resolved and the source documents whose references changed.
+    """
+    keys = sorted({reference_key(name) for name in names if name and reference_key(name)})
+    if not keys:
+        return 0, set()
+    return _resolve_pending(session, project_id, keys)
+
+
+def _resolve_pending(session, project_id: UUID, keys: list[str] | None) -> tuple[int, set[UUID]]:
+    session.flush()  # a pending rename or publish must be visible to the name index and the candidate filter
+    query = select(ChunkReference).where(ChunkReference.project_id == project_id, ChunkReference.status == "unresolved",
+                                         ChunkReference.is_deleted.is_(False))
+    if keys is not None:
+        name = ChunkReference.normalized_name
+        matches = []
+        for key in keys:
+            matches.append(name == key)
+            if len(key) >= MIN_CONTAINMENT_LENGTH:
+                matches.append(and_(func.length(name) >= MIN_CONTAINMENT_LENGTH,
+                                    or_(func.strpos(name, key) > 0, func.strpos(literal(key), name) > 0)))
+        candidate_ids = list(session.scalars(select(ChunkReference.id).where(
+            ChunkReference.project_id == project_id, ChunkReference.status == "unresolved",
+            ChunkReference.is_deleted.is_(False), or_(*matches)).order_by(ChunkReference.id)))
+        if not candidate_ids:
+            return 0, set()
+        query = query.where(ChunkReference.id.in_(candidate_ids))
+    rows = session.scalars(query.order_by(ChunkReference.id).with_for_update()).all()
     if not rows:
-        return 0
-    session.flush()  # a pending rename or publish must be visible to the name index
+        return 0, set()
     index = project_name_index(session, project_id)
     now = datetime.now(UTC)
     count = 0
+    sources: set[UUID] = set()
     for row in rows:
         target = resolve_key(index, row.normalized_name, row.document_id)
         if target is not None:
             row.status, row.target_document_id, row.updated_at = "resolved", target, now
             row.lock_version += 1
             count += 1
+            sources.add(row.document_id)
     session.flush()
-    return count
+    return count, sources
 
 
-def release_deleted_target(session, project_id: UUID, document_id: UUID | None = None) -> int:
+def release_deleted_target(session, project_id: UUID, document_id: UUID | None = None, *, keys_out: set[str] | None = None) -> int:
     """CHG-447 RELINK447-001/003: resolved references and supersedes (rule or manual) whose target document is
     deleted go back to `unresolved`; the raw text and normalized name stay, so `resolve_pending_references` can
     map them to another document. `document_id` limits this to one target; without it every deleted target of
@@ -218,6 +252,8 @@ def release_deleted_target(session, project_id: UUID, document_id: UUID | None =
     for row in rows:
         row.status, row.target_document_id, row.updated_at = "unresolved", None, now
         row.lock_version += 1
+        if keys_out is not None:
+            keys_out.add(row.normalized_name)  # CHG-607: released rows are retried with the changed names
     session.flush()
     return len(rows)
 

@@ -299,13 +299,18 @@ class LiveNeo4jGraphSyncAdapter:
         self.settings = settings
 
     def sync_active_version(self, *, session: Session, project_id: UUID, document: Document, version: DocumentVersion, chunks: list[Chunk]) -> GraphSyncResult:
-        from app.domain.chunk_references import resolve_pending_references
+        from app.domain.chunk_references import resolve_pending_for
+        from app.domain.graph_layers import refresh_document_state, refresh_document_tags
         from app.domain.graph_reconciliation import synchronize_graph
         from app.domain.graph_references import sync_reference_edges
         result = synchronize_graph(session, self.settings, project_id, document.id, version.id)
-        # CHG-442 REF442-005: a newly published document may resolve others' references; edges follow PostgreSQL.
-        resolve_pending_references(session, project_id)
-        reference_edges = sync_reference_edges(session, self.settings, project_id)
+        # CHG-607 GRAPHDATA607-001: the layered graph's state of this document follows the new live version.
+        refresh_document_state(session, [document.id])
+        # CHG-442 REF442-005 / CHG-607 REFSYNC607-001..002: references this document's name can resolve are retried,
+        # and only the edges touching the changed documents are synchronized.
+        _, sources = resolve_pending_for(session, project_id, [document.title])
+        reference_edges = sync_reference_edges(session, self.settings, project_id, {document.id, *sources})
+        refresh_document_tags(session, [document.id])
         return GraphSyncResult(len(result.graph["nodes"]), len(result.graph["edges"]) + reference_edges)
 
     def delete_version(self, *, version_id: UUID) -> None:
@@ -724,6 +729,11 @@ def switch_active_version(
     version.inactive_reason = None
     version.lock_version += 1
     document.status = "active"
+    existing_manifest.published_at = version.published_at or existing_manifest.published_at
+    # CHG-607 GRAPHDATA607-001: counts and tags follow the switched version now; its edges follow when the graph
+    # synchronization job completes (graph_sync_jobs), together with the version graph in Neo4j.
+    from app.domain.graph_layers import refresh_document_graph
+    refresh_document_graph(session, [document.id])
 
     graph_job = enqueue_graph_sync(
         session,

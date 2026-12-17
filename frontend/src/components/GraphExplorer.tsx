@@ -33,12 +33,25 @@ type GraphExplorerProps = {
   actionError?: string;
   title: string;
   totals?: GraphExplorerTotals;
+  /** CHG-607 GRAPHVIEW607-001: the layer path (project › group › … › document); earlier entries can be selected. */
+  layerPath?: { id: string; label: string }[];
+  onLayerPathSelect?: (index: number) => void;
+  /** Zooming in past `enterZoom` on an enterable node (under the pointer, or selected) opens its layer. */
+  onEnterNode?: (nodeId: string) => void;
+  /** Zooming out at the smallest zoom returns to the previous layer. */
+  onExitLayer?: () => void;
+  enterZoom?: number;
+  /** CHG-607: draw nodes at their given positions (a layer centred on one node) without the automatic layout. */
+  fixedPositions?: boolean;
 };
+
+const NO_NODES: GraphExplorerNode[] = [];
+const NO_EDGES: GraphExplorerEdge[] = [];
 
 // CHG-495 K140: level buttons jump to the zoom where that level of detail starts; wheel and +/- zoom still work.
 const zoomLevels = [{ band: "structure", key: "graphLayerStructure", zoom: 1 }, { band: "chunk", key: "graphLayerFocus", zoom: 1.5 }, { band: "detail", key: "graphLayerDetail", zoom: 2 }] as const;
 
-export function GraphExplorer({ actionError, edges, emptyMessage, filterable = false, layout = "umbrella", nodes, onNodeSelect, scopeLabel, statusLabel, title, totals, layoutScope, layoutBinding }: GraphExplorerProps) {
+export function GraphExplorer({ actionError, edges, emptyMessage, enterZoom, filterable = false, fixedPositions = false, layerPath, layout = "umbrella", nodes, onEnterNode, onExitLayer, onLayerPathSelect, onNodeSelect, scopeLabel, statusLabel, title, totals, layoutScope, layoutBinding }: GraphExplorerProps) {
   const { format, locale, t } = useI18n();
   const filterPanelId = useId();
   const [filters, setFilters] = useState<GraphFilters>(defaultGraphFilters);
@@ -59,13 +72,22 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
   const [selected, setSelected] = useState<{ id: string; type: "edge" | "node" } | null>(null);
   const [draggingCanvas, setDraggingCanvas] = useState(false);
   const [draggingNodeId, setDraggingNodeId] = useState<string | null>(null);
-  const graphLayout = useGraphLayout(nodes, edges, layoutScope, layoutBinding);
+  const graphLayout = useGraphLayout(fixedPositions ? NO_NODES : nodes, fixedPositions ? NO_EDGES : edges, layoutScope, layoutBinding);
+  // CHG-607: placeholders only invite zooming in; they are not graph nodes in counts or filters.
+  const realNodes = useMemo(() => nodes.filter((node) => node.ghostFromZoom === undefined), [nodes]);
+  const realEdges = useMemo(() => {
+    const ids = new Set(realNodes.map((node) => node.id));
+    return edges.filter((edge) => ids.has(edge.source) && ids.has(edge.target));
+  }, [edges, realNodes]);
   const positionScope = layoutScope ?? "standalone";
   const [manualScope, setManualScope] = useState(positionScope);
   const [nodePositions, setNodePositions] = useState<Record<string, { x: number; y: number }>>({});
   const canvasDrag = useRef<{ moved: boolean; originX: number; originY: number; pointerId: number; startX: number; startY: number } | null>(null);
   const nodeDrag = useRef<{ id: string; moved: boolean; originX: number; originY: number; pointerId: number; startX: number; startY: number } | null>(null);
   const suppressCanvasClick = useRef(false);
+  // CHG-607: the node under the pointer is the one a zoom-in enters; one layer change per gesture.
+  const hoveredNodeId = useRef<string | null>(null);
+  const layerCooldownUntil = useRef(0);
   const suppressNodeClick = useRef(false);
   const positionedNodes = useMemo(
     () => nodes.map((node) => ({ ...node, ...(graphLayout.positions[node.id] ?? {}), ...(manualScope === positionScope ? nodePositions[node.id] ?? {} : {}) })),
@@ -102,14 +124,42 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
   const selectedSource = selectedEdge ? nodeById.get(selectedEdge.source) : null;
   const selectedTarget = selectedEdge ? nodeById.get(selectedEdge.target) : null;
   const activeLevel = zoomBand === "structure" || zoomBand === "chunk" ? zoomBand : "detail";
-  const totalNodes = Math.max(totals?.nodeCount ?? 0, nodes.length);
+  const totalNodes = Math.max(totals?.nodeCount ?? 0, realNodes.length);
   const summaryParts = [
-    format("graphShownOfTotal", { shown: visibleNodes.length, total: totalNodes, count: totalNodes }),
+    format("graphShownOfTotal", { shown: visibleNodes.filter((node) => node.ghostFromZoom === undefined).length, total: totalNodes, count: totalNodes }),
     typeof totals?.edgeCount === "number" ? format("graphTotalEdges", { count: totals.edgeCount }) : null,
     totals?.updatedAt ? format("graphUpdatedOn", { date: formatShortDate(totals.updatedAt, locale) }) : null
   ].filter(Boolean).join(" · ");
 
   useEffect(() => { panExtentRef.current = panExtent; }, [panExtent]);
+
+  const layerNavigation = useRef<{ enterZoom?: number; nodes: GraphExplorerNode[]; onEnterNode?: (id: string) => void; onExitLayer?: () => void; selectedId: string | null }>({ nodes: [], selectedId: null });
+  useEffect(() => {
+    layerNavigation.current = { enterZoom, nodes: positionedNodes, onEnterNode, onExitLayer, selectedId: selectedNodeId };
+  }, [enterZoom, onEnterNode, onExitLayer, positionedNodes, selectedNodeId]);
+
+  /** CHG-607: a zoom request may change the layer instead of the zoom. Returns true when it did. */
+  function navigateByZoom(requested: number) {
+    const layer = layerNavigation.current;
+    const now = Date.now();
+    if (now < layerCooldownUntil.current) return Boolean(layer.onExitLayer || layer.onEnterNode);
+    if (requested < zoomRef.current && zoomRef.current <= MIN_ZOOM && layer.onExitLayer) {
+      layerCooldownUntil.current = now + 600;
+      layer.onExitLayer();
+      return true;
+    }
+    if (layer.onEnterNode && layer.enterZoom !== undefined && requested >= layer.enterZoom && requested > zoomRef.current) {
+      const target = layer.nodes.find((node) => node.id === (hoveredNodeId.current ?? layer.selectedId));
+      const enter = target?.enterParentId ?? (target?.enterable ? target.id : null);
+      if (enter) {
+        layerCooldownUntil.current = now + 600;
+        hoveredNodeId.current = null;
+        layer.onEnterNode(enter);
+        return true;
+      }
+    }
+    return false;
+  }
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -172,7 +222,9 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
       event.stopPropagation();
       const units = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? canvas!.clientHeight : 1;
       const delta = clamp(event.deltaY * units, -100, 100);
-      const bounded = boundedGraphZoom(zoomRef.current * Math.exp(delta * -0.0005));
+      const requested = zoomRef.current * Math.exp(delta * -0.0005);
+      if (navigateByZoom(requested)) return;
+      const bounded = boundedGraphZoom(requested);
       zoomRef.current = bounded;
       setZoom(bounded);
     }
@@ -262,8 +314,8 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
   }
 
   return (
-    <section data-graph-layout-state={graphLayout.state} className={`graph-explorer graph-explorer-layout-${layout}${filterable ? " has-filters" : ""}`} data-graph-explorer="true" data-graph-layout={layout}>
-      {filterable ? <GraphExplorerFilters edges={edges} filters={filters} id={filterPanelId} nodes={nodes} onChange={setFilters} open={filtersOpen} typeTotals={totals?.typeCounts} /> : null}
+    <section data-graph-layout-state={graphLayout.state} className={`graph-explorer graph-explorer-layout-${layout}${filterable ? " has-filters" : ""}`} data-graph-explorer="true" data-graph-layered={layerPath ? "true" : undefined} data-graph-layout={layout}>
+      {filterable ? <GraphExplorerFilters edges={realEdges} filters={filters} id={filterPanelId} nodes={realNodes} onChange={setFilters} open={filtersOpen} typeTotals={totals?.typeCounts} /> : null}
       <div className="graph-explorer-left">
         <header className="graph-explorer-toolbar">
           <div className="graph-explorer-heading">
@@ -281,13 +333,26 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
           </div>
           <div className="graph-explorer-zoom" aria-label={t("graphExplorerZoomControls")}>
             {filterable ? <button aria-controls={filterPanelId} aria-expanded={filtersOpen} aria-label={t("graphFiltersTitle")} className={`graph-explorer-filter-toggle${graphFiltersActive(filters) ? " is-active" : ""}`} onClick={() => setFiltersOpen((open) => !open)} type="button"><SlidersHorizontal size={16} /></button> : null}
-            <button aria-label={t("graphZoomOut")} disabled={zoom <= MIN_ZOOM} onClick={() => changeZoom(stepGraphZoom(zoom, -1))} type="button"><ZoomOut size={16} /></button>
+            <button aria-label={t("graphZoomOut")} disabled={zoom <= MIN_ZOOM && !onExitLayer} onClick={() => { if (!navigateByZoom(zoom - 0.05)) changeZoom(stepGraphZoom(zoom, -1)); }} type="button"><ZoomOut size={16} /></button>
             <output aria-label={format("graphZoomPercent", { percent: Math.round(zoom * 100) })} aria-live="polite">{Math.round(zoom * 100)}%</output>
-            <button aria-label={t("graphZoomIn")} disabled={zoom >= MAX_ZOOM} onClick={() => changeZoom(stepGraphZoom(zoom, 1))} type="button"><ZoomIn size={16} /></button>
+            <button aria-label={t("graphZoomIn")} disabled={zoom >= MAX_ZOOM} onClick={() => { if (!navigateByZoom(zoom + 0.05)) changeZoom(stepGraphZoom(zoom, 1)); }} type="button"><ZoomIn size={16} /></button>
             <button aria-label={t("graphReset")} disabled={!selected && pan.x === 0 && pan.y === 0 && zoom === 1 && Object.keys(nodePositions).length === 0 && Object.keys(graphLayout.positions).length === 0} onClick={reset} type="button"><RotateCcw size={16} /></button>
           </div>
         </header>
 
+        {layerPath?.length ? (
+          <nav aria-label={t("graphLayerPathLabel")} className="ws-breadcrumb graph-explorer-path">
+            <ol>
+              {layerPath.map((entry, index) => (
+                <li key={entry.id}>
+                  {index === layerPath.length - 1
+                    ? <span aria-current="page">{entry.label}</span>
+                    : <button onClick={() => onLayerPathSelect?.(index)} type="button">{entry.label}</button>}
+                </li>
+              ))}
+            </ol>
+          </nav>
+        ) : null}
         {actionError ? <div className="graph-layout-feedback"><FeedbackMessage title={actionError} tone="error" /></div> : null}
         {graphLayout.state === "pending" ? <div className="graph-layout-feedback"><FeedbackMessage title={t("graphLayoutPending")} tone="info" /></div> : graphLayout.state === "error" ? <div className="graph-layout-feedback"><FeedbackMessage title={t("graphLayoutFailed")} tone="error" actions={<button className="action-button secondary" onClick={graphLayout.retry} type="button"><RotateCcw size={16} />{t("graphLayoutRetry")}</button>} /></div> : null}
 
@@ -389,7 +454,7 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
                   <button
                     aria-label={`${t(nodeTypeKey(node.kind))}: ${node.title}`}
                     aria-pressed={active}
-                    className={`graph-explorer-node node-${node.kind}${node.isHint ? " is-hint" : ""}${active ? " is-selected" : ""}${muted ? " is-muted" : ""}${draggingNodeId === node.id ? " is-dragging" : ""}`}
+                    className={`graph-explorer-node node-${node.kind}${node.isHint ? " is-hint" : ""}${node.ghostFromZoom !== undefined ? " is-placeholder" : ""}${active ? " is-selected" : ""}${muted ? " is-muted" : ""}${draggingNodeId === node.id ? " is-dragging" : ""}`}
                     data-content-type={node.contentType}
                     data-graph-node-kind={node.kind}
                     data-semantic-layer={node.semanticLayer}
@@ -402,6 +467,8 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
                     }}
                     onPointerCancel={stopNodeDrag}
                     onPointerDown={(event) => startNodeDrag(event, node)}
+                    onPointerEnter={() => { hoveredNodeId.current = node.id; }}
+                    onPointerLeave={() => { if (hoveredNodeId.current === node.id) hoveredNodeId.current = null; }}
                     onPointerMove={moveNode}
                     onPointerUp={stopNodeDrag}
                     style={{ left: node.x, top: node.y }}
@@ -502,8 +569,8 @@ export function GraphExplorer({ actionError, edges, emptyMessage, filterable = f
               <strong>{t("graphExplorerInspectorEmptyTitle")}</strong>
               <p>{t("graphDetailEmpty")}</p>
               <dl>
-                <div><dt>{t("graphExplorerNodeCount")}</dt><dd>{nodes.length}</dd></div>
-                <div><dt>{t("graphExplorerEdgeCount")}</dt><dd>{edges.length}</dd></div>
+                <div><dt>{t("graphExplorerNodeCount")}</dt><dd>{realNodes.length}</dd></div>
+                <div><dt>{t("graphExplorerEdgeCount")}</dt><dd>{realEdges.length}</dd></div>
               </dl>
             </div>
           )}

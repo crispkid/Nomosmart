@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.4",
-  "required_version": "083",
+  "required_version": "084",
   "targets": {
     "SQL": {
-      "file": "V083__embedding_profile_index_layout.sql",
-      "checksum": -149434183,
-      "sha256": "604cb55443c3e68e59abad8209f36796404d411b034f3b54b0bd0e9ff1672a4c"
+      "file": "V084__graph_layers_and_counts.sql",
+      "checksum": -1788705938,
+      "sha256": "54f9f30f06ff93ef99b4ad0f4458e597c6d76919e611b121444c035581ec0412"
     }
   }
 }

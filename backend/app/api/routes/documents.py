@@ -21,7 +21,7 @@ from sqlalchemy.orm import Session, defer
 from app.domain.chunk_overlaps import chunk_overlaps
 from app.domain.document_version_artifacts import full_strategy
 from app.domain.stations import confirm_station, create_station_revision, paused_station, reopen_station, reuse_summary, station_rows, uses_stations
-from app.domain.chunk_references import extract_version_references, reference_summary, release_deleted_target, resolve_pending_references
+from app.domain.chunk_references import extract_version_references, reference_summary, release_deleted_target, resolve_pending_for
 from app.domain.document_names import ensure_title_available, validate_title
 from app.domain.tag_store import get_or_create_project_tag
 
@@ -955,6 +955,8 @@ def update_document_lifecycle(
     cancelled_runs = 0
     was_deleted = bool(document.is_deleted)
     relink: dict[str, int] = {}
+    released_keys: set[str] = set()
+    changed_sources: set[UUID] = set()
     if payload.status == "deleted":
         document.status = "deleted"
         document.is_deleted = True
@@ -962,8 +964,8 @@ def update_document_lifecycle(
         cancelled_runs = cancel_queued_extractions(session, document)
         if not was_deleted:
             # CHG-447 RELINK447-001: references to the deleted document are released and retried elsewhere.
-            relink["references_released"] = release_deleted_target(session, project.id, document.id)
-            relink["references_resolved"] = resolve_pending_references(session, project.id)
+            relink["references_released"] = release_deleted_target(session, project.id, document.id, keys_out=released_keys)
+            relink["references_resolved"], changed_sources = resolve_pending_for(session, project.id, [document.title, *released_keys])
     else:
         if was_deleted:
             # REN442-004 G5-A: a deleted document's name may have been reused meanwhile.
@@ -972,10 +974,14 @@ def update_document_lifecycle(
         document.is_deleted = False
         if was_deleted:
             # CHG-447 RELINK447-002: a restored document can take its references back.
-            relink["references_resolved"] = resolve_pending_references(session, project.id)
-    if any(relink.values()):
-        from app.domain.graph_references import sync_reference_edges
-        sync_reference_edges(session, request.app.state.settings, project.id)
+            relink["references_resolved"], changed_sources = resolve_pending_for(session, project.id, [document.title])
+    # CHG-607 GRAPHDATA607-001 / REFSYNC607-001: visibility, counts and tags follow the lifecycle, and only the edges
+    # touching this document and the documents whose references changed are synchronized.
+    from app.domain.graph_layers import refresh_document_state, refresh_document_tags
+    from app.domain.graph_references import sync_reference_edges
+    refresh_document_state(session, [document.id])
+    sync_reference_edges(session, request.app.state.settings, project.id, {document.id, *changed_sources})
+    refresh_document_tags(session, [document.id])
     document.lock_version += 1
     # CHG-602 SCOPE602-001: an inactive or deleted document leaves the published index; an active one returns to it.
     from app.domain.published_index_reconcile import enqueue_published_index_reconcile
@@ -1089,11 +1095,13 @@ def rename_document(
         document.title_key = ensure_title_available(session, title, visible_project_ids=visible, exclude_document_id=document.id, source_type=document.source_type)
         document.title = title
         document.lock_version += 1
-        resolved = resolve_pending_references(session, project.id)
+        # CHG-607 REFSYNC607-002: references the old or the new name can resolve differently are retried.
+        resolved, sources = resolve_pending_for(session, project.id, [old_title, title])
         if resolved:
-            # REN442-003: references that now resolve also update the formal graph (REF442-005).
+            # REN442-003: references that now resolve also update the formal graph (REF442-005), edges touching
+            # the changed documents only (REFSYNC607-001).
             from app.domain.graph_references import sync_reference_edges
-            sync_reference_edges(session, request.app.state.settings, project.id)
+            sync_reference_edges(session, request.app.state.settings, project.id, {document.id, *sources})
         add_audit(session, actor_user_id=context.user_id, action="document.rename", resource_type="document", resource_id=document.id, result="success", request_id=request.state.request_id, summary={"old_title": old_title, "new_title": title, "references_resolved": resolved})
         session.commit()
     version = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document.id, DocumentVersion.content_update_cancelled.is_(False)).order_by(DocumentVersion.created_at.desc()).limit(1))
