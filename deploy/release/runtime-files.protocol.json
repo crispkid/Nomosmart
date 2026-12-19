@@ -119,6 +119,8 @@
     "deploy/helm/nomosmart/files/sql/V085__document_first_published_at.sql",
     "deploy/helm/nomosmart/files/sql/V086__report_date_indexes.sql",
     "deploy/helm/nomosmart/files/sql/V087__deletion_path_fk_indexes.sql",
+    "deploy/helm/nomosmart/files/sql/V088__embedding_rebuild_targets.sql",
+    "deploy/helm/nomosmart/files/sql/V089__embedding_rebuild_kept_index.sql",
     "deploy/helm/nomosmart/templates/NOTES.txt",
     "deploy/helm/nomosmart/templates/_auth-keyring.tpl",
     "deploy/helm/nomosmart/templates/_bootstrap-init.tpl",
@@ -325,6 +327,8 @@
     "sql/migrations/V084__graph_layers_and_counts.sql",
     "sql/migrations/V085__document_first_published_at.sql",
     "sql/migrations/V086__report_date_indexes.sql",
-    "sql/migrations/V087__deletion_path_fk_indexes.sql"
+    "sql/migrations/V087__deletion_path_fk_indexes.sql",
+    "sql/migrations/V088__embedding_rebuild_targets.sql",
+    "sql/migrations/V089__embedding_rebuild_kept_index.sql"
   ]
 }

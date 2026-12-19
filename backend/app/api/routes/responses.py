@@ -33,6 +33,7 @@ from app.domain.chat_conversations import hold_conversation, require_conversatio
 from app.domain.conversation_history import ConversationContext, chat_test_context, chat_test_mode
 from app.domain.model_usage import record_model_usage
 from app.domain.retrieval_tuning import resolve_retrieval_tuning
+from app.domain.embedding_rebuild import mark_question_request
 from app.domain.project_access import get_scoped_project
 from app.security.project_roles import require_project_operation
 from app.domain.project_retrieval import (
@@ -64,6 +65,7 @@ def create_internal_response(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ):
+    mark_question_request()  # CHG-610 RBQA610-001: questions keep working while the project's vectors are rebuilt
     parsed = parse_create_request(body, channel="internal")
     payload = _chat_payload(parsed)
     # CHG-514 PROLE514-001: asking questions in the project chat test needs the chat_test operation.

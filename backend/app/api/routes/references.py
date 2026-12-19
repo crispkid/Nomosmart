@@ -540,6 +540,9 @@ def _source_triplet(session: Session, source_document_id: UUID, source_version_i
         raise AppError("source_version_not_found", "Source document version was not found", status_code=404)
     if source_version.status not in {"active", "inactive"}:
         raise AppError("source_version_not_available", "Only active or inactive source versions can be referenced", status_code=409)
+    # CHG-610 D610-04: the source's chunk evidence matches its version again once its backfill has finished.
+    from app.domain.embedding_rebuild import require_source_not_backfilling
+    require_source_not_backfilling(session, source_project.id)
     return source_document, source_project, source_version
 
 

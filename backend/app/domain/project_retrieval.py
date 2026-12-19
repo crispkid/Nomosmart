@@ -138,9 +138,8 @@ def _version_scope(column, project_id: UUID, version_ids, whole_project: bool):
 
 
 def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[UUID], question: str, top_k: "RetrievalTuning | int", *, scope: str, source_channel: str, actor_user_id: UUID | None, whole_project: bool = False) -> list[ProjectChatCitation]:
-    # CHG-511 REEMB511-004 (Q511-2 B): no searching while the project's vectors are rebuilt, from any channel.
-    from app.domain.embedding_rebuild import require_project_not_rebuilding
-    require_project_not_rebuilding(session, project_id)
+    # CHG-610 RBQA610-001 (D610-02): searching continues while the project's vectors are rebuilt; it reads the
+    # version-to-build mapping, which the switch changes in one transaction.
     from app.core.config import get_settings
 
     tuning = as_tuning(top_k)

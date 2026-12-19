@@ -9,7 +9,7 @@ import { Modal } from "@/components/Modal";
 import { SettingsCard } from "@/components/SettingsCard";
 import { useAuth } from "@/components/AuthProvider";
 import { EmbeddingRebuildProgress } from "@/components/projectModels/EmbeddingRebuildGuard";
-import { ModelChangeImpact, NO_REBUILD_CONSENT, impactCodes, impactReady, rebuildPlanOf, type RebuildConsentState } from "@/components/projectModels/ModelChangeImpact";
+import { ModelChangeImpact, NO_REBUILD_CONSENT, impactCodes, impactReady, rebuildPlanOf, useEstimatePolling, type RebuildConsentState } from "@/components/projectModels/ModelChangeImpact";
 import {
   changeProjectEmbedding, getEmbeddingChangeImpact, getEmbeddingChangeOverview, listModels, rebuildConsent,
   type AIModelResponse, type EmbeddingChangeOverview, type EmbeddingChangeProject, type ProjectModelChangeImpactItem
@@ -90,6 +90,14 @@ function EmbeddingChangeDialog({ project, onClose, onDone }: { project: Embeddin
     try { setImpact({ items: [await getEmbeddingChangeImpact(apiFetch, { project_id: project.id, embedding_model_id: modelId })], loading: false, error: "" }); }
     catch (failure) { setImpact({ items: [], loading: false, error: operationalErrorMessage(failure, t, format, "apiGenericError") }); }
   }
+  // CHG-610 RBEST610-001: the estimate counts in the background; ask again quietly until its numbers are ready.
+  async function refreshEstimate() {
+    try {
+      const item = await getEmbeddingChangeImpact(apiFetch, { project_id: project.id, embedding_model_id: modelId });
+      setImpact((current) => current ? { items: [item], loading: false, error: "" } : current);
+    } catch (failure) { setImpact((current) => current ? { items: [], loading: false, error: operationalErrorMessage(failure, t, format, "apiGenericError") } : current); }
+  }
+  useEstimatePolling(impact?.items, Boolean(impact?.loading || impact?.error), refreshEstimate);
   async function submit() {
     if (!impact || !impactReady(impact.items, acknowledged, consent) || busy) return;
     const plan = rebuildPlanOf(impact.items);
@@ -109,7 +117,7 @@ function EmbeddingChangeDialog({ project, onClose, onDone }: { project: Embeddin
       <button aria-label={t("close")} className="icon-button" disabled={busy} onClick={onClose} type="button"><X size={18} /></button></div>
     {error ? <FeedbackMessage tone="error">{error}</FeedbackMessage> : null}
     {impact ? <form onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <ModelChangeImpact items={impact.items} loading={impact.loading} error={impact.error} acknowledged={acknowledged} onAcknowledge={setAcknowledged} consent={consent} onConsent={setConsent} />
+      <ModelChangeImpact items={impact.items} loading={impact.loading} error={impact.error} acknowledged={acknowledged} onAcknowledge={setAcknowledged} consent={consent} onConsent={setConsent} onRetryEstimate={() => void review()} />
       <div className="modal-actions"><button className="action-button secondary" disabled={busy} onClick={() => setImpact(null)} type="button">{t("modelImpactBack")}</button>
         <button className="action-button" disabled={busy || impact.loading || Boolean(impact.error) || !impactReady(impact.items, acknowledged, consent)} type="submit">
           {busy ? <LoaderCircle className="spin" size={16} /> : null}{t("embeddingChangeConfirm")}</button></div>

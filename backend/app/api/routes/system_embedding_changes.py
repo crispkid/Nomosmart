@@ -88,8 +88,10 @@ def embedding_change_impact(payload: EmbeddingChangeRequest, context: IdentityCo
                             session: Session = Depends(get_db)) -> ProjectModelChangeImpactItem:
     require_system_permission(context.grants, SYSTEM_PROJECT_SETTINGS, PermissionAction.EDIT)
     project = _active_project(session, payload.project_id)
-    return ProjectModelChangeImpactItem(**model_change_impact(session, project, {"embedding_model_id": payload.embedding_model_id},
-                                                              visible_project_ids=None))
+    item = ProjectModelChangeImpactItem(**model_change_impact(session, project, {"embedding_model_id": payload.embedding_model_id},
+                                                              visible_project_ids=None, actor_user_id=context.user_id))
+    session.commit()  # CHG-610 RBEST610-001: a background estimate may have been queued
+    return item
 
 
 @router.post("", response_model=EmbeddingChangeResult)

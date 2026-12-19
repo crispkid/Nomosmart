@@ -260,6 +260,67 @@ class ProjectEmbeddingRebuildRun(UUIDPrimaryKeyMixin, Base):
     started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     error_code: Mapped[str | None] = mapped_column(String(100))
+    # CHG-610 RBTGT610-001 (V088): the estimate the run was agreed on, its phase and the backfill progress.
+    estimate_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("project_embedding_rebuild_estimates.id"))
+    phase: Mapped[str | None] = mapped_column(String(16))
+    filled_chunks: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    total_chunks: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+
+
+class ProjectEmbeddingRebuildEstimate(UUIDPrimaryKeyMixin, Base):
+    """CHG-610 RBEST610-001 (V088): a background estimate of one project's rebuild with one model."""
+    __tablename__ = "project_embedding_rebuild_estimates"
+    __table_args__ = (
+        CheckConstraint("status IN ('queued', 'running', 'ready', 'failed')", name="project_embedding_rebuild_estimates_status_check"),
+        Index("uq_project_embedding_rebuild_estimates_open", "project_id", "to_model_id", unique=True,
+              postgresql_where=text("status IN ('queued', 'running')")),
+        Index("ix_project_embedding_rebuild_estimates_project", "project_id", "to_model_id", "created_at"),
+    )
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
+    to_model_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("ai_models.id"), nullable=False)
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued")
+    requested_by: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id"), nullable=False)
+    selected: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    total_versions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    done_versions: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    target_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    target_digest: Mapped[str | None] = mapped_column(String(80))
+    result: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
+    error_code: Mapped[str | None] = mapped_column(String(100))
+    attempt: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    lease_token: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    completed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ProjectEmbeddingRebuildTarget(Base):
+    """CHG-610 RBTGT610-001 (V088): one version of an estimate, and later of the run built from it."""
+    __tablename__ = "project_embedding_rebuild_targets"
+    __table_args__ = (
+        CheckConstraint("kind IN ('published', 'staging')", name="project_embedding_rebuild_targets_kind_check"),
+        CheckConstraint("state IN ('pending', 'built', 'skipped')", name="project_embedding_rebuild_targets_state_check"),
+        Index("ix_project_embedding_rebuild_targets_version", "version_id"),
+    )
+    estimate_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("project_embedding_rebuild_estimates.id", ondelete="CASCADE"), primary_key=True)
+    version_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("document_versions.id", ondelete="CASCADE"), primary_key=True)
+    document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    old_model_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    old_profile_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True))
+    estimated: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    chunk_count: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    estimated_tokens: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
+    incompatible_reason: Mapped[str | None] = mapped_column(String(64))
+    reusable_build_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("embedding_builds.id", ondelete="SET NULL"))
+    state: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")
+    build_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("embedding_builds.id", ondelete="SET NULL"))
+    new_profile_id: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("embedding_profiles.id"))
+    new_index: Mapped[str | None] = mapped_column(Text)
+    old_index: Mapped[str | None] = mapped_column(Text)
+    backfilled: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    cleaned: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
 
 class ProjectMember(Base):

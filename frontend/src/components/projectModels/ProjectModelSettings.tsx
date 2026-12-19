@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 import { Cpu, LoaderCircle, Pencil, Save, X } from "lucide-react";
 import { DropdownSelect } from "@/components/DropdownSelect";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
-import { ModelChangeImpact, NO_REBUILD_CONSENT, impactCodes, impactReady, rebuildPlanOf, type RebuildConsentState } from "@/components/projectModels/ModelChangeImpact";
+import { ModelChangeImpact, NO_REBUILD_CONSENT, impactCodes, impactReady, rebuildPlanOf, useEstimatePolling, type RebuildConsentState } from "@/components/projectModels/ModelChangeImpact";
 import {
   getProject, getProjectModelChangeImpact, listModels, rebuildConsent, updateProject,
   type AIModelResponse, type ApiError, type ApiFetch, type ProjectModelChangeImpactItem, type ProjectResponse
@@ -80,6 +80,18 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
     }
   }
 
+  // CHG-610 RBEST610-001: the estimate counts in the background; ask again quietly until its numbers are ready.
+  async function refreshEstimate() {
+    try {
+      const selection = Object.fromEntries(changed.map((field) => [field, draft[field]]));
+      const items = await getProjectModelChangeImpact(apiFetch, [project.id], selection);
+      setImpact((value) => value ? { items, loading: false, error: "" } : value);
+    } catch (caught) {
+      setImpact((value) => value ? { items: [], loading: false, error: operationalErrorMessage(caught, t, format, "apiGenericError") } : value);
+    }
+  }
+  useEstimatePolling(impact?.items, Boolean(impact?.loading || impact?.error), refreshEstimate);
+
   async function save() {
     if (!impact || !impactReady(impact.items, acknowledged, consent) || saving) return;
     const plan = rebuildPlanOf(impact.items);
@@ -112,7 +124,7 @@ export function ProjectModelSettings({ apiFetch, project, onSaved, t, format }: 
     {!editing ? <dl className="project-settings-list">
       {FIELDS.map(({ field, label }) => <div key={field}><dt>{t(label)}</dt><dd>{nameOf(field)}</dd></div>)}
     </dl> : impact ? <form className="project-settings-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-      <ModelChangeImpact items={impact.items} loading={impact.loading} error={impact.error} acknowledged={acknowledged} onAcknowledge={setAcknowledged} consent={consent} onConsent={setConsent} />
+      <ModelChangeImpact items={impact.items} loading={impact.loading} error={impact.error} acknowledged={acknowledged} onAcknowledge={setAcknowledged} consent={consent} onConsent={setConsent} onRetryEstimate={() => void review()} />
       <div className="project-settings-actions">
         <button className="action-button secondary" disabled={saving} onClick={() => setImpact(null)} type="button">{t("modelImpactBack")}</button>
         <button className="action-button" disabled={saving || impact.loading || Boolean(impact.error) || !impactReady(impact.items, acknowledged, consent)} type="submit">{saving ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{t("save")}</button>
