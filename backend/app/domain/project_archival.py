@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import time
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
-from sqlalchemy import and_, delete, func, or_, select, tuple_, update
+from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
@@ -60,72 +61,97 @@ def completed_version_clause():
     return DocumentVersion.published_at.is_not(None), DocumentVersion.status.in_(COMPLETED_VERSION_STATUSES)
 
 
+def _unfinished_clause(project_id: UUID):
+    """A version of the project that is not a completed (published, active or inactive) version."""
+    return and_(DocumentVersion.project_id == project_id,
+                or_(DocumentVersion.published_at.is_(None), DocumentVersion.status.not_in(COMPLETED_VERSION_STATUSES)))
+
+
+def _unfinished_ids(project_id: UUID):
+    return select(DocumentVersion.id).where(_unfinished_clause(project_id))
+
+
 def archive_impact(session: Session, project: Project) -> dict[str, int | str | UUID]:
-    # ARCHIVE538-001: only the target project's versions are loaded; completed versions only by document id.
-    completed = list(session.scalars(select(DocumentVersion.document_id).where(DocumentVersion.project_id == project.id, *completed_version_clause())))
-    unfinished = _unfinished_versions(session, project.id)
-    unfinished_ids = [version.id for version in unfinished]
-    completed_document_ids = set(completed)
-    unfinished_document_ids = {version.document_id for version in unfinished}
+    """ARCHIMPACT609-001: the same numbers as before, from aggregate queries; versions are read a page at a time."""
+    pid = project.id
+    unfinished = _unfinished_clause(pid)
+    completed = and_(DocumentVersion.project_id == pid, *completed_version_clause())
+
+    def count(*columns, where) -> int:
+        return int(session.scalar(select(*columns).where(where)) or 0)
+
+    completed_elsewhere = select(1).where(DocumentVersion.document_id == Document.id, *completed_version_clause()).exists()
+    deleted_documents = int(session.scalar(select(func.count()).select_from(Document).where(
+        Document.id.in_(select(DocumentVersion.document_id).where(unfinished)), ~completed_elsewhere)) or 0)
+    staging = count(func.count(func.distinct(DocumentVersion.extraction_artifact_uri)),
+                    where=and_(unfinished, DocumentVersion.extraction_artifact_uri.like("opensearch://%")))
+    pipelines = int(session.scalar(select(func.count()).select_from(PipelineRun).where(
+        PipelineRun.project_id == pid, or_(PipelineRun.document_version_id.in_(_unfinished_ids(pid)), PipelineRun.status != "completed"))) or 0)
+    syncs = int(session.scalar(select(func.count()).select_from(DataSyncRun).join(DataConnection, DataConnection.id == DataSyncRun.data_connection_id).where(
+        DataConnection.project_id == pid,
+        or_(DataSyncRun.document_version_id.in_(_unfinished_ids(pid)), DataSyncRun.status.not_in(("success", "unchanged"))))) or 0)
+    validations = int(session.scalar(select(func.count()).select_from(ValidationRun).where(
+        ValidationRun.project_id == pid, or_(ValidationRun.document_version_id.in_(_unfinished_ids(pid)), ValidationRun.status != "completed"))) or 0)
+
+    def for_unfinished(model, column) -> int:
+        return int(session.scalar(select(func.count()).select_from(model).where(column.in_(_unfinished_ids(pid)))) or 0)
+
+    files: set[tuple[str, str]] = set()
+    for page in _unfinished_groups(session, pid, IMPACT_DOCUMENT_PAGE):
+        files |= _unfinished_object_targets(session, page)
     return {
-        "project_id": project.id,
+        "project_id": pid,
         "project_name": project.name,
         "lock_version": project.lock_version,
-        "completed_document_count": len(completed_document_ids),
-        "completed_version_count": len(completed),
-        "unfinished_version_count": len(unfinished),
-        "unfinished_document_count": len(unfinished_document_ids),
-        "deleted_document_count": len(unfinished_document_ids - completed_document_ids),
-        "unfinished_file_count": len(_unfinished_object_targets(session, unfinished)),
-        "unfinished_pipeline_count": len(_unfinished_pipeline_ids(session, project.id, unfinished_ids)),
-        "unfinished_sync_count": len(_unfinished_sync_ids(session, project.id, unfinished_ids)),
-        "unfinished_validation_count": len(_unfinished_validation_ids(session, project.id, unfinished_ids)),
-        "unfinished_approval_count": _count_for_ids(session, ApprovalRequest, ApprovalRequest.document_version_id, unfinished_ids),
-        "unfinished_staging_index_count": len({version.extraction_artifact_uri for version in unfinished if version.extraction_artifact_uri and version.extraction_artifact_uri.startswith("opensearch://")}),
-        "unfinished_embedding_build_count": _count_for_ids(session, EmbeddingBuild, EmbeddingBuild.document_version_id, unfinished_ids),
-        "unfinished_graph_count": _count_for_ids(session, GraphSyncJob, GraphSyncJob.document_version_id, unfinished_ids),
+        "completed_document_count": count(func.count(func.distinct(DocumentVersion.document_id)), where=completed),
+        "completed_version_count": count(func.count(), where=completed),
+        "unfinished_version_count": count(func.count(), where=unfinished),
+        "unfinished_document_count": count(func.count(func.distinct(DocumentVersion.document_id)), where=unfinished),
+        "deleted_document_count": deleted_documents,
+        "unfinished_file_count": len(files),
+        "unfinished_pipeline_count": pipelines,
+        "unfinished_sync_count": syncs,
+        "unfinished_validation_count": validations,
+        "unfinished_approval_count": for_unfinished(ApprovalRequest, ApprovalRequest.document_version_id),
+        "unfinished_staging_index_count": staging,
+        "unfinished_embedding_build_count": for_unfinished(EmbeddingBuild, EmbeddingBuild.document_version_id),
+        "unfinished_graph_count": for_unfinished(GraphSyncJob, GraphSyncJob.document_version_id),
     }
 
 
-def _count_for_ids(session: Session, model, column, ids: list[UUID]) -> int:
-    if not ids:
-        return 0
-    return int(session.scalar(select(func.count()).select_from(model).where(column.in_(ids))) or 0)
+# ARCHBATCH609-001: the cleanup takes the unfinished versions of up to this many documents at a time (a document's
+# versions always stay in one group) and deletes rows of one table at most this many at a time (D609-02).
+ARCHIVE_DOCUMENT_GROUP = 200
+ARCHIVE_ROW_BATCH = 5000
+IMPACT_DOCUMENT_PAGE = 1000
 
 
-def _unfinished_pipeline_ids(session: Session, project_id: UUID, version_ids: list[UUID]) -> list[UUID]:
-    return list(
-        session.scalars(
-            select(PipelineRun.id).where(
-                PipelineRun.project_id == project_id,
-                or_(PipelineRun.document_version_id.in_(version_ids), PipelineRun.status != "completed"),
-            )
-        )
-    )
+def _unfinished_groups(session: Session, project_id: UUID, size: int, *, after: UUID | None = None):
+    """Unfinished versions of the next `size` documents, in document order, as long as there are any."""
+    while True:
+        query = select(DocumentVersion.document_id).where(_unfinished_clause(project_id))
+        if after is not None:
+            query = query.where(DocumentVersion.document_id > after)
+        document_ids = list(session.scalars(query.group_by(DocumentVersion.document_id).order_by(DocumentVersion.document_id).limit(size)))
+        if not document_ids:
+            return
+        yield list(session.scalars(select(DocumentVersion).where(_unfinished_clause(project_id), DocumentVersion.document_id.in_(document_ids))
+                                   .order_by(DocumentVersion.document_id, DocumentVersion.id)))
+        after = document_ids[-1]
 
 
-def _unfinished_sync_ids(session: Session, project_id: UUID, version_ids: list[UUID]) -> list[UUID]:
-    return list(
-        session.scalars(
-            select(DataSyncRun.id)
-            .join(DataConnection, DataConnection.id == DataSyncRun.data_connection_id)
-            .where(
-                DataConnection.project_id == project_id,
-                or_(DataSyncRun.document_version_id.in_(version_ids), DataSyncRun.status.not_in(("success", "unchanged"))),
-            )
-        )
-    )
+def _batched(session: Session, model, where, values: dict | None = None) -> int:
+    """Delete (or, with `values`, update) the rows matching `where`, at most ARCHIVE_ROW_BATCH per statement.
 
-
-def _unfinished_validation_ids(session: Session, project_id: UUID, version_ids: list[UUID]) -> list[UUID]:
-    return list(
-        session.scalars(
-            select(ValidationRun.id).where(
-                ValidationRun.project_id == project_id,
-                or_(ValidationRun.document_version_id.in_(version_ids), ValidationRun.status != "completed"),
-            )
-        )
-    )
+    An update must clear what `where` matches, or the loop would see the same rows again."""
+    total = 0
+    while True:
+        ids = select(model.id).where(where).limit(ARCHIVE_ROW_BATCH).scalar_subquery()
+        statement = delete(model) if values is None else update(model).values(**values)
+        changed = session.execute(statement.where(model.id.in_(ids)).execution_options(synchronize_session=False)).rowcount
+        total += changed
+        if changed < ARCHIVE_ROW_BATCH:
+            return total
 
 
 def begin_project_archive(
@@ -240,6 +266,7 @@ def execute_project_archive_cleanup(session: Session, *, settings: Settings, run
         return
 
     token = uuid4()
+    project_id = project.id
     run.status = "running"
     run.started_at = run.started_at or now
     run.heartbeat_at = now
@@ -250,32 +277,51 @@ def execute_project_archive_cleanup(session: Session, *, settings: Settings, run
     run.error_message = None
     session.commit()
 
-    unfinished_versions = _unfinished_versions(session, project.id)
     try:
-        _assert_archive_cleanup_safe(session, project.id, unfinished_versions, cleanup_run_id=run_id)
-        deleted_s3 = _delete_unfinished_s3_objects(settings, session, unfinished_versions)
-        _renew_archive_lease(session, run_id, token)
-        deleted_search = _delete_unfinished_search_artifacts(settings, unfinished_versions, session=session)
-        _renew_archive_lease(session, run_id, token)
-        deleted_graph = _delete_unfinished_graph_artifacts(settings, unfinished_versions)
-        _renew_archive_lease(session, run_id, token)
-        counts = _purge_unfinished_database_rows(session, project.id, unfinished_versions, cleanup_run_id=run_id)
-        run = session.scalar(select(ProjectArchiveRun).where(ProjectArchiveRun.id == run_id).with_for_update())
-        if run is None or run.status != "running" or run.lease_token != token:
-            session.rollback()  # CHG-520 ARCH520-003: another worker owns the run now; its result stands.
+        # ARCHBATCH609-001/002: one committed group at a time; a retry finds only what earlier attempts left.
+        for group in _unfinished_groups(session, project_id, ARCHIVE_DOCUMENT_GROUP):
+            started = time.monotonic()
+            _assert_archive_cleanup_safe(session, project_id, group, cleanup_run_id=run_id)
+            deleted_s3 = _delete_unfinished_s3_objects(settings, session, group)
+            _renew_archive_lease(session, run_id, token)
+            deleted_search = _delete_unfinished_search_artifacts(settings, group, session=session)
+            _renew_archive_lease(session, run_id, token)
+            deleted_graph = _delete_unfinished_graph_artifacts(settings, group)
+            _renew_archive_lease(session, run_id, token)
+            counts = _purge_version_group(session, project_id, group, cleanup_run_id=run_id)
+            run = _owned_run(session, run_id, token)
+            if run is None:
+                return
+            run.deleted_version_count += counts["versions"]
+            run.deleted_document_count += counts["documents"]
+            run.deleted_s3_object_count += deleted_s3
+            run.deleted_search_document_count += deleted_search
+            run.deleted_graph_version_count += deleted_graph
+            progress = dict((run.checkpoint or {}).get("progress") or {})
+            progress["groups"] = int(progress.get("groups", 0)) + 1
+            progress["max_group_seconds"] = round(max(float(progress.get("max_group_seconds", 0)), time.monotonic() - started), 2)
+            run.checkpoint = {**(run.checkpoint or {}), "progress": progress}
+            run.heartbeat_at = datetime.now(UTC)
+            run.lease_expires_at = run.heartbeat_at + ARCHIVE_LEASE
+            session.commit()
+        _assert_archive_cleanup_safe(session, project_id, [], cleanup_run_id=run_id)
+        if session.scalar(select(DocumentVersion.id).where(_unfinished_clause(project_id)).limit(1)) is not None:
+            raise AppError("archive_cleanup_incomplete", "Unfinished versions remain after the archive cleanup", status_code=409)
+        _purge_project_leftovers(session, project_id)
+        _delete_unused_project_tags(session, project_id)
+        run = _owned_run(session, run_id, token)
+        if run is None:
             return
         run.status = "completed"
         run.completed_at = datetime.now(UTC)
         run.heartbeat_at = run.completed_at
         run.lease_token = None
         run.lease_expires_at = None
-        run.deleted_version_count = counts["versions"]
-        run.deleted_document_count = counts["documents"]
-        run.deleted_s3_object_count = deleted_s3
-        run.deleted_search_document_count = deleted_search
-        run.deleted_graph_version_count = deleted_graph
         run.checkpoint = {**(run.checkpoint or {}), "completed": True}
-        add_audit(session, actor_user_id=run.requested_by, action="project.archive.cleanup.completed", resource_type="project", resource_id=project.id, result="success", request_id=None, summary={"archive_run_id": str(run.id), **counts, "s3_objects": deleted_s3, "search_artifacts": deleted_search, "graph_versions": deleted_graph})
+        add_audit(session, actor_user_id=run.requested_by, action="project.archive.cleanup.completed", resource_type="project", resource_id=project_id, result="success", request_id=None,
+                  summary={"archive_run_id": str(run.id), "versions": run.deleted_version_count, "documents": run.deleted_document_count,
+                           "s3_objects": run.deleted_s3_object_count, "search_artifacts": run.deleted_search_document_count,
+                           "graph_versions": run.deleted_graph_version_count})
         session.commit()
     except Exception as exc:
         session.rollback()
@@ -287,6 +333,15 @@ def execute_project_archive_cleanup(session: Session, *, settings: Settings, run
             add_audit(session, actor_user_id=run.requested_by, action="project.archive.cleanup.failed", resource_type="project", resource_id=run.project_id, result="failed", request_id=None, summary={"archive_run_id": str(run.id), "error_code": run.error_code, "attempt": run.attempt})
             session.commit()
         raise
+
+
+def _owned_run(session: Session, run_id: UUID, token: UUID) -> ProjectArchiveRun | None:
+    """The run, locked, while this worker still owns it; otherwise roll back the uncommitted group (CHG-520 ARCH520-003)."""
+    run = session.scalar(select(ProjectArchiveRun).where(ProjectArchiveRun.id == run_id).with_for_update().execution_options(populate_existing=True))
+    if run is None or run.status != "running" or run.lease_token != token:
+        session.rollback()
+        return None
+    return run
 
 
 ARCHIVE_LEASE = timedelta(hours=1)
@@ -318,7 +373,7 @@ def recover_stale_project_archive_runs(session: Session) -> int:
 
 
 def _unfinished_versions(session: Session, project_id: UUID) -> list[DocumentVersion]:
-    return list(session.scalars(select(DocumentVersion).where(DocumentVersion.project_id == project_id, or_(DocumentVersion.published_at.is_(None), DocumentVersion.status.not_in(COMPLETED_VERSION_STATUSES)))))
+    return list(session.scalars(select(DocumentVersion).where(_unfinished_clause(project_id)).order_by(DocumentVersion.document_id, DocumentVersion.id)))
 
 
 def _object_references(session: Session, versions: list[DocumentVersion]) -> set[tuple[str, str]]:
@@ -368,73 +423,54 @@ def _s3_uri(uri: str | None) -> tuple[str, str] | None:
 _REFERENCE_BATCH = 500
 
 
-def _uri_may_name(column, keys: list[str]):
-    """SQL pre-filter: a URI that _s3_uri() parses to (bucket, key) starts with s3:// and contains the key text."""
-    return and_(column.like("s3://%"), or_(*(func.strpos(column, key) > 0 for key in keys)))
+def _object_document(project_id: UUID, key: str) -> UUID | None:
+    """The document a key of this project's storage layout belongs to (`projects/{project}/documents/{document}/…`,
+    after any configured prefix); None for any other key, which this project's cleanup never deletes."""
+    marker = f"projects/{project_id}/documents/"
+    at = key.find(marker)
+    if at < 0:
+        return None
+    try:
+        return UUID(key[at + len(marker):].split("/", 1)[0])
+    except ValueError:
+        return None
 
 
-def _retained_object_references(session: Session, unfinished_ids: list[UUID], candidates: set[tuple[str, str]]) -> set[tuple[str, str]]:
-    """Which candidate objects any other version (any project) still references, by the same rules as _object_references.
-
-    ARCHIVE538-001: instead of loading every other version in the system, each source is queried only for rows that can
-    name a candidate; URI rows are confirmed with _s3_uri() so the result is the same as before.
-    """
-    if not candidates or not unfinished_ids:
-        return set()
-    found: set[tuple[str, str]] = set()
-
-    def keep(pair) -> None:
-        if pair in candidates:
-            found.add(pair)
-
-    def keep_uris(*uris) -> None:
-        for uri in uris:
-            keep(_s3_uri(uri))
-
-    ordered = sorted(candidates)
+def _related_versions(session: Session, project_id: UUID, document_ids: set[UUID]) -> list[DocumentVersion]:
+    """Versions other than this project's unfinished ones that can share an object or staging reference with the given
+    documents: their other versions (re-extraction reuses the source object) and versions in any project built from
+    them (references reuse the source snapshot, CHG-609 D609-06). Both lookups use an index."""
+    found: list[DocumentVersion] = []
+    ordered = sorted(document_ids)
     for start in range(0, len(ordered), _REFERENCE_BATCH):
-        pairs = ordered[start:start + _REFERENCE_BATCH]
-        keys = sorted({key for _, key in pairs})
-        uri_columns = (DocumentVersion.original_snapshot_uri, DocumentVersion.markdown_artifact_uri, DocumentVersion.extraction_artifact_uri)
-        for bucket, key, *uris in session.execute(
-            select(DocumentVersion.storage_bucket, DocumentVersion.storage_key, *uri_columns).where(
-                DocumentVersion.id.not_in(unfinished_ids),
-                or_(tuple_(DocumentVersion.storage_bucket, DocumentVersion.storage_key).in_(pairs),
-                    *(_uri_may_name(column, keys) for column in uri_columns)))):
-            if bucket and key:
-                keep((bucket, key))
-            keep_uris(*uris)
-        for row in session.execute(
-            select(FileScanRun.quarantine_bucket, FileScanRun.quarantine_key, FileScanRun.accepted_bucket, FileScanRun.accepted_key).where(
-                FileScanRun.document_version_id.is_not(None), FileScanRun.document_version_id.not_in(unfinished_ids),
-                or_(tuple_(FileScanRun.quarantine_bucket, FileScanRun.quarantine_key).in_(pairs),
-                    tuple_(FileScanRun.accepted_bucket, FileScanRun.accepted_key).in_(pairs)))):
-            if row.quarantine_bucket and row.quarantine_key:
-                keep((row.quarantine_bucket, row.quarantine_key))
-            if row.accepted_bucket and row.accepted_key:
-                keep((row.accepted_bucket, row.accepted_key))
-        for input_ref, output_ref in session.execute(
-            select(PipelineRunStep.input_artifact_ref, PipelineRunStep.output_artifact_ref)
-            .join(PipelineRun, PipelineRun.id == PipelineRunStep.run_id)
-            .where(PipelineRun.document_version_id.is_not(None), PipelineRun.document_version_id.not_in(unfinished_ids),
-                   or_(_uri_may_name(PipelineRunStep.input_artifact_ref, keys), _uri_may_name(PipelineRunStep.output_artifact_ref, keys)))):
-            keep_uris(input_ref, output_ref)
-        for response_uri, output_uri in session.execute(
-            select(OCRDocumentReceipt.response_artifact_uri, OCRDocumentReceipt.output_artifact_uri).where(
-                OCRDocumentReceipt.document_version_id.is_not(None), OCRDocumentReceipt.document_version_id.not_in(unfinished_ids),
-                OCRDocumentReceipt.content_removed_at.is_(None),
-                or_(_uri_may_name(OCRDocumentReceipt.response_artifact_uri, keys), _uri_may_name(OCRDocumentReceipt.output_artifact_uri, keys)))):
-            keep_uris(response_uri, output_uri)
+        batch = ordered[start:start + _REFERENCE_BATCH]
+        found += session.scalars(select(DocumentVersion).where(
+            or_(DocumentVersion.document_id.in_(batch), DocumentVersion.source_document_id.in_(batch)),
+            ~_unfinished_clause(project_id)))
     return found
+
+
+def _retained_object_references(session: Session, project_id: UUID, candidates: set[tuple[str, str]]) -> set[tuple[str, str]]:
+    """ARCHKEEP609-001: which candidates of this project's storage another version still uses, by the rules of
+    _object_references. Only the candidates' documents and the versions built from them are read, never the system."""
+    document_ids = {document for _, key in candidates if (document := _object_document(project_id, key)) is not None}
+    if not document_ids:
+        return set()
+    return _object_references(session, _related_versions(session, project_id, document_ids)) & candidates
 
 
 def _unfinished_object_targets(session: Session, unfinished: list[DocumentVersion], retained: list[DocumentVersion] | None = None) -> set[tuple[str, str]]:
     """Objects of the unfinished versions that no other version references. `retained` names the other versions
-    explicitly; by default every version outside `unfinished` counts, looked up per candidate object."""
+    explicitly; by default only objects in the project's own storage are targets (ARCHKEEP609-001) and the versions
+    that may share them are looked up per document."""
     candidates = _object_references(session, unfinished)
     if retained is not None:
         return candidates - _object_references(session, retained)
-    return candidates - _retained_object_references(session, [version.id for version in unfinished], candidates)
+    if not unfinished:
+        return set()
+    project_id = unfinished[0].project_id
+    own = {pair for pair in candidates if _object_document(project_id, pair[1]) is not None}
+    return own - _retained_object_references(session, project_id, own)
 
 
 def _delete_unfinished_s3_objects(settings: Settings, session: Session, unfinished: list[DocumentVersion], retained: list[DocumentVersion] | None = None) -> int:
@@ -465,9 +501,9 @@ def _delete_unfinished_search_artifacts(settings: Settings, unfinished: list[Doc
     elif session is None:
         raise TypeError("session is required when retained versions are not given")
     elif candidates:
-        retained_uris = set(session.scalars(select(DocumentVersion.extraction_artifact_uri).where(
-            DocumentVersion.id.not_in([version.id for version in unfinished]),
-            DocumentVersion.extraction_artifact_uri.in_({version.extraction_artifact_uri for version in candidates}))))
+        # ARCHKEEP609-001: a staging reference is shared only within a document or with versions built from it.
+        related = _related_versions(session, candidates[0].project_id, {version.document_id for version in candidates})
+        retained_uris = {version.extraction_artifact_uri for version in related if version.extraction_artifact_uri}
     else:
         retained_uris = set()
     targets = [version for version in candidates if version.extraction_artifact_uri not in retained_uris]
@@ -533,78 +569,67 @@ def _assert_archive_cleanup_safe(session: Session, project_id: UUID, versions: l
 
 
 def _purge_unfinished_database_rows(session: Session, project_id: UUID, versions: list[DocumentVersion], *, cleanup_run_id: UUID) -> dict[str, int]:
+    """All database rows of the given unfinished versions, the project's other unfinished runs and its unused tags."""
+    counts = _purge_version_group(session, project_id, versions, cleanup_run_id=cleanup_run_id)
+    _purge_project_leftovers(session, project_id)
+    _delete_unused_project_tags(session, project_id)
+    return counts
+
+
+def _purge_version_group(session: Session, project_id: UUID, versions: list[DocumentVersion], *, cleanup_run_id: UUID) -> dict[str, int]:
+    """ARCHBATCH609-001: the database rows of one group of unfinished versions, and their documents once no version is
+    left. Large tables are changed at most ARCHIVE_ROW_BATCH rows per statement."""
     executions = _assert_archive_cleanup_safe(session, project_id, versions, cleanup_run_id=cleanup_run_id)
     version_ids = [version.id for version in versions]
-    document_ids = {version.document_id for version in versions}
+    document_ids = sorted({version.document_id for version in versions})
+    if not version_ids:
+        return {"versions": 0, "documents": 0}
 
-    pipeline_ids = _unfinished_pipeline_ids(session, project_id, version_ids)
-    pipeline_step_ids = list(session.scalars(select(PipelineRunStep.id).where(PipelineRunStep.run_id.in_(pipeline_ids)))) if pipeline_ids else []
-    validation_ids = _unfinished_validation_ids(session, project_id, version_ids)
-    validation_item_ids = list(session.scalars(select(ValidationRunItem.id).where(ValidationRunItem.run_id.in_(validation_ids)))) if validation_ids else []
-    chat_ids = list(session.scalars(select(ChatRecord.id).where(ChatRecord.document_version_id.in_(version_ids))))
+    pipeline_ids = list(session.scalars(select(PipelineRun.id).where(PipelineRun.project_id == project_id, PipelineRun.document_version_id.in_(version_ids))))
+    validation_ids = list(session.scalars(select(ValidationRun.id).where(ValidationRun.project_id == project_id, ValidationRun.document_version_id.in_(version_ids))))
+    sync_ids = list(session.scalars(select(DataSyncRun.id).join(DataConnection, DataConnection.id == DataSyncRun.data_connection_id)
+                                    .where(DataConnection.project_id == project_id, DataSyncRun.document_version_id.in_(version_ids))))
+    chat_ids = select(ChatRecord.id).where(ChatRecord.document_version_id.in_(version_ids))
     scan_ids = list(session.scalars(select(FileScanRun.id).where(FileScanRun.document_version_id.in_(version_ids))))
-    sync_ids = _unfinished_sync_ids(session, project_id, version_ids)
-    _delete_unfinished_outbox_events(
-        session,
-        version_ids=version_ids,
-        pipeline_ids=pipeline_ids,
-        scan_ids=scan_ids,
-        sync_ids=sync_ids,
-        validation_ids=validation_ids,
-    )
+    _delete_unfinished_outbox_events(session, version_ids=version_ids, scan_ids=scan_ids)
     # Paid-call identity/accounting is independent of the removable content FK.
-    session.execute(update(OCRDocumentReceipt).where(OCRDocumentReceipt.project_id == project_id,
-        OCRDocumentReceipt.document_version_id.in_(version_ids)).values(document_id=None,
-        document_version_id=None, run_id=None, step_id=None, content_removed_at=datetime.now(UTC),
-        content_cleanup_run_id=cleanup_run_id))
+    _batched(session, OCRDocumentReceipt, and_(OCRDocumentReceipt.project_id == project_id, OCRDocumentReceipt.document_version_id.in_(version_ids)),
+             {"document_id": None, "document_version_id": None, "run_id": None, "step_id": None,
+              "content_removed_at": datetime.now(UTC), "content_cleanup_run_id": cleanup_run_id})
     execution_ids = [e.id for e in executions]
     if execution_ids:
-        session.execute(delete(FileProcessingTask).where(FileProcessingTask.execution_id.in_(execution_ids)))
+        _batched(session, FileProcessingTask, FileProcessingTask.execution_id.in_(execution_ids))
         session.execute(delete(FileProcessingExecution).where(FileProcessingExecution.id.in_(execution_ids),
             FileProcessingExecution.parent_id.is_not(None)))
         session.execute(delete(FileProcessingExecution).where(FileProcessingExecution.id.in_(execution_ids)))
-    usage_filter = or_(
-        AIModelUsageEvent.document_version_id.in_(version_ids),
-        AIModelUsageEvent.pipeline_run_id.in_(pipeline_ids) if pipeline_ids else False,
-        AIModelUsageEvent.pipeline_step_id.in_(pipeline_step_ids) if pipeline_step_ids else False,
-        AIModelUsageEvent.validation_run_id.in_(validation_ids) if validation_ids else False,
-        AIModelUsageEvent.validation_run_item_id.in_(validation_item_ids) if validation_item_ids else False,
-        AIModelUsageEvent.chat_record_id.in_(chat_ids) if chat_ids else False,
-    )
-    session.execute(update(AIModelUsageEvent).where(usage_filter).values(document_version_id=None, pipeline_run_id=None, pipeline_step_id=None, chat_record_id=None, validation_run_id=None, validation_run_item_id=None))
-    if validation_ids:
-        session.execute(delete(ValidationRun).where(ValidationRun.id.in_(validation_ids)))
-    if chat_ids:
-        session.execute(update(ValidationRunItem).where(ValidationRunItem.chat_record_id.in_(chat_ids)).values(chat_record_id=None))
-    session.execute(delete(ChatRecord).where(ChatRecord.document_version_id.in_(version_ids)))
-    session.execute(delete(DocumentReferenceEvent).where(or_(DocumentReferenceEvent.old_source_version_id.in_(version_ids), DocumentReferenceEvent.new_source_version_id.in_(version_ids))))
+    _batched(session, AIModelUsageEvent, or_(AIModelUsageEvent.document_version_id.in_(version_ids), AIModelUsageEvent.chat_record_id.in_(chat_ids)), _USAGE_LINKS_CLEARED)
+    _delete_runs(session, validation_ids=validation_ids)
+    _batched(session, ValidationRunItem, ValidationRunItem.chat_record_id.in_(chat_ids), {"chat_record_id": None})
+    _batched(session, ChatRecord, ChatRecord.document_version_id.in_(version_ids))
+    _batched(session, DocumentReferenceEvent, or_(DocumentReferenceEvent.old_source_version_id.in_(version_ids), DocumentReferenceEvent.new_source_version_id.in_(version_ids)))
     source_reference_ids = list(session.scalars(select(DocumentReference.id).where(DocumentReference.source_version_id.in_(version_ids))))
     if source_reference_ids:
-        session.execute(delete(DocumentReferenceEvent).where(DocumentReferenceEvent.reference_id.in_(source_reference_ids)))
+        _batched(session, DocumentReferenceEvent, DocumentReferenceEvent.reference_id.in_(source_reference_ids))
         session.execute(delete(DocumentReference).where(DocumentReference.id.in_(source_reference_ids)))
-    session.execute(delete(ReviewRecord).where(ReviewRecord.document_version_id.in_(version_ids)))
+    _batched(session, ReviewRecord, ReviewRecord.document_version_id.in_(version_ids))
     retention_job_ids = select(StagingRetentionJob.id).where(StagingRetentionJob.document_version_id.in_(version_ids))
-    session.execute(delete(OutboxEvent).where(OutboxEvent.aggregate_type == "staging_retention_job",
-        OutboxEvent.aggregate_id.in_(retention_job_ids)))
+    _batched(session, OutboxEvent, and_(OutboxEvent.aggregate_type == "staging_retention_job", OutboxEvent.aggregate_id.in_(retention_job_ids)))
     session.execute(delete(StagingRetentionJob).where(StagingRetentionJob.document_version_id.in_(version_ids)))
     session.execute(update(ApprovalRequest).where(ApprovalRequest.document_version_id.in_(version_ids)).values(current_task_id=None))
-    session.execute(delete(ValidationRun).where(ValidationRun.approval_task_id.in_(select(ApprovalTask.id).where(ApprovalTask.document_version_id.in_(version_ids)))))
+    approval_validation_ids = list(session.scalars(select(ValidationRun.id).where(ValidationRun.approval_task_id.in_(
+        select(ApprovalTask.id).where(ApprovalTask.document_version_id.in_(version_ids))))))
+    _delete_runs(session, validation_ids=approval_validation_ids)
     session.execute(delete(ApprovalTask).where(ApprovalTask.document_version_id.in_(version_ids)))
     session.execute(delete(ApprovalRequest).where(ApprovalRequest.document_version_id.in_(version_ids)))
     session.execute(delete(GraphSyncJob).where(GraphSyncJob.document_version_id.in_(version_ids)))
     _delete_content_update_jobs(session, or_(DocumentContentUpdate.document_version_id.in_(version_ids),
-        DocumentContentUpdate.source_version_id.in_(version_ids),
-        DocumentContentUpdate.pipeline_run_id.in_(pipeline_ids) if pipeline_ids else False))
-    if pipeline_ids:
-        session.execute(delete(PipelineRun).where(PipelineRun.id.in_(pipeline_ids)))
-    if sync_ids:
-        session.execute(delete(DataSyncRun).where(DataSyncRun.id.in_(sync_ids)))
+        DocumentContentUpdate.source_version_id.in_(version_ids)))
+    _delete_runs(session, pipeline_ids=pipeline_ids, sync_ids=sync_ids)
     session.execute(delete(ActiveVersionManifest).where(ActiveVersionManifest.document_version_id.in_(version_ids)))
-    build_ids = list(session.scalars(select(EmbeddingBuild.id).where(EmbeddingBuild.document_version_id.in_(version_ids))))
-    if build_ids:
-        session.execute(delete(EmbeddingBuildVector).where(EmbeddingBuildVector.embedding_build_id.in_(build_ids)))
+    build_ids = select(EmbeddingBuild.id).where(EmbeddingBuild.document_version_id.in_(version_ids))
+    _batched(session, EmbeddingBuildVector, EmbeddingBuildVector.embedding_build_id.in_(build_ids))
     session.execute(delete(EmbeddingBuild).where(EmbeddingBuild.document_version_id.in_(version_ids)))
-    session.execute(delete(Chunk).where(Chunk.document_version_id.in_(version_ids)))
+    _batched(session, Chunk, Chunk.document_version_id.in_(version_ids))
     session.execute(delete(DocumentContentState).where(
         DocumentContentState.project_id == project_id,
         DocumentContentState.document_version_id.in_(version_ids)))
@@ -613,43 +638,78 @@ def _purge_unfinished_database_rows(session: Session, project_id: UUID, versions
     session.execute(delete(DocumentVersionStation).where(DocumentVersionStation.document_version_id.in_(version_ids)))
     session.execute(delete(DocumentVersion).where(DocumentVersion.id.in_(version_ids)))
 
-    deleted_documents = 0
-    for document_id in document_ids:
-        remains = int(session.scalar(select(func.count()).select_from(DocumentVersion).where(DocumentVersion.document_id == document_id)) or 0)
-        if remains == 0:
-            reference_ids = list(session.scalars(select(DocumentReference.id).where(or_(DocumentReference.target_document_id == document_id, DocumentReference.source_document_id == document_id))))
-            if reference_ids:
-                session.execute(delete(DocumentReferenceEvent).where(DocumentReferenceEvent.reference_id.in_(reference_ids)))
-                session.execute(delete(DocumentReference).where(DocumentReference.id.in_(reference_ids)))
-            document_pipeline_ids = list(session.scalars(select(PipelineRun.id).where(PipelineRun.document_id == document_id)))
-            document_pipeline_step_ids = list(session.scalars(select(PipelineRunStep.id).where(PipelineRunStep.run_id.in_(document_pipeline_ids)))) if document_pipeline_ids else []
-            document_sync_ids = list(session.scalars(select(DataSyncRun.id).where(DataSyncRun.document_id == document_id)))
-            _delete_unfinished_outbox_events(session, pipeline_ids=document_pipeline_ids, sync_ids=document_sync_ids)
-            session.execute(
-                update(AIModelUsageEvent)
-                .where(
-                    or_(
-                        AIModelUsageEvent.document_id == document_id,
-                        AIModelUsageEvent.pipeline_run_id.in_(document_pipeline_ids) if document_pipeline_ids else False,
-                        AIModelUsageEvent.pipeline_step_id.in_(document_pipeline_step_ids) if document_pipeline_step_ids else False,
-                    )
-                )
-                .values(document_id=None, pipeline_run_id=None, pipeline_step_id=None)
-            )
-            session.execute(delete(DataSyncRun).where(DataSyncRun.document_id == document_id))
-            _delete_content_update_jobs(session, DocumentContentUpdate.document_id == document_id)
-            session.execute(delete(PipelineRun).where(PipelineRun.document_id == document_id))
-            # CHG-520 ARCH520-002: references from other documents become unresolved, as when a document is deleted.
-            session.execute(update(ChunkReference).where(ChunkReference.target_document_id == document_id)
-                            .values(target_document_id=None, status="unresolved", updated_at=datetime.now(UTC),
-                                    lock_version=ChunkReference.lock_version + 1))
-            session.execute(update(DocumentVersion).where(DocumentVersion.source_document_id == document_id).values(source_document_id=None))
-            session.execute(delete(DocumentReferenceEvent).where(DocumentReferenceEvent.source_document_id == document_id))
-            session.execute(delete(Document).where(Document.id == document_id))
-            deleted_documents += 1
-    used_tag_ids = select(ChunkTag.tag_id).union(select(DocumentVersionTag.tag_id))
-    session.execute(delete(Tag).where(Tag.project_id == project_id, ~Tag.id.in_(used_tag_ids)))
-    return {"versions": len(version_ids), "documents": deleted_documents}
+    still_versioned = set(session.scalars(select(DocumentVersion.document_id).where(DocumentVersion.document_id.in_(document_ids)).distinct()))
+    empty = [document_id for document_id in document_ids if document_id not in still_versioned]
+    if empty:
+        _delete_documents(session, empty)
+    return {"versions": len(version_ids), "documents": len(empty)}
+
+
+_USAGE_LINKS_CLEARED = {"document_version_id": None, "pipeline_run_id": None, "pipeline_step_id": None, "chat_record_id": None,
+                        "validation_run_id": None, "validation_run_item_id": None}
+
+
+def _delete_runs(session: Session, *, pipeline_ids: list[UUID] = (), validation_ids: list[UUID] = (), sync_ids: list[UUID] = ()) -> None:
+    """Pipeline, validation and sync runs with their queued events, content update jobs and usage links."""
+    if not (pipeline_ids or validation_ids or sync_ids):
+        return
+    pipeline_ids, validation_ids, sync_ids = list(pipeline_ids), list(validation_ids), list(sync_ids)
+    _delete_unfinished_outbox_events(session, pipeline_ids=pipeline_ids, sync_ids=sync_ids, validation_ids=validation_ids)
+    links = []
+    if pipeline_ids:
+        links += [AIModelUsageEvent.pipeline_run_id.in_(pipeline_ids),
+                  AIModelUsageEvent.pipeline_step_id.in_(select(PipelineRunStep.id).where(PipelineRunStep.run_id.in_(pipeline_ids)))]
+    if validation_ids:
+        links += [AIModelUsageEvent.validation_run_id.in_(validation_ids),
+                  AIModelUsageEvent.validation_run_item_id.in_(select(ValidationRunItem.id).where(ValidationRunItem.run_id.in_(validation_ids)))]
+    if links:
+        _batched(session, AIModelUsageEvent, or_(*links), _USAGE_LINKS_CLEARED)
+    if validation_ids:
+        session.execute(delete(ValidationRun).where(ValidationRun.id.in_(validation_ids)))
+    if pipeline_ids:
+        _delete_content_update_jobs(session, DocumentContentUpdate.pipeline_run_id.in_(pipeline_ids))
+        session.execute(delete(PipelineRun).where(PipelineRun.id.in_(pipeline_ids)))
+    if sync_ids:
+        session.execute(delete(DataSyncRun).where(DataSyncRun.id.in_(sync_ids)))
+
+
+def _delete_documents(session: Session, document_ids: list[UUID]) -> None:
+    """Documents of the archived project that no longer have any version."""
+    reference_ids = list(session.scalars(select(DocumentReference.id).where(or_(DocumentReference.target_document_id.in_(document_ids), DocumentReference.source_document_id.in_(document_ids)))))
+    if reference_ids:
+        _batched(session, DocumentReferenceEvent, DocumentReferenceEvent.reference_id.in_(reference_ids))
+        session.execute(delete(DocumentReference).where(DocumentReference.id.in_(reference_ids)))
+    pipeline_ids = list(session.scalars(select(PipelineRun.id).where(PipelineRun.document_id.in_(document_ids))))
+    sync_ids = list(session.scalars(select(DataSyncRun.id).where(DataSyncRun.document_id.in_(document_ids))))
+    _batched(session, AIModelUsageEvent, AIModelUsageEvent.document_id.in_(document_ids), {"document_id": None})
+    _delete_runs(session, pipeline_ids=pipeline_ids, sync_ids=sync_ids)
+    _delete_content_update_jobs(session, DocumentContentUpdate.document_id.in_(document_ids))
+    # CHG-520 ARCH520-002: references from other documents become unresolved, as when a document is deleted.
+    _batched(session, ChunkReference, ChunkReference.target_document_id.in_(document_ids),
+             {"target_document_id": None, "status": "unresolved", "updated_at": datetime.now(UTC), "lock_version": ChunkReference.lock_version + 1})
+    session.execute(update(DocumentVersion).where(DocumentVersion.source_document_id.in_(document_ids)).values(source_document_id=None))
+    _batched(session, DocumentReferenceEvent, DocumentReferenceEvent.source_document_id.in_(document_ids))
+    session.execute(delete(Document).where(Document.id.in_(document_ids)))
+
+
+def _purge_project_leftovers(session: Session, project_id: UUID) -> None:
+    """The project's runs that never completed but belong to no unfinished version (those went with their group)."""
+    pending = (
+        lambda: select(PipelineRun.id).where(PipelineRun.project_id == project_id, PipelineRun.status != "completed"),
+        lambda: select(ValidationRun.id).where(ValidationRun.project_id == project_id, ValidationRun.status != "completed"),
+        lambda: select(DataSyncRun.id).join(DataConnection, DataConnection.id == DataSyncRun.data_connection_id).where(
+            DataConnection.project_id == project_id, DataSyncRun.status.not_in(("success", "unchanged"))),
+    )
+    for kind, query in zip(("pipeline_ids", "validation_ids", "sync_ids"), pending):
+        while ids := list(session.scalars(query().limit(ARCHIVE_ROW_BATCH))):
+            _delete_runs(session, **{kind: ids})
+
+
+def _delete_unused_project_tags(session: Session, project_id: UUID) -> None:
+    """ARCHBATCH609-003: only this project's tags are checked, each through the tag_id indexes."""
+    used_by_chunk = select(1).where(ChunkTag.tag_id == Tag.id).exists()
+    used_by_version = select(1).where(DocumentVersionTag.tag_id == Tag.id).exists()
+    session.execute(delete(Tag).where(Tag.project_id == project_id, ~used_by_chunk, ~used_by_version))
 
 
 def _delete_content_update_jobs(session: Session, where) -> None:

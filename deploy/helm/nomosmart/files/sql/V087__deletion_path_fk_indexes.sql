@@ -1,0 +1,105 @@
+-- CHG-609 (B-236, B-234) FKIDX609-001: indexes for the foreign keys on the paths that really delete rows.
+--
+-- Deleting a document, a version or a row removed with them makes PostgreSQL check every foreign key that points
+-- at it; without an index on the referencing column each deleted row scans the whole child table. These 48 columns
+-- point at rows that the archive cleanup and the soft-deleted residue cleanup delete. Most of the columns are mostly
+-- empty, so each index covers only the rows that have a value. Every statement runs CONCURRENTLY, so Flyway applies
+-- this migration outside a transaction and writes are not blocked while the indexes build. Each index is dropped
+-- first if present: a rerun after an interrupted build replaces an invalid index instead of keeping it.
+
+DROP INDEX CONCURRENTLY IF EXISTS ix_active_version_manifests_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_active_version_manifests_document_version_id_fk ON active_version_manifests (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_active_version_manifests_embedding_build_id_fk;
+CREATE INDEX CONCURRENTLY ix_active_version_manifests_embedding_build_id_fk ON active_version_manifests (embedding_build_id) WHERE embedding_build_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ai_model_usage_events_chat_record_id_fk;
+CREATE INDEX CONCURRENTLY ix_ai_model_usage_events_chat_record_id_fk ON ai_model_usage_events (chat_record_id) WHERE chat_record_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ai_model_usage_events_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_ai_model_usage_events_document_id_fk ON ai_model_usage_events (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ai_model_usage_events_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_ai_model_usage_events_document_version_id_fk ON ai_model_usage_events (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ai_model_usage_events_pipeline_run_id_fk;
+CREATE INDEX CONCURRENTLY ix_ai_model_usage_events_pipeline_run_id_fk ON ai_model_usage_events (pipeline_run_id) WHERE pipeline_run_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ai_model_usage_events_validation_run_id_fk;
+CREATE INDEX CONCURRENTLY ix_ai_model_usage_events_validation_run_id_fk ON ai_model_usage_events (validation_run_id) WHERE validation_run_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ai_model_usage_events_validation_run_item_id_fk;
+CREATE INDEX CONCURRENTLY ix_ai_model_usage_events_validation_run_item_id_fk ON ai_model_usage_events (validation_run_item_id) WHERE validation_run_item_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_approval_evidence_manifests_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_approval_evidence_manifests_document_id_fk ON approval_evidence_manifests (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_approval_requests_current_task_id_fk;
+CREATE INDEX CONCURRENTLY ix_approval_requests_current_task_id_fk ON approval_requests (current_task_id) WHERE current_task_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_approval_requests_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_approval_requests_document_id_fk ON approval_requests (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_approval_tasks_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_approval_tasks_document_id_fk ON approval_tasks (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_approval_tasks_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_approval_tasks_document_version_id_fk ON approval_tasks (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_chat_records_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_chat_records_document_version_id_fk ON chat_records (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_chunk_references_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_chunk_references_document_id_fk ON chunk_references (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_data_sync_runs_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_data_sync_runs_document_id_fk ON data_sync_runs (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_data_sync_runs_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_data_sync_runs_document_version_id_fk ON data_sync_runs (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_content_states_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_content_states_document_id_fk ON document_content_states (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_content_update_jobs_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_content_update_jobs_document_id_fk ON document_content_update_jobs (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_content_update_jobs_pipeline_run_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_content_update_jobs_pipeline_run_id_fk ON document_content_update_jobs (pipeline_run_id) WHERE pipeline_run_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_content_update_jobs_source_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_content_update_jobs_source_version_id_fk ON document_content_update_jobs (source_version_id) WHERE source_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_reference_events_new_source_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_reference_events_new_source_version_id_fk ON document_reference_events (new_source_version_id) WHERE new_source_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_reference_events_old_source_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_reference_events_old_source_version_id_fk ON document_reference_events (old_source_version_id) WHERE old_source_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_reference_events_reference_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_reference_events_reference_id_fk ON document_reference_events (reference_id) WHERE reference_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_reference_events_source_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_reference_events_source_document_id_fk ON document_reference_events (source_document_id) WHERE source_document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_references_source_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_references_source_document_id_fk ON document_references (source_document_id) WHERE source_document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_references_source_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_references_source_version_id_fk ON document_references (source_version_id) WHERE source_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_references_target_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_references_target_document_id_fk ON document_references (target_document_id) WHERE target_document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_versions_source_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_versions_source_document_id_fk ON document_versions (source_document_id) WHERE source_document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_document_versions_source_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_document_versions_source_version_id_fk ON document_versions (source_version_id) WHERE source_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_embedding_builds_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_embedding_builds_document_id_fk ON embedding_builds (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_file_processing_executions_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_file_processing_executions_document_version_id_fk ON file_processing_executions (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_file_processing_executions_parent_id_fk;
+CREATE INDEX CONCURRENTLY ix_file_processing_executions_parent_id_fk ON file_processing_executions (parent_id) WHERE parent_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_file_processing_tasks_generation_fk;
+CREATE INDEX CONCURRENTLY ix_file_processing_tasks_generation_fk ON file_processing_tasks (generation) WHERE generation IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_file_scan_runs_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_file_scan_runs_document_version_id_fk ON file_scan_runs (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_graph_sync_jobs_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_graph_sync_jobs_document_id_fk ON graph_sync_jobs (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_graph_sync_jobs_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_graph_sync_jobs_document_version_id_fk ON graph_sync_jobs (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ocr_document_receipts_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_ocr_document_receipts_document_id_fk ON ocr_document_receipts (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ocr_document_receipts_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_ocr_document_receipts_document_version_id_fk ON ocr_document_receipts (document_version_id) WHERE document_version_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ocr_document_receipts_run_id_fk;
+CREATE INDEX CONCURRENTLY ix_ocr_document_receipts_run_id_fk ON ocr_document_receipts (run_id) WHERE run_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_ocr_document_receipts_step_id_fk;
+CREATE INDEX CONCURRENTLY ix_ocr_document_receipts_step_id_fk ON ocr_document_receipts (step_id) WHERE step_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_pipeline_runs_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_pipeline_runs_document_id_fk ON pipeline_runs (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_review_records_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_review_records_document_id_fk ON review_records (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_staging_retention_jobs_approval_request_id_fk;
+CREATE INDEX CONCURRENTLY ix_staging_retention_jobs_approval_request_id_fk ON staging_retention_jobs (approval_request_id) WHERE approval_request_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_staging_retention_jobs_document_id_fk;
+CREATE INDEX CONCURRENTLY ix_staging_retention_jobs_document_id_fk ON staging_retention_jobs (document_id) WHERE document_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_validation_run_items_chat_record_id_fk;
+CREATE INDEX CONCURRENTLY ix_validation_run_items_chat_record_id_fk ON validation_run_items (chat_record_id) WHERE chat_record_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_validation_runs_approval_task_id_fk;
+CREATE INDEX CONCURRENTLY ix_validation_runs_approval_task_id_fk ON validation_runs (approval_task_id) WHERE approval_task_id IS NOT NULL;
+DROP INDEX CONCURRENTLY IF EXISTS ix_validation_runs_document_version_id_fk;
+CREATE INDEX CONCURRENTLY ix_validation_runs_document_version_id_fk ON validation_runs (document_version_id) WHERE document_version_id IS NOT NULL;
