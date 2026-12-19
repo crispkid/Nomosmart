@@ -273,8 +273,8 @@ worker:
 
 migration:
   # Migration target from deploy/migrations/release-contract.json (077 since CHG-586).
-  requiredVersion: "092"
-  requiredChecksum: "992048898"
+  requiredVersion: "093"
+  requiredChecksum: "-1164497295"
   baselineChecksum: ""
   checkTimeoutSeconds: 10
   jdbcUrl: ""
@@ -388,6 +388,26 @@ postgresql:
   resources:
     requests: {cpu: 250m, memory: 512Mi}
     limits: {cpu: "1", memory: 2Gi}
+  # CHG-614 PGTUNE614-001: PostgreSQL parameters (name: "value") for the bundled server, standalone (-c) or
+  # CloudNativePG alike. Empty keeps PostgreSQL's defaults; values-prod.yaml sizes them for a reference machine.
+  # The chart's own security and replication settings (ssl*, password_encryption, wal_level, synchronous_commit,
+  # listen_addresses, port) cannot be set here. Changing most of them restarts PostgreSQL.
+  parameters: {}
+  # CHG-614 POOLER614-001: a CloudNativePG Pooler (PgBouncer, transaction mode) in front of the primary; needs
+  # operator.enabled. The application then connects through <fullname>-postgresql-pooler-rw and keeps a direct
+  # connection (NOMOSMART_DATABASE_DIRECT_URL) for session-level work; migrations stay direct.
+  # TLS: PgBouncer presents tls.secretName's certificate, so it must also name <fullname>-postgresql-pooler-rw, and
+  # the operator signs PgBouncer's own client certificate with tls.replicationSecretName's CA, so that Secret must
+  # hold ca.key. With secrets.existingSecret, add NOMOSMART_DATABASE_DIRECT_URL to it and point DATABASE_URL at the pooler.
+  pooler:
+    enabled: false
+    instances: 2
+    image: {repository: ghcr.io/cloudnative-pg/pgbouncer, tag: "1.25.1@sha256:e6ddfe22d845e603825e235dd8334b21ecd125abea2a2172478f556b8dee2bb8", pullPolicy: IfNotPresent}
+    # PgBouncer settings CloudNativePG accepts (for example max_client_conn, default_pool_size, reserve_pool_size).
+    parameters: {max_client_conn: "1000", default_pool_size: "50"}
+    resources:
+      requests: {cpu: 100m, memory: 64Mi}
+      limits: {cpu: "1", memory: 256Mi}
 
 redis:
   mode: bundled

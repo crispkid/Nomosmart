@@ -412,7 +412,30 @@ services:
     logging: *default_logging
     entrypoint: ["/opt/nomosmart/compose-secret-entrypoint.sh", "postgresql", "docker-entrypoint.sh"]
     # A Compose entrypoint override clears the image CMD; preserve it explicitly.
-    command: ["postgres"]
+    # CHG-614 PGTUNE614-001: tuning from POSTGRES_<NAME> in nomosmart.env; each default is PostgreSQL 18's own, so an
+    # unset variable changes nothing. A changed value takes effect when the postgresql service restarts.
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${POSTGRES_SHARED_BUFFERS:-128MB}
+      - -c
+      - max_connections=${POSTGRES_MAX_CONNECTIONS:-100}
+      - -c
+      - effective_cache_size=${POSTGRES_EFFECTIVE_CACHE_SIZE:-4GB}
+      - -c
+      - work_mem=${POSTGRES_WORK_MEM:-4MB}
+      - -c
+      - maintenance_work_mem=${POSTGRES_MAINTENANCE_WORK_MEM:-64MB}
+      - -c
+      - max_wal_size=${POSTGRES_MAX_WAL_SIZE:-1GB}
+      - -c
+      - random_page_cost=${POSTGRES_RANDOM_PAGE_COST:-4}
+      - -c
+      - autovacuum_max_workers=${POSTGRES_AUTOVACUUM_MAX_WORKERS:-3}
+      - -c
+      - autovacuum_vacuum_cost_limit=${POSTGRES_AUTOVACUUM_VACUUM_COST_LIMIT:--1}
+      - -c
+      - max_parallel_workers_per_gather=${POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER:-2}
     tmpfs:
       - /run/nomosmart:rw,noexec,nosuid,nodev,size=16m,mode=0700
       - /docker-entrypoint-initdb.d:rw,noexec,nosuid,nodev,size=1m,mode=0750

@@ -74,7 +74,7 @@ spec:
         - name: postgresql
           image: "{{ .Values.postgresql.image.repository }}:{{ .Values.postgresql.image.tag }}"
           imagePullPolicy: {{ .Values.postgresql.image.pullPolicy }}
-          args: [postgres, -c, ssl=on, -c, ssl_cert_file=/etc/postgresql/tls/tls.crt, -c, ssl_key_file=/etc/postgresql/tls/tls.key, -c, ssl_ca_file=/etc/postgresql/tls/ca.crt]
+          args: [postgres, -c, ssl=on, -c, ssl_cert_file=/etc/postgresql/tls/tls.crt, -c, ssl_key_file=/etc/postgresql/tls/tls.key, -c, ssl_ca_file=/etc/postgresql/tls/ca.crt{{ range $name, $value := include "nomosmart.postgresqlParameters" . | fromJson }}, -c, {{ printf "%s=%v" $name $value | quote }}{{ end }}]
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: ["ALL"]}}
           ports: [{name: postgresql, containerPort: 5432}]
           env:

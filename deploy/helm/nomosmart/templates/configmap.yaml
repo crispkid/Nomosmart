@@ -50,9 +50,14 @@ data:
   ONBOARDING_ADMIN_ALLOW_CIDR: {{ .Values.bootstrap.onboardingAdminAllowCidr | quote }}
   NEO4J_COMMUNITY_ADMIN_EQUIVALENT_ACCEPTED: {{ .Values.acceptedRisks.neo4jCommunityAdminEquivalent | quote }}
   KUBERNETES_SECRET_MOUNT_ROOT: "/var/run/nomosmart-secrets"
-  {{- $generatedBackend := list "REDIS_URL" "REDIS_SENTINEL_NODES" "CELERY_BROKER_URL" "S3_ENDPOINT_URL" "S3_CA_CERT_PATH" "OPENSEARCH_URL" "OPENSEARCH_CA_CERT_PATH" "NEO4J_URI" "NEO4J_CA_CERT_PATH" "OIDC_ISSUER_URL" "OIDC_JWKS_URL" }}
+  {{- if include "nomosmart.postgresqlPooler" . }}
+  NOMOSMART_DB_POOLER_MODE: "transaction"
+  {{- end }}
+  {{- $generatedBackend := list "NOMOSMART_DB_POOLER_MODE" "REDIS_URL" "REDIS_SENTINEL_NODES" "CELERY_BROKER_URL" "S3_ENDPOINT_URL" "S3_CA_CERT_PATH" "OPENSEARCH_URL" "OPENSEARCH_CA_CERT_PATH" "NEO4J_URI" "NEO4J_CA_CERT_PATH" "OIDC_ISSUER_URL" "OIDC_JWKS_URL" }}
   {{- range $key, $value := .Values.backend.env }}
   {{- if and (not (has $key $generatedBackend)) (not (hasKey $uploadSettings $key)) }}
+  {{ $key }}: {{ $value | quote }}
+  {{- else if and (eq $key "NOMOSMART_DB_POOLER_MODE") (not (include "nomosmart.postgresqlPooler" $)) }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}
   {{- end }}

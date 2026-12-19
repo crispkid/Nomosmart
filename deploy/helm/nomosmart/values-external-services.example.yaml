@@ -19,6 +19,9 @@ postgresql:
   mode: external
   operator:
     enabled: false
+  # CHG-614: the CloudNativePG pooler needs the bundled operator cluster; run your own pooler for external PostgreSQL.
+  pooler:
+    enabled: false
   external:
     host: postgresql.external.example.test
     caSecretName: external-postgresql-ca

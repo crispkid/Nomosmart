@@ -44,6 +44,9 @@ spec:
       ssl_min_protocol_version: TLSv1.2
       synchronous_commit: "on"
       wal_level: replica
+      {{- range $name, $value := include "nomosmart.postgresqlParameters" . | fromJson }}
+      {{ $name }}: {{ printf "%v" $value | quote }}
+      {{- end }}
     pg_hba:
       - hostnossl all all all reject
       - hostssl all all all scram-sha-256

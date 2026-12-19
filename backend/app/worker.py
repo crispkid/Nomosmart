@@ -87,6 +87,10 @@ SHORT_TASKS = (
     # CHG-592: both only start or adjust OpenSearch work (update-by-query runs inside OpenSearch).
     "app.worker.upgrade_search_text_indices",
     "app.worker.align_index_replicas",
+    # CHG-614 (found by its regression run): CHG-613's title sync drains for at most 8 seconds; CHG-602's reconcile
+    # rewrites one document's published index entry.
+    "app.worker.sync_document_titles",
+    "app.worker.run_published_index_reconcile",
 )
 LONG_TASKS = (
     # CHG-604 LAYOUT604-001: rewrites index documents from PostgreSQL until every profile uses layout 3.
@@ -544,9 +548,10 @@ def upgrade_search_text_indices_task() -> None:
 
 @celery_app.task(name="app.worker.upgrade_index_layouts")
 def upgrade_index_layouts_task() -> None:
+    from app.db.session import get_direct_session_factory
     from app.domain.index_layout_upgrade import upgrade_index_layouts
 
-    upgrade_index_layouts(get_session_factory(), settings)
+    upgrade_index_layouts(get_direct_session_factory(), settings)  # CHG-614 DIRECT614-001: session-level advisory lock
 
 
 @celery_app.task(name="app.worker.align_index_replicas")

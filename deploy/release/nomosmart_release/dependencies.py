@@ -26,6 +26,7 @@ OFFICIAL_REPOSITORIES = {
     "cloudnativepg_operator": "ghcr.io/cloudnative-pg/cloudnative-pg",
     "barman_cloud_plugin": "ghcr.io/cloudnative-pg/plugin-barman-cloud",
     "barman_cloud_sidecar": "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar",
+    "pgbouncer": "ghcr.io/cloudnative-pg/pgbouncer",  # CHG-614 POOLER614-001: Helm postgresql.pooler
 }
 OFFICIAL_DOWNLOADS = {
     "opensearch_repository_s3": r"https://artifacts\.opensearch\.org/releases/plugins/repository-s3/(\d+\.\d+\.\d+)/repository-s3-\1\.zip",

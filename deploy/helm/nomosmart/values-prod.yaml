@@ -78,6 +78,38 @@ postgresql:
     topologyKey: kubernetes.io/hostname
     podDisruptionBudget:
       minAvailable: 2
+  # CHG-614 D614-05: sized for a reference database node of 256 GB memory and 32 cores. On another node scale with
+  # its memory: shared_buffers 1/4, effective_cache_size 3/4, maintenance_work_mem about 1/128 (at most 2GB);
+  # work_mem = (memory x 1/4) / max_connections; the parallel and worker counts follow the cores; keep the
+  # resources below the node's allocatable memory and cores.
+  parameters:
+    shared_buffers: 64GB
+    effective_cache_size: 192GB
+    work_mem: 64MB
+    maintenance_work_mem: 2GB
+    max_connections: "400"
+    max_wal_size: 16GB
+    min_wal_size: 4GB
+    random_page_cost: "1.1"
+    effective_io_concurrency: "200"
+    autovacuum_max_workers: "8"
+    autovacuum_vacuum_cost_limit: "2000"
+    autovacuum_naptime: 15s
+    max_worker_processes: "32"
+    max_parallel_workers: "16"
+    max_parallel_workers_per_gather: "4"
+    max_parallel_maintenance_workers: "4"
+  resources:
+    requests: {cpu: "16", memory: 192Gi}
+    limits: {cpu: "32", memory: 240Gi}
+  # CHG-614 POOLER614-001 (Q7 B): on in production; read the TLS notes in values.yaml first.
+  pooler:
+    enabled: true
+    instances: 2
+    parameters: {max_client_conn: "2000", default_pool_size: "100"}
+    resources:
+      requests: {cpu: 500m, memory: 128Mi}
+      limits: {cpu: "2", memory: 512Mi}
 
 redis:
   cluster:
