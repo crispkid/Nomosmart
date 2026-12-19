@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.4",
-  "required_version": "086",
+  "required_version": "087",
   "targets": {
     "SQL": {
-      "file": "V086__report_date_indexes.sql",
-      "checksum": -1217303282,
-      "sha256": "254440902a5d1fd72a4ad01286d3cf98c545d2adcc7236e2d99f42f6345098bd"
+      "file": "V087__deletion_path_fk_indexes.sql",
+      "checksum": 891938921,
+      "sha256": "9c9e610940f5dbda8e32517b4af1df47339ae3f0e9c3fcea2387ed160d3323db"
     }
   }
 }
