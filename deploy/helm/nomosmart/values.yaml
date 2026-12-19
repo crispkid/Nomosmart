@@ -224,6 +224,8 @@ backend:
     VALIDATION_SCENARIO_MAX_TURNS: "20"
     REPORT_EXPORT_BATCH_SIZE: "500"
     REPORT_EXPORT_TIMEOUT_SECONDS: "300"
+    # Seconds the report summary and approval statistics may run before answering 503 (5-300).
+    NOMOSMART_REPORT_QUERY_TIMEOUT_SECONDS: "30"
     NOMOSMART_MODEL_USAGE_WRITE_TIMEOUT_SECONDS: "10"
     # Tagging Model calls one document's auto-tag step sends at once (1-16). Calls at once across the
     # deployment = worker replicas x worker.concurrency x this value; keep it within the provider's rate limit.
@@ -271,8 +273,8 @@ worker:
 
 migration:
   # Migration target from deploy/migrations/release-contract.json (077 since CHG-586).
-  requiredVersion: "084"
-  requiredChecksum: "-1788705938"
+  requiredVersion: "086"
+  requiredChecksum: "-1217303282"
   baselineChecksum: ""
   checkTimeoutSeconds: 10
   jdbcUrl: ""

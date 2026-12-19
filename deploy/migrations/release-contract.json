@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.4",
-  "required_version": "084",
+  "required_version": "086",
   "targets": {
     "SQL": {
-      "file": "V084__graph_layers_and_counts.sql",
-      "checksum": -1788705938,
-      "sha256": "54f9f30f06ff93ef99b4ad0f4458e597c6d76919e611b121444c035581ec0412"
+      "file": "V086__report_date_indexes.sql",
+      "checksum": -1217303282,
+      "sha256": "254440902a5d1fd72a4ad01286d3cf98c545d2adcc7236e2d99f42f6345098bd"
     }
   }
 }

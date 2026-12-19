@@ -9,6 +9,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, Download, LoaderCircle, Search } from "lucide-react";
 import { AppShell, ForbiddenState, Panel } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
+import { reportRangeError } from "@/lib/reportRange";
 import { downloadReportCsv, getReportApprovalStats, getReportFilterOptions, getReportSummary, type ReportApprovalStatsResponse, type ReportFilterOptionsResponse, type ReportSummaryResponse } from "@/lib/api";
 import { formatCount } from "@/lib/numberFormat";
 import { formatWaitDuration } from "@/lib/durationFormat";
@@ -186,8 +187,9 @@ export default function ReportsPage() {
 
   async function applyQuery() {
     if (queryLoading) return;
-    if (!draftFilters.dateFrom || !draftFilters.dateTo || draftFilters.dateFrom > draftFilters.dateTo) {
-      setError(t("reportInvalidDateRange"));
+    const rangeError = reportRangeError(draftFilters.scope, draftFilters.dateFrom, draftFilters.dateTo);  // CHG-608 REPORTRANGE608-002
+    if (rangeError) {
+      setError(t(rangeError));
       return;
     }
     setAppliedOptions(filterOptions?.selected_scope === draftFilters.scope ? optionsBinding : null);

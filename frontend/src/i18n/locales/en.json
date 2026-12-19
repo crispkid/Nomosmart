@@ -796,6 +796,8 @@
   "reportFiltersApplied": "Reports currently reflect the last applied query.",
   "reportAppliedRange": "Applied date range",
   "reportInvalidDateRange": "Date from must not be later than date to.",
+  "reportRangeTooLong": "A system-wide report covers at most one year. Choose a shorter date range.",
+  "reportQueryTimeout": "The report took too long. Choose a shorter date range or fewer projects and try again.",
   "reportDownloading": "Downloading…",
   "reportDownloadCsv": "Download CSV",
   "reportTableLoading": "Loading this report…",

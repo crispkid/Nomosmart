@@ -36,6 +36,9 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   model_invocation_rejected: "modelInvocationRejected",
   embedding_dimension_mismatch: "embeddingDimensionMismatch",
   openai_chat_completions_unsupported: "openAiChatCompletionsUnsupported",
+  // CHG-608 REPORTRANGE608-001 / REPORTTIMEOUT608-001: system report range and report query timeout.
+  report_date_range_too_long: "reportRangeTooLong",
+  report_query_timeout: "reportQueryTimeout",
   // CHG-467 REVROUTE467-004/006/010/011: review routing, self-review and approval administration errors.
   review_route_unavailable: "reviewRouteUnavailableError",
   approval_self_review_forbidden: "approvalSelfReviewForbidden",
