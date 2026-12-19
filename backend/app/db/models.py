@@ -984,6 +984,19 @@ class ChunkIdMention(Base):
     chunk_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True)
 
 
+class EvidenceMention(Base):
+    """CHG-611 MENTTBL611-001 (V090): a history row (`source_table`, `source_id`) mentions `mentioned` in its JSON.
+
+    `mentioned` is a lower-case UUID, a staging index name core, an index name, or 'shape:<project id>' when the row's
+    JSON has an unexpected shape. Source tables: 1 chat_records, 2 validation_runs, 3 validation_run_items,
+    4 approval_evidence_manifests, 5 public_api_request_logs. Written only by database triggers; the application reads it.
+    """
+    __tablename__ = "evidence_mentions"
+    mentioned: Mapped[str] = mapped_column(Text, primary_key=True)
+    source_table: Mapped[int] = mapped_column(SmallInteger, primary_key=True)
+    source_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+
+
 class ChunkReference(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     """CHG-442 REF442-001..005 (V064): a textual reference from a chunk to another document (not DocumentReference)."""
     __tablename__ = "chunk_references"

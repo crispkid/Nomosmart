@@ -3,10 +3,11 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import Text, cast, select
+from sqlalchemy import select
 
 from app.core.errors import AppError
-from app.db.models import ApprovalEvidenceManifest, ChatRecord, Chunk, ChunkTag, DocumentVersionTag, Tag
+from app.db.models import Chunk, ChunkTag, DocumentVersionTag, Tag
+from app.domain import evidence_mentions
 from app.domain.graph_projection import PROJECTION_VERSION
 
 BATCH_SIZE = 200
@@ -42,10 +43,9 @@ def protection_reason(session, kind: str, identity: str, project_id: str, versio
             return "postgres_tag_assignment"
     # Immutable manifests and retained citations can outlive a physical source
     # row. A literal UUID occurrence is deliberately a conservative protection.
-    for model, column in ((ApprovalEvidenceManifest, ApprovalEvidenceManifest.manifest),
-                          (ChatRecord, ChatRecord.reference_docs)):
-        if session.scalar(select(model.id).where(cast(column, Text).contains(identity)).limit(1)):
-            return "retained_evidence_reference"
+    # CHG-611 MENTGRAPH611-001 (D611-06): answered by the trigger-kept evidence_mentions table, same two sources.
+    if evidence_mentions.mentioned(session, [identity], (evidence_mentions.APPROVAL_EVIDENCE, evidence_mentions.CHAT_RECORDS)):
+        return "retained_evidence_reference"
     return None
 
 

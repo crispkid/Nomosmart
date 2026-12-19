@@ -16,6 +16,7 @@ from sqlalchemy import Text, cast, delete, or_, select, text
 from app.core.config import get_settings
 from app.core.errors import AppError, error_code
 from app.db import models as m
+from app.domain import evidence_mentions
 from app.domain.content_pipeline_evidence import BODY_KEYS, DERIVED_BODY_STEPS
 from app.domain.content_update_cleanup import delete_retired_index, require_unprotected_version, verify_committed_candidate
 from app.domain.document_content_updates import can_edit_content
@@ -148,26 +149,42 @@ def check_chunk_fks(session):
         reject("soft_residue_unknown_reference")
 
 
+REFERENCE_TABLES = ("chat_records", "validation_runs", "validation_run_items", "approval_evidence_manifests",
+                    "public_api_request_logs")
+
+
+def history_checks(session, scope, tokens):
+    """The checks of history that other versions and records keep (MENTCHK611-001, MENTSTEP611-001, MENTSHAPE611-001).
+
+    Index lookups and a scan bounded to related versions, so they run once before any lock is taken (MENTLOCK611-001)
+    and again under the parent locks.
+    """
+    # CHG-611: the trigger-kept evidence_mentions table answers "does any record, in any project, mention these".
+    if evidence_mentions.mentioned(session, tokens):
+        reject("soft_residue_history_reference")
+    # MENTSTEP611-001 (Q1 B): only versions that can carry these chunks keep pipeline payloads naming them: the
+    # document's other versions and versions copied from this document or version (CHG-609 D609-06).
+    related = select(m.DocumentVersion.id).where(m.DocumentVersion.id != scope.version_id, or_(
+        m.DocumentVersion.document_id == scope.document_id, m.DocumentVersion.source_document_id == scope.document_id,
+        m.DocumentVersion.source_version_id == scope.version_id))
+    foreign_payloads = or_(*(cast(col, Text).contains(token, autoescape=True)
+        for col in (m.PipelineRunStep.artifact_payload, m.PipelineRunStep.input_artifact_ref, m.PipelineRunStep.output_artifact_ref)
+        for token in tokens))
+    if session.scalar(select(m.PipelineRunStep.id).join(m.PipelineRun).where(
+            m.PipelineRun.document_version_id.in_(related), foreign_payloads).limit(1)):
+        reject("soft_residue_history_reference")
+    # Unexpected JSON shape in same-project evidence is not an empty reference set (marked by the triggers).
+    if evidence_mentions.shape_anomaly(session, scope.project_id):
+        reject("soft_residue_unknown_reference")
+
+
 def reference_inventory(session, scope, identities):
     """Conservatively refuse referenced history; never copy questions or answers."""
     check_chunk_fks(session)
     tokens = sorted(set(map(str, (scope.document_id, scope.version_id, *identities))))
     if len(tokens) > BATCH:
         reject("soft_residue_plan_too_large")
-    reference_columns = ((m.ChatRecord, (m.ChatRecord.reference_docs, m.ChatRecord.selected_document_version_ids)),
-        (m.ValidationRun, (m.ValidationRun.execution_manifest, m.ValidationRun.selected_document_ids)),
-        (m.ValidationRunItem, (m.ValidationRunItem.reference_docs, m.ValidationRunItem.selected_document_ids)),
-        (m.ApprovalEvidenceManifest, (m.ApprovalEvidenceManifest.manifest,)),
-        (m.PublicApiRequestLog, (m.PublicApiRequestLog.citations, m.PublicApiRequestLog.selected_document_ids,
-            m.PublicApiRequestLog.selected_document_version_ids)))
-    summaries = []
-    for model, columns in reference_columns:
-        # Global occurrence search also catches cross-project references.
-        predicate = or_(*(cast(col, Text).contains(token, autoescape=True) for col in columns for token in tokens))
-        ids = list(session.scalars(select(model.id).where(predicate).limit(BATCH + 1)))
-        if ids:
-            reject("soft_residue_history_reference")
-        summaries.append({"table": model.__tablename__, "references": 0})
+    history_checks(session, scope, tokens)
     # Direct version references may have empty JSON. Keep all such evidence.
     for model in (m.ChatRecord, m.ValidationRun):
         if session.scalar(select(model.id).where(model.document_version_id == scope.version_id).limit(1)):
@@ -180,12 +197,6 @@ def reference_inventory(session, scope, identities):
     if session.scalar(select(m.ChunkReference.id).where(m.ChunkReference.document_id == scope.document_id).limit(1)):
         reject("soft_residue_history_reference")
     if session.scalar(select(m.DocumentReference.id).where(m.DocumentReference.source_document_id == scope.document_id).limit(1)):
-        reject("soft_residue_history_reference")
-    foreign_payloads = or_(*(cast(col, Text).contains(token, autoescape=True)
-        for col in (m.PipelineRunStep.artifact_payload, m.PipelineRunStep.input_artifact_ref, m.PipelineRunStep.output_artifact_ref)
-        for token in tokens))
-    if session.scalar(select(m.PipelineRunStep.id).join(m.PipelineRun).where(
-            m.PipelineRun.document_version_id != scope.version_id, foreign_payloads).limit(1)):
         reject("soft_residue_history_reference")
     if session.scalar(select(m.DocumentReferenceEvent.id).where(or_(
             m.DocumentReferenceEvent.old_source_version_id == scope.version_id,
@@ -205,29 +216,18 @@ def reference_inventory(session, scope, identities):
     if session.scalar(select(m.OutboxEvent.id).where(m.OutboxEvent.project_id == scope.project_id,
             m.OutboxEvent.status.in_(("pending", "processing"))).limit(1)):
         reject("soft_residue_active_work")
-    # Unexpected JSON shape in same-project evidence is not an empty reference set.
-    for model, columns in reference_columns:
-        if not hasattr(model, "project_id"):
-            query = select(model.id, *columns).join(m.ValidationRun, m.ValidationRun.id == m.ValidationRunItem.run_id).where(m.ValidationRun.project_id == scope.project_id)
-        else:
-            query = select(model.id, *columns).where(model.project_id == scope.project_id)
-        for row in session.execute(query.execution_options(yield_per=BATCH)):
-            for col, value in zip(columns, row[1:], strict=True):
-                expected = dict if col.key in {"execution_manifest", "manifest"} else list
-                if not isinstance(value, expected):
-                    reject("soft_residue_unknown_reference")
-                if expected is list and col.key in {"reference_docs", "citations"} and any(not isinstance(v, dict) for v in value):
-                    reject("soft_residue_unknown_reference")
-                if expected is list and col.key.startswith("selected_document"):
-                    try:
-                        for identity in value:
-                            UUID(identity)
-                    except (ValueError, TypeError, AttributeError):
-                        reject("soft_residue_unknown_reference")
-                if expected is dict and value.get("state") == "legacy_manifest_unavailable":
-                    reject("soft_residue_unknown_reference")
-            summaries.append({"table": model.__tablename__, "id": str(row[0]), "hash": digest(list(row[1:]))})
-    return digest(summaries)
+    # D611-05: every check above refuses on any reference, so the digest records that none was found; it does not
+    # hash unrelated records, whose arrival would otherwise stop a planned cleanup.
+    return digest({"schema": "evidence-mentions-v1", "tables": [{"table": name, "references": 0} for name in REFERENCE_TABLES]})
+
+
+def preflight(session, scope):
+    """MENTLOCK611-001 (D611-07): the history checks before any parent lock, so a refusal never holds the project."""
+    old = list(session.scalars(select(m.Chunk.id).where(m.Chunk.document_version_id == scope.version_id,
+        m.Chunk.status == "superseded").limit(BATCH + 1)))
+    if len(old) > BATCH:
+        reject("soft_residue_plan_too_large")
+    history_checks(session, scope, sorted({str(scope.document_id), str(scope.version_id), *map(str, old)}))
 
 
 def referenced_from_other_versions(session, version_id, ids):
@@ -352,6 +352,7 @@ def _save(session, version, run):
 
 
 def plan_cleanup(session, settings, scope, context, *, manifest, plan_sha256, idempotency_key):
+    preflight(session, scope)
     project, document, version = locked_scope(session, scope, context)
     existing = (version.chunk_strategy or {}).get(KEY)
     if existing:
@@ -499,6 +500,9 @@ def verify_retirement(session, settings, scope, context, run):
 
 def execute_cleanup(session, settings, scope, context, *, run_id, manifest_sha256, plan_sha256):
     """One explicit claim. Failure is durable and never automatically replayed."""
+    unlocked = session.scalar(select(m.DocumentVersion.chunk_strategy).where(m.DocumentVersion.id == scope.version_id))
+    if ((unlocked or {}).get(KEY) or {}).get("state") == "planned":
+        preflight(session, scope)
     project, document, version = locked_scope(session, scope, context)
     saved = (version.chunk_strategy or {}).get(KEY)
     if (not isinstance(saved, dict) or saved.get("run_id") != str(run_id) or saved.get("manifest_sha256") != manifest_sha256

@@ -16,11 +16,11 @@ import json
 import re
 from uuid import UUID
 
-from sqlalchemy import Text, cast, or_, select
+from sqlalchemy import or_, select
 
 from app.core.errors import AppError
-from app.db.models import (ActiveVersionManifest, ApprovalEvidenceManifest, DocumentContentUpdate,
-                           DocumentVersion, EmbeddingBuild, PipelineRunStep)
+from app.db.models import ActiveVersionManifest, DocumentContentUpdate, DocumentVersion, EmbeddingBuild, PipelineRunStep
+from app.domain import evidence_mentions
 
 OWNER_FORMAT = "content-index-owner-v1"
 OWNER_META = "nomosmart_content_owner"
@@ -153,8 +153,8 @@ def check_index_references(session, version, index_name):
                 EmbeddingBuild.document_version_id != version.id)).limit(1))
         or session.scalar(select(ActiveVersionManifest.id).join(EmbeddingBuild,
             EmbeddingBuild.id == ActiveVersionManifest.embedding_build_id).where(EmbeddingBuild.index_name == index_name).limit(1))
-        or session.scalar(select(ApprovalEvidenceManifest.id).where(
-            cast(ApprovalEvidenceManifest.manifest, Text).contains(index_name, autoescape=True)).limit(1))
+        # CHG-611 MENTGRAPH611-001: approval evidence naming the index, from the trigger-kept evidence_mentions table.
+        or evidence_mentions.mentioned(session, [index_name], (evidence_mentions.APPROVAL_EVIDENCE,))
         or session.scalar(select(DocumentContentUpdate.id).where(
             DocumentContentUpdate.document_version_id != version.id,
             or_(DocumentContentUpdate.checkpoint["staging_index"].astext == index_name,
