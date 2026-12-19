@@ -2,7 +2,7 @@
 
 Derived status (D495-08): an archived project is `deactivated`; otherwise `processing` while any document
 version has an unfinished pipeline run, `published` when at least one document is published, else `draft`.
-Chunk count counts the active chunks of currently published versions of live documents.
+Chunk count counts the active chunks of currently published versions of live documents (manifest counts, CHG-608).
 """
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from uuid import UUID
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
-from app.db.models import Chunk, Document, DocumentVersion, PipelineRun, Project, ProjectOwner, User
+from app.db.models import ActiveVersionManifest, Document, PipelineRun, Project, ProjectOwner, User
 
 ACTIVE_PIPELINE_STATUSES = ("queued", "running", "waiting_action")
 DERIVED_STATUSES = ("processing", "published", "draft", "deactivated")
@@ -38,12 +38,13 @@ def published_document_count_expression():
 
 
 def chunk_count_expression():
+    """CHG-608 PROJCOUNT608-001: the sum of the chunk counts kept on each visible document's manifest (CHG-607).
+
+    The manifest count is the live version's active chunks, so the project list never reads the chunks table.
+    """
     return (
-        select(func.count(Chunk.id))
-        .join(DocumentVersion, DocumentVersion.id == Chunk.document_version_id)
-        .join(Document, Document.id == Chunk.document_id)
-        .where(Chunk.project_id == Project.id, Chunk.status == "active", DocumentVersion.status == "active",
-               DocumentVersion.published_at.is_not(None), Document.is_deleted.is_(False))
+        select(func.coalesce(func.sum(ActiveVersionManifest.graph_chunk_count), 0))
+        .where(ActiveVersionManifest.project_id == Project.id, ActiveVersionManifest.graph_visible.is_(True))
         .correlate(Project)
         .scalar_subquery()
     )

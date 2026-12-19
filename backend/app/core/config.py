@@ -329,6 +329,8 @@ class Settings(MigrationProbeSettings):
     # CHG-442 REF442-006: Q&A adds chunks of documents linked by references to the retrieved ones.
     report_export_batch_size: int = Field(default=500, ge=50, le=2000)
     report_export_timeout_seconds: int = Field(default=300, ge=30, le=3600)
+    # CHG-608 REPORTTIMEOUT608-001: statement timeout of the report summary and approval statistics.
+    report_query_timeout_seconds: int = Field(default=30, ge=5, le=300, validation_alias="NOMOSMART_REPORT_QUERY_TIMEOUT_SECONDS")
     deployment_bootstrap_release: str = ""
     kubernetes_secret_mount_root: str = "/var/run/nomosmart-secrets"
     compose_secret_mount_root: str = "/run/secrets"

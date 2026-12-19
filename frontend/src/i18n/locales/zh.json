@@ -796,6 +796,8 @@
   "reportFiltersApplied": "目前報表已套用上次查詢條件。",
   "reportAppliedRange": "已套用日期",
   "reportInvalidDateRange": "起日不可晚於迄日。",
+  "reportRangeTooLong": "系統範圍的報表最長 1 年，請縮小日期範圍。",
+  "reportQueryTimeout": "報表查詢時間過長，請縮小日期範圍或專案範圍後再試。",
   "reportDownloading": "下載中…",
   "reportDownloadCsv": "下載 CSV",
   "reportTableLoading": "正在載入這張報表…",

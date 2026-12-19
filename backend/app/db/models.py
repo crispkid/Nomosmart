@@ -593,6 +593,8 @@ class Document(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     is_deleted: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     created_by: Mapped[UUID | None] = mapped_column(PGUUID(as_uuid=True), ForeignKey("users.id"))
     lock_version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    # CHG-608 REPORTIDX608-001 (V085): written at the first publication and never changed by a republish.
+    first_published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class DocumentVersion(UUIDPrimaryKeyMixin, TimestampMixin, Base):

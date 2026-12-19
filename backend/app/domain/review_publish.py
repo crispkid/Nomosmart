@@ -596,6 +596,8 @@ def publish_version(
     version.inactive_reason = None
     version.lock_version += 1
     document.status = "active"
+    if document.first_published_at is None:
+        document.first_published_at = now  # CHG-608 REPORTIDX608-001: a republish keeps the first time
     # CHG-602 SCOPE602-001: after this commit the previous version's index documents are removed.
     from app.domain.published_index_reconcile import enqueue_published_index_reconcile
     enqueue_published_index_reconcile(session, project=project, document_id=document.id)

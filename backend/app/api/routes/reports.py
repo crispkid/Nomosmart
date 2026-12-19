@@ -5,7 +5,8 @@ from app.db.models import OCRDocumentReceipt
 import asyncio
 import math
 from dataclasses import dataclass
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from time import monotonic
@@ -14,6 +15,7 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
 from sqlalchemy import and_, case, func, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
 from app.api.blocking import run_blocking
@@ -283,6 +285,8 @@ def get_report_summary(
     decision = policy.decide(scope=scope, project_id=project_id, topic=topic)
     scope = decision.scope
     _validate_date_range(date_from, date_to)
+    requested_from, requested_to = date_from, date_to
+    date_from, date_to = _scope_date_range(scope, date_from, date_to, SYSTEM_DEFAULT_WINDOW)
     scoped_project_ids = decision.project_ids
     model_filters = ReportModelFilters(
         model_type=model_type,
@@ -292,6 +296,7 @@ def get_report_summary(
     )
 
     def compute():
+        _set_report_statement_timeout(session, get_settings().report_query_timeout_seconds)
         rows, total_rows = _topic_page(
             session,
             topic=topic,
@@ -303,20 +308,22 @@ def get_report_summary(
             model_filters=model_filters,
         )
         return (
-            _summary_metrics(session, scoped_project_ids, date_from, date_to),
+            _summary_metrics(session, scoped_project_ids, date_from, date_to, recent=(requested_from, requested_to)),
             _project_rankings(session, scoped_project_ids, date_from, date_to, 100),
             rows,
             total_rows,
         )
 
     # CHG-577 RPTCACHE577-001: the result for this decided scope, range, topic, page and filters is reused for 30 s.
-    metrics, rankings, rows, total_rows = report_summary_cache.cached(
-        (
-            report_summary_cache.summary_key(scoped_project_ids, date_from, date_to),
-            topic, page, page_size, model_type, usage_purpose, source_channel, usage_status,
-        ),
-        compute,
-    )
+    # The key holds the requested range: an open-ended system range ends "now", which differs on every request.
+    with _report_query_timeout(session):
+        metrics, rankings, rows, total_rows = report_summary_cache.cached(
+            (
+                report_summary_cache.summary_key(scoped_project_ids, requested_from, requested_to),
+                topic, page, page_size, model_type, usage_purpose, source_channel, usage_status,
+            ),
+            compute,
+        )
     total_pages = math.ceil(total_rows / page_size) if total_rows else 0
     if page > 1 and (total_pages == 0 or page > total_pages):
         raise AppError(
@@ -359,9 +366,10 @@ def get_report_approval_stats(
     _validate_date_range(date_from, date_to)
     # A date without an offset (as /reports/summary accepts) is read as UTC, so week buckets stay comparable.
     date_from, date_to = (value.replace(tzinfo=UTC) if value is not None and value.tzinfo is None else value for value in (date_from, date_to))
-    window_to = date_to or datetime.now(UTC)
-    window_from = date_from or (window_to - APPROVAL_STATS_DEFAULT_WINDOW)
-    stats = _insights.decision_stats(session, decision.project_ids, window_from, window_to)
+    window_from, window_to = _scope_date_range(decision.scope, date_from, date_to, APPROVAL_STATS_DEFAULT_WINDOW, always=True)
+    with _report_query_timeout(session):
+        _set_report_statement_timeout(session, get_settings().report_query_timeout_seconds)
+        stats = _insights.decision_stats(session, decision.project_ids, window_from, window_to)
     return ReportApprovalStatsResponse(scope=decision.scope, project_id=project_id, date_from=window_from, date_to=window_to, **stats)
 
 
@@ -386,6 +394,7 @@ def export_report_csv(
     decision = policy.decide(scope=scope, project_id=project_id, topic=topic)
     scope = decision.scope
     _validate_date_range(date_from, date_to)
+    date_from, date_to = _scope_date_range(scope, date_from, date_to, SYSTEM_DEFAULT_WINDOW)
     scoped_project_ids = decision.project_ids
     settings = get_settings()
     model_filters = ReportModelFilters(
@@ -566,6 +575,47 @@ def _validate_date_range(date_from: datetime | None, date_to: datetime | None) -
         raise AppError("report_date_range_invalid", "date_from must be before date_to", status_code=422)
 
 
+SYSTEM_DEFAULT_WINDOW = timedelta(days=30)
+SYSTEM_MAX_RANGE = timedelta(days=366)
+
+
+def _scope_date_range(scope: str, date_from: datetime | None, date_to: datetime | None, default: timedelta,
+                      *, always: bool = False) -> tuple[datetime | None, datetime | None]:
+    """CHG-608 REPORTRANGE608-001: the date range a report uses.
+
+    The system scope always gets a bounded range: a missing end is now, a missing start is `default` before the end,
+    and a range longer than 366 days is refused. Other scopes keep the range they asked for (`always` fills the
+    missing ends for them too, as the approval statistics did before).
+    """
+    if scope != "system" and not always:
+        return date_from, date_to
+    naive = any(value is not None and value.tzinfo is None for value in (date_from, date_to))
+    now = datetime.now(UTC).replace(tzinfo=None) if naive else datetime.now(UTC)
+    date_to = date_to or now
+    date_from = date_from or (date_to - default)
+    if scope == "system" and _as_utc(date_to) - _as_utc(date_from) > SYSTEM_MAX_RANGE:
+        raise AppError("report_date_range_too_long", "A system report covers at most 366 days; choose a shorter range",
+                       status_code=422, details={"max_days": SYSTEM_MAX_RANGE.days})
+    return date_from, date_to
+
+
+def _as_utc(value: datetime) -> datetime:
+    return value.replace(tzinfo=UTC) if value.tzinfo is None else value
+
+
+@contextmanager
+def _report_query_timeout(session: Session) -> Iterator[None]:
+    """CHG-608 REPORTTIMEOUT608-001: a report query cancelled by `statement_timeout` answers 503."""
+    try:
+        yield
+    except DBAPIError as exc:
+        if getattr(exc.orig, "sqlstate", None) != "57014" and getattr(exc.orig, "pgcode", None) != "57014":
+            raise
+        session.rollback()
+        raise AppError("report_query_timeout", "The report took too long; choose a shorter range or fewer projects",
+                       status_code=503) from exc
+
+
 def _scope_project_count(session: Session, project_ids: set[UUID] | None) -> int:
     statement = select(func.count()).select_from(Project)
     if project_ids is not None:
@@ -573,8 +623,10 @@ def _scope_project_count(session: Session, project_ids: set[UUID] | None) -> int
     return int(session.scalar(statement) or 0)
 
 
-def _summary_metrics(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None) -> list[ReportMetricCard]:
-    original_from, original_to = date_from, date_to
+def _summary_metrics(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None,
+                     *, recent: tuple[datetime | None, datetime | None] | None = None) -> list[ReportMetricCard]:
+    # `recent` is the requested range: the period cards keep their 7-day window when it is open-ended (D608-04).
+    original_from, original_to = recent if recent is not None else (date_from, date_to)
     # CHG-524 QBATCH524-006: the full-range chat figures in one query.
     chat_count, citation_count, avg_latency = session.execute(_chat_filters(select(
         func.count(ChatRecord.id),
@@ -592,8 +644,9 @@ def _summary_metrics(session: Session, project_ids: set[UUID] | None, date_from:
         ReportMetricCard(key="pipeline_running_count", label="Processing", value=_count_processing_versions(session, project_ids)),
     ]
     # FIX493-001: import success rate of finished extraction runs; without finished runs there is no rate (UI shows "—").
-    if date_from is None and date_to is None:
-        date_from = datetime.now(UTC) - HOME_SUCCESS_RATE_WINDOW
+    # An open-ended request (the home page) keeps the 7-day window even when the system scope bounded the range.
+    if original_from is None and original_to is None:
+        date_from, date_to = datetime.now(UTC) - HOME_SUCCESS_RATE_WINDOW, None
     completed, failed = _count_finished_imports(session, project_ids, date_from, date_to)
     if completed + failed:
         cards.append(ReportMetricCard(key="success_rate", label="Success Rate", value=_rate(completed, completed + failed)))
@@ -663,16 +716,13 @@ def _count_published_documents(session: Session, project_ids: set[UUID] | None) 
 
 
 def _count_first_published(session: Session, project_ids: set[UUID] | None, date_from: datetime, date_to: datetime) -> int:
-    """Published documents whose first publication falls in the window (republishing does not count again)."""
-    first = (
-        select(DocumentVersion.document_id, func.min(DocumentVersion.published_at).label("first_published_at"))
-        .where(DocumentVersion.published_at.is_not(None))
-        .group_by(DocumentVersion.document_id)
-        .subquery()
-    )
+    """Published documents whose first publication falls in the window (republishing does not count again).
+
+    CHG-608 REPORTIDX608-001: the first publication time is kept on the document (V085).
+    """
     query = _live_document_filters(
-        select(func.count(Document.id)).join(first, first.c.document_id == Document.id).where(
-            Document.status == "active", first.c.first_published_at >= date_from, first.c.first_published_at <= date_to),
+        select(func.count(Document.id)).where(
+            Document.status == "active", Document.first_published_at >= date_from, Document.first_published_at <= date_to),
         project_ids)
     return int(session.scalar(query) or 0)
 
@@ -714,6 +764,7 @@ def _station_document_counts(session: Session, project_ids: set[UUID] | None) ->
 
 
 HOME_SUCCESS_RATE_WINDOW = timedelta(days=7)
+ACTIVE_USER_WINDOW = timedelta(days=30)
 ACTIVE_PIPELINE_STATUSES = ("queued", "running", "waiting_action")
 
 
@@ -968,46 +1019,24 @@ def _project_report_statement(
         statement = statement.where(Project.id.in_(project_ids))
     if topic != "project_ranking":
         return statement.order_by(Project.name, Project.id)
-    chat_count = _correlated_project_count(
-        ChatRecord,
-        ChatRecord.created_at,
-        date_from,
-        date_to,
-    )
-    validation_count = _correlated_project_count(
-        ValidationRun,
-        ValidationRun.created_at,
-        date_from,
-        date_to,
-    )
-    pipeline_count = _correlated_project_count(
-        PipelineRun,
-        PipelineRun.created_at,
-        date_from,
-        date_to,
-    )
-    return statement.order_by(
-        chat_count.desc(),
-        validation_count.desc(),
-        pipeline_count.desc(),
-        Project.id,
-    )
+    # CHG-608: one grouped count per table over the range (served by the created_at indexes) instead of one count per project.
+    order = []
+    for model in (ChatRecord, ValidationRun, PipelineRun):
+        counts = _grouped_project_count(model, project_ids, date_from, date_to)
+        statement = statement.outerjoin(counts, counts.c.project_id == Project.id)
+        order.append(func.coalesce(counts.c.count, 0).desc())
+    return statement.order_by(*order, Project.id)
 
 
-def _correlated_project_count(
-    model,
-    date_column,
-    date_from: datetime | None,
-    date_to: datetime | None,
-):
-    statement = select(func.count()).select_from(model).where(
-        model.project_id == Project.id
-    )
+def _grouped_project_count(model, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None):
+    statement = select(model.project_id.label("project_id"), func.count().label("count"))
+    if project_ids is not None:
+        statement = statement.where(model.project_id.in_(project_ids))
     if date_from is not None:
-        statement = statement.where(date_column >= date_from)
+        statement = statement.where(model.created_at >= date_from)
     if date_to is not None:
-        statement = statement.where(date_column <= date_to)
-    return statement.correlate(Project).scalar_subquery()
+        statement = statement.where(model.created_at <= date_to)
+    return statement.group_by(model.project_id).subquery()
 
 
 def _project_batch_rows(
@@ -1428,7 +1457,9 @@ def _project_ranking_rows(session: Session, project_ids: set[UUID] | None, date_
     validation_counts = _grouped_values(session, ValidationRun.project_id, ids, *_date_conditions(ValidationRun.created_at, date_from, date_to))
     document_counts = _grouped_values(session, Document.project_id, ids, Document.is_deleted.is_(False))
     active_documents = _grouped_values(session, Document.project_id, ids, Document.status == "active", Document.is_deleted.is_(False))
-    active_users = _grouped_values(session, ChatRecord.project_id, ids, value=func.count(func.distinct(ChatRecord.created_by)))
+    # CHG-608 D608-09: people who asked in the last 30 days, as the column name says (it used to read all history).
+    active_users = _grouped_values(session, ChatRecord.project_id, ids, ChatRecord.created_at >= datetime.now(UTC) - ACTIVE_USER_WINDOW,
+                                   value=func.count(func.distinct(ChatRecord.created_by)))
     rows: list[dict] = []
     for project in projects:
         pipeline_total = int(pipeline_totals.get(project.id, 0))

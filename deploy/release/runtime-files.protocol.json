@@ -116,6 +116,8 @@
     "deploy/helm/nomosmart/files/sql/V082__drop_moved_version_payload_copies.sql",
     "deploy/helm/nomosmart/files/sql/V083__embedding_profile_index_layout.sql",
     "deploy/helm/nomosmart/files/sql/V084__graph_layers_and_counts.sql",
+    "deploy/helm/nomosmart/files/sql/V085__document_first_published_at.sql",
+    "deploy/helm/nomosmart/files/sql/V086__report_date_indexes.sql",
     "deploy/helm/nomosmart/templates/NOTES.txt",
     "deploy/helm/nomosmart/templates/_auth-keyring.tpl",
     "deploy/helm/nomosmart/templates/_bootstrap-init.tpl",
@@ -319,6 +321,8 @@
     "sql/migrations/V081__data_shape_before_bulk_import.sql",
     "sql/migrations/V082__drop_moved_version_payload_copies.sql",
     "sql/migrations/V083__embedding_profile_index_layout.sql",
-    "sql/migrations/V084__graph_layers_and_counts.sql"
+    "sql/migrations/V084__graph_layers_and_counts.sql",
+    "sql/migrations/V085__document_first_published_at.sql",
+    "sql/migrations/V086__report_date_indexes.sql"
   ]
 }
