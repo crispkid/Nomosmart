@@ -27,7 +27,7 @@ from app.domain.file_processing_dispatch import (TOPIC as DOCUMENT_TOPIC, claim_
 from app.domain.graph_sync_jobs import GRAPH_SYNC_TOPIC, execute_graph_sync_job
 from app.domain.notifications import NOTIFICATION_TOPIC, execute_notification_event
 from app.domain.project_archival import ARCHIVE_CLEANUP_TOPIC, execute_project_archive_cleanup, recover_stale_project_archive_runs
-from app.domain.embedding_rebuild import TOPIC as EMBEDDING_REBUILD_TOPIC, execute_embedding_rebuild, rebuild_running_projects, recover_embedding_rebuilds, retry_rebuild_cleanup
+from app.domain.embedding_rebuild import ESTIMATE_TOPIC as EMBEDDING_ESTIMATE_TOPIC, TOPIC as EMBEDDING_REBUILD_TOPIC, execute_embedding_rebuild, execute_rebuild_estimate, rebuild_running_projects, recover_embedding_rebuilds, retry_rebuild_cleanup
 from app.domain.public_api_retention import enforce_public_api_retention
 from app.domain.staging_retention import TOPIC as STAGING_RETENTION_TOPIC, execute_retention, recover_due_jobs
 from app.domain.published_index_reconcile import TOPIC as PUBLISHED_INDEX_TOPIC, reconcile_published_document
@@ -103,6 +103,7 @@ LONG_TASKS = (
     "app.worker.cleanup_authentication_retention",
     "app.worker.run_staging_retention",
     "app.worker.run_embedding_rebuild",
+    "app.worker.run_embedding_rebuild_estimate",
 )
 
 
@@ -267,7 +268,7 @@ def dispatch_outbox() -> None:
     with factory.begin() as session:
         now = datetime.now(UTC)
         events = list(session.scalars(select(OutboxEvent).where(
-            OutboxEvent.topic.in_(("identity.directory-sync.v2.requested", "validation.run.requested", "data_source.sync.requested", GRAPH_SYNC_TOPIC, NOTIFICATION_TOPIC, RECONCILIATION_TOPIC, CONTENT_UPDATE_TOPIC, ARCHIVE_CLEANUP_TOPIC, STAGING_RETENTION_TOPIC, EMBEDDING_REBUILD_TOPIC, PUBLISHED_INDEX_TOPIC)),
+            OutboxEvent.topic.in_(("identity.directory-sync.v2.requested", "validation.run.requested", "data_source.sync.requested", GRAPH_SYNC_TOPIC, NOTIFICATION_TOPIC, RECONCILIATION_TOPIC, CONTENT_UPDATE_TOPIC, ARCHIVE_CLEANUP_TOPIC, STAGING_RETENTION_TOPIC, EMBEDDING_REBUILD_TOPIC, EMBEDDING_ESTIMATE_TOPIC, PUBLISHED_INDEX_TOPIC)),
             OutboxEvent.available_at <= now,
             or_(OutboxEvent.status == "pending", (OutboxEvent.status == "dispatching") & (OutboxEvent.lease_expires_at < now)),
         ).with_for_update(skip_locked=True).limit(20)))
@@ -448,6 +449,7 @@ def _outbox_task(topic: str):
         ARCHIVE_CLEANUP_TOPIC: run_project_archive_cleanup,
         STAGING_RETENTION_TOPIC: run_staging_retention,
         EMBEDDING_REBUILD_TOPIC: run_embedding_rebuild,
+        EMBEDDING_ESTIMATE_TOPIC: run_embedding_rebuild_estimate,
         PUBLISHED_INDEX_TOPIC: run_published_index_reconcile,
     }
     return tasks[topic]
@@ -503,6 +505,12 @@ def run_project_archive_cleanup(run_id: str) -> None:
 def run_embedding_rebuild(run_id: str) -> None:
     """CHG-511 REEMB511-003: failures are recorded on the run itself; the task never retries a paid call."""
     execute_embedding_rebuild(get_session_factory(), run_id=UUID(run_id), settings=settings)
+
+
+@celery_app.task(name="app.worker.run_embedding_rebuild_estimate", acks_late=True, reject_on_worker_lost=True)
+def run_embedding_rebuild_estimate(estimate_id: str) -> None:
+    """CHG-610 RBEST610-001: counts the rebuild of one project in the background; no model is called."""
+    execute_rebuild_estimate(get_session_factory(), estimate_id=UUID(estimate_id), settings=settings)
 
 
 @celery_app.task(name="app.worker.recover_embedding_rebuilds")

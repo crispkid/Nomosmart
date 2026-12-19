@@ -347,7 +347,8 @@ def project_model_change_impact(payload: ProjectModelChangeImpactRequest, contex
         project = session.get(Project, project_id)
         if project is None:
             raise AppError("project_not_found", "Project was not found", status_code=404)
-        items.append(model_change_impact(session, project, proposed, visible_project_ids=visible))
+        items.append(model_change_impact(session, project, proposed, visible_project_ids=visible, actor_user_id=context.user_id))
+    session.commit()  # CHG-610 RBEST610-001: a background estimate may have been queued
     return ProjectModelChangeImpactResponse(items=items)
 
 

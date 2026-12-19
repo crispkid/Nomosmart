@@ -90,10 +90,10 @@ export type {
   PromptTrialResponse, ProjectModelChangeImpactItem, ProjectModelSelection
 } from "./apiClient/promptRequests";
 export {
-  getProjectEmbeddingRebuild, getEmbeddingChangeOverview, getEmbeddingChangeImpact, changeProjectEmbedding, rebuildConsent, rebuildBlocked
+  getProjectEmbeddingRebuild, getEmbeddingChangeOverview, getEmbeddingChangeImpact, changeProjectEmbedding, rebuildConsent, rebuildBlocked, estimatePending
 } from "./apiClient/embeddingRebuildRequests";
 export type {
-  EmbeddingRebuildConsent, EmbeddingRebuildDocument, EmbeddingRebuildEstimate, EmbeddingRebuildPlan, EmbeddingRebuildRun,
+  EmbeddingRebuildConsent, EmbeddingRebuildDocument, EmbeddingRebuildEstimate, EmbeddingRebuildEstimateJob, EmbeddingRebuildPlan, EmbeddingRebuildRun,
   ProjectEmbeddingRebuildStatus, EmbeddingChangeProject, EmbeddingChangeOverview, EmbeddingChangeRequest
 } from "./apiClient/embeddingRebuildRequests";
 export {

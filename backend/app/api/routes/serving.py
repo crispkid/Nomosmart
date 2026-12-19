@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from sqlalchemy import func, or_, select, update
 from sqlalchemy.orm import Session
 
+from app.domain.embedding_rebuild import mark_question_request
 from app.domain.project_access import get_scoped_project as _get_scoped_project
 from app.domain.chat_conversations import conversation_identities, hold_conversation, lock_conversation, require_conversation_identity, validate_visible_identity
 from app.api.schemas import (
@@ -652,6 +653,7 @@ def delete_project_chat_conversation(
 
 @router.post("/projects/{project_id}/chat/records/{record_id}/feedback", response_model=ProjectChatRecordResponse)
 def update_project_chat_feedback(project_id: UUID, record_id: UUID, payload: ProjectChatFeedbackPayload, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> ProjectChatRecordResponse:
+    mark_question_request()  # CHG-610 RBQA610-001 (D610-03): feedback on an answer is part of asking
     project = _get_scoped_project(session, project_id, context)
     # Needs the chat_test operation of the member's role template.
     require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514

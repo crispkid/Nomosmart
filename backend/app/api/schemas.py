@@ -139,6 +139,7 @@ class EmbeddingRebuildConsent(BaseModel):
     rebuild: bool = False
     estimate_acknowledged: bool = False
     shown_estimate: dict[Annotated[str, StringConstraints(max_length=40)], int] | None = Field(default=None, max_length=10)
+    estimate_id: UUID | None = None  # CHG-610 RBEST610-002: the background estimate that was shown
 
 
 class EmbeddingRebuildDocument(BaseModel):
@@ -154,12 +155,25 @@ class EmbeddingRebuildEstimate(BaseModel):
     estimated_tokens: int
     estimate_method: str
     incompatible_documents: list[EmbeddingRebuildDocument] = Field(default_factory=list)
+    incompatible_document_count: int = 0  # CHG-610: the list above holds at most 100
+    reusable_version_count: int = 0  # CHG-610 RBKEEP610-001: versions whose kept vectors are reused (no tokens)
+
+
+class EmbeddingRebuildEstimateJob(BaseModel):
+    """CHG-610 RBEST610-001: the background estimate behind the numbers."""
+    id: UUID
+    status: str
+    done_versions: int
+    total_versions: int
+    error_code: str | None = None
+    expires_at: datetime | None = None
 
 
 class EmbeddingRebuildPlan(BaseModel):
-    """What an Embedding change of one project needs (REEMB511-001, 002, 009, 010)."""
+    """What an Embedding change of one project needs (REEMB511-001, 002, 009, 010; RBEST610-001)."""
     required: bool
-    estimate: EmbeddingRebuildEstimate
+    estimate: EmbeddingRebuildEstimate | None = None
+    estimate_job: EmbeddingRebuildEstimateJob | None = None
     documents_in_review: list[EmbeddingRebuildDocument] = Field(default_factory=list)
     documents_processing: list[EmbeddingRebuildDocument] = Field(default_factory=list)
     other_rebuild_running: bool = False
@@ -182,6 +196,9 @@ class EmbeddingRebuildRunResponse(BaseModel):
     completed_at: datetime | None = None
     error_code: str | None = None
     estimate: dict[str, Any] = Field(default_factory=dict)
+    phase: str | None = None  # CHG-610 RBPROG610-001: building | switching | backfilling
+    filled_chunks: int = 0
+    total_chunks: int = 0
 
 
 class ProjectEmbeddingRebuildStatus(BaseModel):
