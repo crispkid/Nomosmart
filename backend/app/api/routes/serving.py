@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import case, func, or_, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.domain.embedding_rebuild import mark_question_request
@@ -189,9 +189,10 @@ def get_project_serving_status(
 ) -> ProjectServingStatusResponse:
     """Serving readiness; optional cursor/limit page the document list only (OPT424-015, D424-15).
 
-    The summary fields always cover every active document, so paging shrinks the
-    response but still verifies every graph. Without cursor and limit the response
-    is unchanged and carries no next_cursor.
+    CHG-612 (B-233): the summary and the unpaged list come from one SQL pass over stored records: the manifest's
+    graph visibility (CHG-607) and each version's latest graph sync job (SRVSUM612-001, SRVROW612-001). Only the rows
+    of a requested page are checked against Neo4j (SRVPAGE612-001). Without cursor and limit the response carries no
+    next_cursor.
     """
     project = _get_scoped_project(session, project_id, context)
     paged = cursor is not None or limit is not None
@@ -204,81 +205,83 @@ def get_project_serving_status(
             after = (datetime.fromisoformat(str(payload["created_at"])), UUID(str(payload["id"])))
         except (KeyError, TypeError, ValueError) as exc:
             raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-    manifests = list(session.scalars(_active_retrieval_manifest_query(project.id).order_by(ActiveVersionManifest.created_at.desc(), ActiveVersionManifest.id.desc())))
-    document_manifests: list[ActiveVersionManifest] = []
-    documents: list[ProjectServingDocumentStatus] = []
-    for manifest in manifests:
-        document = session.get(Document, manifest.document_id)
-        version = session.get(DocumentVersion, manifest.document_version_id)
-        if document is None or version is None or document.project_id != project.id or version.project_id != project.id:
-            continue
-        graph_job = session.scalar(
-            select(GraphSyncJob)
-            .where(GraphSyncJob.project_id == project.id, GraphSyncJob.document_version_id == manifest.document_version_id)
-            .order_by(GraphSyncJob.created_at.desc())
-            .limit(1)
-        )
-        chunk_count = _serving_manifest_chunk_count(session, manifest)
-        # A completed historical job is not proof that the current graph still
-        # matches the canonical source. Verify without mutating or querying LLMs.
-        from app.domain.graph_projection import build_graph_projection
-        from app.domain.graph_reconciliation import Neo4jProjectionStore
-        actual = None
-        try:
-            projection = build_graph_projection(session, project, document, version)
-            actual = Neo4jProjectionStore(get_settings()).read(projection, source_session=session)  # CHG-525: no second connection
-            graph_verified = actual.matches(projection)
-        except AppError:
-            graph_verified = False
-        document_manifests.append(manifest)
-        documents.append(
-            ProjectServingDocumentStatus(
-                document_id=document.id,
-                document_title=document.title,
-                document_version_id=version.id,
-                version_label=version.version_label,
-                publication_generation=manifest.publication_generation,
-                chunk_count=chunk_count,
-                index_ready=manifest.index_ready,
-                graph_sync_status="completed" if graph_verified else (graph_job.status if graph_job and graph_job.status in {"queued", "running", "failed", "cancelled"} else "failed"),
-                graph_node_count=len(actual.graph["nodes"]) if actual else None,
-                graph_edge_count=len(actual.graph["edges"]) if actual else None,
-            )
-        )
-    ready_index_count = sum(1 for item in documents if item.index_ready)
-    graph_ready_count = sum(1 for item in documents if item.graph_sync_status == "completed")
-    readiness = "empty" if not documents else "ready" if ready_index_count == len(documents) and graph_ready_count == len(documents) else "partial"
-    summary = {"project_id": project.id, "readiness": readiness, "active_document_count": len(documents), "ready_index_count": ready_index_count, "graph_ready_count": graph_ready_count}
+    base, latest_status = _serving_base(project.id)
+    graph_ready = ActiveVersionManifest.graph_visible.is_(True) & (latest_status == "completed")
+    counts = session.execute(base.with_only_columns(
+        func.count(), func.count().filter(ActiveVersionManifest.index_ready.is_(True)), func.count().filter(graph_ready),
+        maintain_column_froms=True)).one()
+    total, ready_index_count, graph_ready_count = (int(value or 0) for value in counts)
+    readiness = "empty" if not total else "ready" if ready_index_count == total and graph_ready_count == total else "partial"
+    summary = {"project_id": project.id, "readiness": readiness, "active_document_count": total,
+               "ready_index_count": ready_index_count, "graph_ready_count": graph_ready_count}
+    chunk_count = case((EmbeddingBuild.document_version_id == ActiveVersionManifest.document_version_id, EmbeddingBuild.chunk_count),
+                       else_=select(func.count(Chunk.id)).where(
+                           Chunk.project_id == ActiveVersionManifest.project_id, Chunk.document_id == ActiveVersionManifest.document_id,
+                           Chunk.document_version_id == ActiveVersionManifest.document_version_id, Chunk.status == "active")
+                       .correlate(ActiveVersionManifest).scalar_subquery())
+    rows_query = (base.with_only_columns(
+        ActiveVersionManifest.id, ActiveVersionManifest.created_at, ActiveVersionManifest.document_id, Document.title,
+        ActiveVersionManifest.document_version_id, DocumentVersion.version_label, ActiveVersionManifest.publication_generation,
+        chunk_count.label("chunk_count"), ActiveVersionManifest.index_ready, graph_ready.label("graph_ready"),
+        latest_status.label("job_status"), maintain_column_froms=True)
+        .outerjoin(EmbeddingBuild, EmbeddingBuild.id == ActiveVersionManifest.embedding_build_id)
+        .order_by(ActiveVersionManifest.created_at.desc(), ActiveVersionManifest.id.desc()))
+
+    def status_of(row) -> str:
+        if row.graph_ready:
+            return "completed"
+        return row.job_status if row.job_status in {"queued", "running", "failed", "cancelled"} else "failed"
+
+    def item(row, **graph) -> ProjectServingDocumentStatus:
+        return ProjectServingDocumentStatus(
+            document_id=row.document_id, document_title=row.title, document_version_id=row.document_version_id,
+            version_label=row.version_label, publication_generation=row.publication_generation, chunk_count=int(row.chunk_count or 0),
+            index_ready=row.index_ready, **{"graph_sync_status": status_of(row), "graph_node_count": None, "graph_edge_count": None, **graph})
+
     if not paged:
-        return ProjectServingStatusResponse(**summary, documents=documents)
+        return ProjectServingStatusResponse(**summary, documents=[item(row) for row in session.execute(rows_query)])
     page_size = limit or 50
-    start = 0
     if after is not None:
-        start = next((index for index, manifest in enumerate(document_manifests) if (manifest.created_at, manifest.id) < after), len(document_manifests))
-    page = list(zip(document_manifests[start:start + page_size + 1], documents[start:start + page_size + 1]))
+        rows_query = rows_query.where(tuple_(ActiveVersionManifest.created_at, ActiveVersionManifest.id) < tuple_(*after))
+    page = list(session.execute(rows_query.limit(page_size + 1)))
     next_cursor = None
     if len(page) > page_size:
         page = page[:page_size]
-        last = page[-1][0]
+        last = page[-1]
         next_cursor = encode_cursor(request.app.state.settings, namespace="serving-status", payload={"project": str(project.id), "created_at": last.created_at.isoformat(), "id": str(last.id)})
-    return ProjectServingStatusResponse(**summary, documents=[item for _manifest, item in page], next_cursor=next_cursor)
+    # A completed historical job is not proof that the current graph still matches the canonical source: the rows
+    # of this page are verified against Neo4j without mutating or querying LLMs.
+    from app.domain.graph_projection import build_graph_projection
+    from app.domain.graph_reconciliation import Neo4jProjectionStore
+    documents = []
+    for row in page:
+        actual = None
+        try:
+            projection = build_graph_projection(session, project, session.get(Document, row.document_id), session.get(DocumentVersion, row.document_version_id))
+            actual = Neo4jProjectionStore(get_settings()).read(projection, source_session=session)  # CHG-525: no second connection
+            verified = actual.matches(projection)
+        except AppError:
+            verified = False
+        graph = {"graph_node_count": len(actual.graph["nodes"]) if actual else None,
+                 "graph_edge_count": len(actual.graph["edges"]) if actual else None}
+        if verified:
+            graph["graph_sync_status"] = "completed"
+        elif row.graph_ready:
+            graph["graph_sync_status"] = "failed"
+        documents.append(item(row, **graph))
+    return ProjectServingStatusResponse(**summary, documents=documents, next_cursor=next_cursor)
 
 
-def _serving_manifest_chunk_count(session: Session, manifest: ActiveVersionManifest) -> int:
-    build = session.get(EmbeddingBuild, manifest.embedding_build_id)
-    if build is not None and build.document_version_id == manifest.document_version_id:
-        return int(build.chunk_count or 0)
-    return int(
-        session.scalar(
-            select(func.count(Chunk.id)).where(
-                Chunk.project_id == manifest.project_id,
-                Chunk.document_id == manifest.document_id,
-                Chunk.document_version_id == manifest.document_version_id,
-                Chunk.status == "active",
-            )
-        )
-        or 0
-    )
+def _serving_base(project_id: UUID):
+    """The active manifests of the project with each version's latest graph sync job status (CHG-612)."""
+    latest = (select(GraphSyncJob.document_version_id, GraphSyncJob.status)
+              .where(GraphSyncJob.project_id == project_id, GraphSyncJob.document_version_id.is_not(None))
+              .distinct(GraphSyncJob.document_version_id)
+              .order_by(GraphSyncJob.document_version_id, GraphSyncJob.created_at.desc())
+              .subquery())
+    base = (_active_retrieval_manifest_query(project_id)
+            .outerjoin(latest, latest.c.document_version_id == ActiveVersionManifest.document_version_id))
+    return base, latest.c.status
 
 
 def run_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, context: IdentityContext, session: Session) -> ProjectChatQueryResponse:
