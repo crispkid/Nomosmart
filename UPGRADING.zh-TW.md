@@ -52,6 +52,7 @@
 
 | 版本 | 移轉目標 | Checksum（Flyway） | 新增的移轉 |
 | --- | --- | --- | --- |
+| 0.6.5 | 093 | `-1164497295` | V077–V093 |
 | 0.6.4 | 076 | `1639485671` | V076 |
 | 0.6.3 | 075 | `-676671939` | 無 |
 | 0.6.2 | 075 | `-676671939` | V075 |
@@ -73,6 +74,50 @@
 「—」表示該版的移轉契約對基線與一般移轉各列一組 checksum，請以該版安裝包內的移轉契約為準。
 
 ## 各版注意事項
+
+### 升級到 0.6.5（從 0.6.4）
+
+- **執行 17 個移轉，V077 到 V093。** `MIGRATION_REQUIRED_VERSION` 設為 `093`、`MIGRATION_REQUIRED_CHECKSUM` 設為 `-1164497295`（安裝包內的 Compose 範本與 Helm values 已帶入）。較大的移轉請預留空間與維護時段：
+  - V078 把每個版本的版面與全文複製到新資料表 `document_version_artifacts`，為提問紀錄補上引用數，並刪除沒有使用的資料表 `revoked_auth_tokens` 與 `identity_reauth_flows`。請預留約與這些內容等量的資料庫空間與 WAL。
+  - V082 刪除 V078 已搬走的 JSON 舊複本。在 `VACUUM` 回收舊資料列之前，資料庫需要約 2 倍大型版本內容的空間。
+  - V080 與 V090 從所有切片，以及提問、驗證、簽核與公開 API 紀錄建立引用對照表；V081 把所有已存的向量轉成 float32 位元組，並清理切片與處理步驟紀錄；V084 與 V085 回填圖譜計數與首次發布時間。所需時間隨資料量增加。
+  - V086、V087（刪除路徑上的 48 個索引）、V089 與 V091 以 `CREATE INDEX CONCURRENTLY` 建立索引：不會擋住寫入，大型資料庫的移轉時間會比較久。中途中斷時，重新執行會換掉沒有完成的索引。自行執行 Flyway 的部署照舊要加上 `-postgresql.transactional.lock=false`（見 0.6.2 說明）。
+  - V093 只調整最大幾張表的 autovacuum 設定，讀寫照常。
+- **升級前請先備好 PostgreSQL 備份與 OpenSearch snapshot。** 回到 0.6.4 時兩者都需要（見下方的版本回復）。
+- **升級後會重建搜尋索引。**
+  - 升級前先決定 `OPENSEARCH_INDEX_SHARDS`（每個新搜尋索引的主分片數，1～1024，預設 1）：索引建立後分片數不能再改，重建時會用這個值建立新索引。每個主分片約 10～50 GB，分片數最好是資料節點數的整數倍（見 `deploy/README.md` 的 [Search index sizing](deploy/README.md#search-index-sizing)）。
+  - 移轉完成後，Worker 用 PostgreSQL 保存的向量，約每 10 分鐘處理一次，把每個 Embedding Profile 的索引重建成新格式，直到全部完成。想立刻開始並等待完成，可以在後端容器執行 `python -m app.deployment.rebuild_search_indexes`。過程不呼叫模型。在某個 Profile 的新索引完成並核對之前，搜尋照舊使用舊索引；切換後刪除該 Profile 的舊索引。
+  - 重建期間，OpenSearch 需要約等於既有索引大小的可用空間。
+  - Worker 也會把舊版本、停用的文件與發布失敗的殘留從正式索引移除，並把所有既有文件寫進新的文件名稱索引 `{OPENSEARCH_INDEX_PREFIX}-document-titles`。這個索引完成前，提問路由與名稱比對也會讀取還在佇列中的文件，結果與升級前相同。`python -m app.deployment.retire_unpublished_index_documents` 可對全部文件重做一次正式索引整理，可以重複執行。
+  - 只有 1 個資料節點時，既有索引的副本改為 0，叢集回到綠燈。
+- **Compose。**
+  - 需要 Docker Engine 25 以上：健康檢查使用 `start_interval`。
+  - 要調整的設定請一律寫在 `deploy/docker/nomosmart.env`。Compose 檔不再列出預設值與應用程式相同的設定，所以這類設定若只在 shell 匯出，不會再傳給 Backend、Worker 與 Beat。
+  - 新的選填設定，預設值可讓小型部署照常運作：`COMPOSE_LOG_MAX_SIZE`（`10m`）、`COMPOSE_LOG_MAX_FILES`（5）、`BACKEND_WORKERS`（2）、`OPENSEARCH_INDEX_REPLICAS`（`auto`）、`OPENSEARCH_INDEX_SHARDS`（1）、`NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS`（290000）、`NOMOSMART_API_THREADS`（40）、`NOMOSMART_REPORT_QUERY_TIMEOUT_SECONDS`（30）與 `NOMOSMART_DB_POOLER_MODE`（`none`；Compose 直接連線 PostgreSQL）。
+  - 選用的 PostgreSQL 調校：`POSTGRES_SHARED_BUFFERS`、`POSTGRES_MAX_CONNECTIONS`、`POSTGRES_EFFECTIVE_CACHE_SIZE`、`POSTGRES_WORK_MEM`、`POSTGRES_MAINTENANCE_WORK_MEM`、`POSTGRES_MAX_WAL_SIZE`、`POSTGRES_RANDOM_PAGE_COST`、`POSTGRES_AUTOVACUUM_MAX_WORKERS`、`POSTGRES_AUTOVACUUM_VACUUM_COST_LIMIT` 與 `POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER`。未設定時維持 PostgreSQL 本身的預設；範本附有 64 GB 主機的參考值。修改後請重新啟動 `postgresql` 服務。連線總數＝Backend 程序數 ×（`NOMOSMART_DB_POOL_SIZE`＋`NOMOSMART_DB_MAX_OVERFLOW`）＋Worker 與 Beat，請保持在 `max_connections` 以下。
+  - 上傳上限：範本把 `NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB` 與 `MAX_UPLOAD_SIZE_MB` 設為 45（原生 PDF OCR 的輸入上限）。從舊範本複製的 `nomosmart.env` 仍是 100；請把兩者改為 45。若管理員已把設定頁的上傳上限調到 45 以上，則部署層保留對應的值。
+  - 記憶體上限：範本與 Compose 檔改為 `FRONTEND_MEM_LIMIT=320m`、`BACKEND_MEM_LIMIT=1792m`、`WORKER_MEM_LIMIT=2240m`、`BEAT_MEM_LIMIT=320m`。既有 `nomosmart.env` 中已設定的值維持不變。`BACKEND_MEM_LIMIT` 涵蓋所有 `BACKEND_WORKERS` 程序，增加程序數時請一併調高。
+  - 升級後不再使用、可以刪除：`deploy/docker/generated/current/` 中的金鑰檔 `celery_result_backend` 與 `celery_broker_url`，設定 `CELERY_RESULT_BACKEND`、`OPENSEARCH_REPOSITORY_S3_URL` 與 `OPENSEARCH_REPOSITORY_S3_SHA256`，volume `<project>_opensearch_plugins`，以及 Redis 第 1 號資料庫。留著也沒有影響。如果你使用自己修改過的 `docker-compose.yml`，請以 0.6.5 的檔案重新修改。
+- **Helm。**
+  - **由安裝工具建立的 Helm 部署**要分兩次升級，移轉才會執行；見[通用步驟](#通用步驟)第 4 步。
+  - **`values-prod.yaml`** 現在預設開啟 `postgresql.pooler`，並以 256 GB 記憶體、32 核的參考節點設定 PostgreSQL（requests 16 CPU 與 192Gi、limits 32 CPU 與 240Gi，以及對應的 `postgresql.parameters`）。節點較小時，請在升級前依檔內註解的比例調低參數與資源。
+  - **PostgreSQL 連線池**（`postgresql.pooler.enabled=true`，需要 `postgresql.operator.enabled`）。開啟前請確認：`postgresql.tls.secretName` 的憑證也要包含 `<fullname>-postgresql-pooler-rw`；`postgresql.tls.replicationSecretName` 指定的 Secret 要含 `ca.key`，CloudNativePG 用它簽發 PgBouncer 的用戶端憑證；使用 `secrets.existingSecret` 時，要在該 Secret 加入 `NOMOSMART_DATABASE_DIRECT_URL`（直接連到 PostgreSQL 的網址），並把 `DATABASE_URL` 改指向 `<fullname>-postgresql-pooler-rw`。想維持直接連線，請設定 `postgresql.pooler.enabled=false`。移轉一律直接連線。
+  - `postgresql.parameters` 可設定內建 PostgreSQL 的參數，單機與 CloudNativePG 都適用。chart 自己管理的 `ssl*`、`password_encryption`、`wal_level`、`synchronous_commit`、`listen_addresses` 與 `port` 不能在這裡設定。修改大部分參數會重新啟動 PostgreSQL。
+  - 記憶體上限預設改為 Frontend 320Mi、Backend 768Mi、Worker 2240Mi；沒有設定 `beat.resources` 的 Beat 照舊沿用 Worker 的值。請檢查你覆寫過的這些值。
+  - `ingress.profile` 預設為 `ingress-nginx`，產生的註解與 0.6.4 相同。在 operational 以外的階段使用 `ingress.profile: generic` 或 `gatewayApi.enabled=true` 時，請在自己的 controller 或 Gateway 上設定導入階段白名單，並設定 `bootstrap.onboardingAllowlistEnforcedBy: controller`，否則 chart 不會 render。HTTPS 轉址、上傳大小與 Public API 逾時也要在 controller 或 Gateway 上設定（見 `deploy/README.md`）。
+  - Helm 金鑰鍵 `CELERY_RESULT_BACKEND` 不再使用，`CELERY_BROKER_URL` 改為選填；仍保有這些鍵的既有 Secret 照常可用。OpenSearch 的 S3 repository 外掛只在 `opensearch.snapshot.enabled=true` 時安裝。
+- **升級後的行為。**
+  - 更換 Embedding 模型時會先在背景估算；API 用戶端送出同意時要帶這次估算的 `estimate_id`。升級開始時仍在進行的向量重建會以 `embedding_rebuild_upgrade_restart` 結束，專案退回原本的模型；需要時請重新更換。
+  - 升級前已規劃的軟刪除殘留清理，執行時會回 `soft_residue_reference_changed`，請重新規劃。
+  - 系統範圍的報表沒帶日期時統計最近 30 天，系統範圍的日期區間最長 366 天。
+  - 專案圖譜改為逐層開啟：原本從 `GET /api/v1/projects/{id}/graph` 讀取 DocumentVersion、Chunk 或 Tag 節點的用戶端，請改從文件的 `graph/neighbors` 讀取。
+  - 不分頁的 `GET /api/v1/projects/{project_id}/serving-status` 回傳的圖譜節點數與邊數為 `null`；需要這些數字時請改用分頁。
+  - 提問需要 Redis 保存對話鎖；Redis 無法使用時，提問回 `503 conversation_lock_unavailable`。
+  - `NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS` 在處理文件與儲存全文時套用：超過上限的文件在第 1 站結束時停止。已處理完成的文件維持原樣。
+  - 既有資料、登入工作階段與 API 金鑰都可繼續使用。
+- **版本回復。** 移轉執行後，要回到 0.6.4 必須還原升級前的 PostgreSQL 備份與 OpenSearch snapshot，並搭配 0.6.4 的映像與設定。搜尋索引重建在切換後會刪除舊索引，所以只還原資料庫備份並不足夠。升級後才發布的文件，回復後要重新發布（見[通用步驟](#通用步驟)的版本回復）。
+  圖譜資料庫在 0.6.5 沒有改變資料格式，不需要還原。
+- 以 `--purpose signed-release` 驗證安裝包，把映像標籤改為 0.6.5，重新啟動 Frontend、Backend、Worker 與 Beat。
 
 ### 升級到 0.6.4（從 0.6.3）
 

@@ -69,6 +69,7 @@ missing after the rollback; publish them again.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.5 | 093 | `-1164497295` | V077–V093 |
 | 0.6.4 | 076 | `1639485671` | V076 |
 | 0.6.3 | 075 | `-676671939` | none |
 | 0.6.2 | 075 | `-676671939` | V075 |
@@ -91,6 +92,119 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.6.5 (from 0.6.4)
+
+- **Seventeen migrations, V077 to V093.** Set `MIGRATION_REQUIRED_VERSION` to `093` and
+  `MIGRATION_REQUIRED_CHECKSUM` to `-1164497295` (the Compose template and Helm values in the package already carry
+  them). Plan space and a maintenance window for the larger migrations:
+  - V078 copies each version's layout and full text into the new table `document_version_artifacts`, adds citation
+    counts to question records and drops the unused tables `revoked_auth_tokens` and `identity_reauth_flows`.
+    Reserve free database space and WAL about equal to that content.
+  - V082 removes the JSON copies that V078 moved. Until `VACUUM` reclaims the old rows, the database needs about
+    twice the space of the large version content.
+  - V080 and V090 fill reference tables from every chunk and from the question, validation, approval and public API
+    records; V081 converts every stored embedding vector to float32 bytes and cleans chunk and step records; V084
+    and V085 backfill graph counts and first publication times. Their time grows with the amount of data.
+  - V086, V087 (48 indexes on deletion paths), V089 and V091 build their indexes with `CREATE INDEX CONCURRENTLY`:
+    writes are not blocked, and on a large database these migrations take longer. If one is interrupted, running it
+    again replaces the unfinished indexes. Deployments that run Flyway themselves keep passing
+    `-postgresql.transactional.lock=false` (see the 0.6.2 notes).
+  - V093 only changes the autovacuum settings of the largest tables; reads and writes continue.
+- **Before upgrading, take a PostgreSQL backup and an OpenSearch snapshot.** Both are needed to go back to 0.6.4
+  (see Rollback below).
+- **Search indexes are rebuilt after the upgrade.**
+  - Decide `OPENSEARCH_INDEX_SHARDS` (primary shards of each new search index, 1–1024, default 1) before upgrading:
+    an index keeps its shard count once created, and the rebuild creates the new indexes with this value. Plan about
+    10–50 GB per primary shard and a multiple of the data-node count (see
+    [Search index sizing](deploy/README.md#search-index-sizing)).
+  - After the migrations, the Worker rebuilds each Embedding Profile's indexes in the new layout from the vectors
+    PostgreSQL keeps, about every 10 minutes until all profiles are done. To start it at once and wait for it, run
+    `python -m app.deployment.rebuild_search_indexes` in the backend container. No model is called. Search keeps
+    using the old indexes until a profile's new index is complete and checked; then the old indexes of that profile
+    are deleted.
+  - While the rebuild runs, OpenSearch needs free space about equal to the size of the existing indexes.
+  - The Worker also removes old versions, inactive documents and leftovers of failed publishing from the published
+    index, and fills the new document name index `{OPENSEARCH_INDEX_PREFIX}-document-titles` with every existing
+    document. Until that index is complete, question routing and name matching also read the documents still queued,
+    so their results stay the same. `python -m app.deployment.retire_unpublished_index_documents` repeats the
+    published index cleanup for all documents and can run more than once.
+  - With one data node, existing indexes move to 0 replicas and the cluster returns to green.
+- **Compose.**
+  - Docker Engine 25 or later is required: the health checks use `start_interval`.
+  - Put every value you change in `deploy/docker/nomosmart.env`. The Compose file no longer lists settings whose
+    default equals the application default, so such a value exported only in the shell no longer reaches the
+    Backend, Worker and Beat.
+  - New optional settings; their defaults keep a small deployment working: `COMPOSE_LOG_MAX_SIZE` (`10m`),
+    `COMPOSE_LOG_MAX_FILES` (5), `BACKEND_WORKERS` (2), `OPENSEARCH_INDEX_REPLICAS` (`auto`),
+    `OPENSEARCH_INDEX_SHARDS` (1), `NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS` (290000), `NOMOSMART_API_THREADS` (40),
+    `NOMOSMART_REPORT_QUERY_TIMEOUT_SECONDS` (30) and `NOMOSMART_DB_POOLER_MODE` (`none`; Compose connects to
+    PostgreSQL directly).
+  - Optional PostgreSQL tuning: `POSTGRES_SHARED_BUFFERS`, `POSTGRES_MAX_CONNECTIONS`,
+    `POSTGRES_EFFECTIVE_CACHE_SIZE`, `POSTGRES_WORK_MEM`, `POSTGRES_MAINTENANCE_WORK_MEM`, `POSTGRES_MAX_WAL_SIZE`,
+    `POSTGRES_RANDOM_PAGE_COST`, `POSTGRES_AUTOVACUUM_MAX_WORKERS`, `POSTGRES_AUTOVACUUM_VACUUM_COST_LIMIT` and
+    `POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER`. Unset, PostgreSQL keeps its own defaults; the template shows values
+    for a 64 GB host. Restart the `postgresql` service after a change. Keep the total connections, Backend processes
+    × (`NOMOSMART_DB_POOL_SIZE` + `NOMOSMART_DB_MAX_OVERFLOW`) plus Worker and Beat, below `max_connections`.
+  - Upload limits: the template sets `NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB` and `MAX_UPLOAD_SIZE_MB` to 45 (the
+    native PDF OCR input limit). A `nomosmart.env` copied from an earlier template keeps 100; set both to 45 unless
+    an administrator set the settings-page upload limit above 45, in which case keep a matching value.
+  - Memory limits: the template and the Compose file now use `FRONTEND_MEM_LIMIT=320m`, `BACKEND_MEM_LIMIT=1792m`,
+    `WORKER_MEM_LIMIT=2240m` and `BEAT_MEM_LIMIT=320m`. Values set in an existing `nomosmart.env` stay as they are.
+    `BACKEND_MEM_LIMIT` covers all `BACKEND_WORKERS` processes; raise it with more processes.
+  - No longer used and safe to delete after the upgrade: the secret files `celery_result_backend` and
+    `celery_broker_url` in `deploy/docker/generated/current/`, the settings `CELERY_RESULT_BACKEND`,
+    `OPENSEARCH_REPOSITORY_S3_URL` and `OPENSEARCH_REPOSITORY_S3_SHA256`, the volume `<project>_opensearch_plugins`
+    and Redis database 1. Leaving them in place does no harm. If you keep your own copy of `docker-compose.yml`,
+    start again from the 0.6.5 file.
+- **Helm.**
+  - **Deployments created by the protocol installer** upgrade in two steps so that the migrations run; see step 4 of
+    [General steps](#general-steps).
+  - **`values-prod.yaml`** now turns on `postgresql.pooler` and sizes PostgreSQL for a reference node with 256 GB of
+    memory and 32 cores (requests 16 CPU and 192Gi, limits 32 CPU and 240Gi, with matching `postgresql.parameters`).
+    On a smaller node, lower the parameters and resources by the ratios in the file's comments before upgrading.
+  - **PostgreSQL pooler** (`postgresql.pooler.enabled=true`, needs `postgresql.operator.enabled`). Before turning it
+    on: the certificate in `postgresql.tls.secretName` must also name `<fullname>-postgresql-pooler-rw`; the Secret
+    named by `postgresql.tls.replicationSecretName` must hold `ca.key`, which CloudNativePG uses to sign PgBouncer's
+    client certificate; with `secrets.existingSecret`, add `NOMOSMART_DATABASE_DIRECT_URL` (the direct connection to
+    PostgreSQL) to that Secret and point `DATABASE_URL` at `<fullname>-postgresql-pooler-rw`. To keep direct
+    connections, set `postgresql.pooler.enabled=false`. Migrations always connect directly.
+  - `postgresql.parameters` accepts PostgreSQL parameters for the bundled server, standalone or CloudNativePG. The
+    chart's own `ssl*`, `password_encryption`, `wal_level`, `synchronous_commit`, `listen_addresses` and `port`
+    cannot be set there. Changing most parameters restarts PostgreSQL.
+  - Memory limits default to Frontend 320Mi, Backend 768Mi and Worker 2240Mi; a Beat without `beat.resources`
+    follows the Worker as before. Review overrides of these values.
+  - `ingress.profile` defaults to `ingress-nginx`, which renders the same annotations as 0.6.4. With
+    `ingress.profile: generic` or `gatewayApi.enabled=true` outside the operational phase, set the onboarding
+    allowlist on your controller or Gateway and `bootstrap.onboardingAllowlistEnforcedBy: controller`; otherwise the
+    chart does not render. HTTPS redirect, upload size and Public API timeouts are then also set on the controller
+    or Gateway (see `deploy/README.md`).
+  - The Helm secret key `CELERY_RESULT_BACKEND` is no longer used and `CELERY_BROKER_URL` is optional; an existing
+    Secret that still holds them keeps working. The OpenSearch S3 repository plugin is installed only when
+    `opensearch.snapshot.enabled=true`.
+- **Behavior after the upgrade.**
+  - Changing an Embedding model first runs a background estimate; API clients send its `estimate_id` with the
+    consent. A vector rebuild still running when the upgrade starts stops with `embedding_rebuild_upgrade_restart`
+    and the project returns to its previous model; change the model again if needed.
+  - A soft-deleted residue cleanup planned before the upgrade answers `soft_residue_reference_changed`; plan it
+    again.
+  - System-wide reports without dates cover the last 30 days, and a system-wide range may span at most 366 days.
+  - The project graph opens by layer: clients that read DocumentVersion, Chunk or Tag nodes from
+    `GET /api/v1/projects/{id}/graph` read them from `graph/neighbors` of a document.
+  - The unpaged `GET /api/v1/projects/{project_id}/serving-status` returns `null` graph node and edge counts; use
+    the paged form when you need them.
+  - Questions need Redis for the conversation lock; while Redis is unavailable they answer
+    `503 conversation_lock_unavailable`.
+  - `NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS` applies when a document is processed or its full text is saved: a longer
+    document stops at the end of station 1. Documents already processed stay as they are.
+  - Existing data, sessions and API keys stay usable.
+- **Rollback.** After the migrations have run, going back to 0.6.4 means restoring the PostgreSQL backup and the
+  OpenSearch snapshot taken before the upgrade, together with the 0.6.4 images and configuration. The search index
+  rebuild deletes the old indexes once it switches, so the database backup alone is not enough. Documents published
+  after the upgrade must be published again after the rollback (see [Rollback](#general-steps)).
+  The graph store keeps its data layout in 0.6.5 and does not need to be restored.
+- Verify the package with `--purpose signed-release`, update the image tags to 0.6.5 and restart Frontend, Backend,
+  Worker and Beat.
 
 ### Upgrading to 0.6.4 (from 0.6.3)
 

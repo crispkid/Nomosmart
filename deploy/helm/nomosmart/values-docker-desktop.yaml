@@ -32,9 +32,9 @@ productionCapacity:
 # check fails when these tags differ from the release version.
 image:
   frontend:
-    tag: "0.6.4"
+    tag: "0.6.5"
   backend:
-    tag: "0.6.4"
+    tag: "0.6.5"
 
 backend:
   env:
