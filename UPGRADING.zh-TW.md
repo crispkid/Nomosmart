@@ -83,7 +83,8 @@
   - V080 與 V090 從所有切片，以及提問、驗證、簽核與公開 API 紀錄建立引用對照表；V081 把所有已存的向量轉成 float32 位元組，並清理切片與處理步驟紀錄；V084 與 V085 回填圖譜計數與首次發布時間。所需時間隨資料量增加。
   - V086、V087（刪除路徑上的 48 個索引）、V089 與 V091 以 `CREATE INDEX CONCURRENTLY` 建立索引：不會擋住寫入，大型資料庫的移轉時間會比較久。中途中斷時，重新執行會換掉沒有完成的索引。自行執行 Flyway 的部署照舊要加上 `-postgresql.transactional.lock=false`（見 0.6.2 說明）。
   - V093 只調整最大幾張表的 autovacuum 設定，讀寫照常。
-- **升級前請先備好 PostgreSQL 備份與 OpenSearch snapshot。** 回到 0.6.4 時兩者都需要（見下方的版本回復）。
+- **升級前請先備好 PostgreSQL 備份與 OpenSearch snapshot。** 回到 0.6.4 時兩者都需要（見下方的版本回復）。請先停止 Frontend、Backend、Worker 與 Beat：Backend 在發布文件時也會寫入 OpenSearch，停止後備份與 snapshot 才會是同一時刻的內容。
+  - **Compose：** 0.6.4 內建的 OpenSearch 沒有 snapshot repository。請加一個 override：在 `opensearch` 服務設定 `path.repo: /usr/share/opensearch/snapshots`，並把一個主機資料夾掛到該路徑（uid 1000 要能寫入）；只重建 OpenSearch（`docker compose ... up -d --no-deps opensearch`），註冊這個資料夾（`PUT _snapshot/pre-upgrade`，內容 `{"type": "fs", "settings": {"location": "/usr/share/opensearch/snapshots"}}`），再以 `include_global_state: false`、`wait_for_completion=true` 對 `{OPENSEARCH_INDEX_PREFIX}-*` 建立 snapshot。回復期間請保留 override 與資料夾：還原時需要同一個 override，且要先刪除同名的索引。
 - **升級後會重建搜尋索引。**
   - 升級前先決定 `OPENSEARCH_INDEX_SHARDS`（每個新搜尋索引的主分片數，1～1024，預設 1）：索引建立後分片數不能再改，重建時會用這個值建立新索引。每個主分片約 10～50 GB，分片數最好是資料節點數的整數倍（見 `deploy/README.md` 的 [Search index sizing](deploy/README.md#search-index-sizing)）。
   - 移轉完成後，Worker 用 PostgreSQL 保存的向量，約每 10 分鐘處理一次，把每個 Embedding Profile 的索引重建成新格式，直到全部完成。想立刻開始並等待完成，可以在後端容器執行 `python -m app.deployment.rebuild_search_indexes`。過程不呼叫模型。在某個 Profile 的新索引完成並核對之前，搜尋照舊使用舊索引；切換後刪除該 Profile 的舊索引。
@@ -92,6 +93,7 @@
   - 只有 1 個資料節點時，既有索引的副本改為 0，叢集回到綠燈。
 - **Compose。**
   - 需要 Docker Engine 25 以上：健康檢查使用 `start_interval`。
+  - 以 `docker compose ... up -d --remove-orphans` 啟動 0.6.5，移除 0.6.4 留下的 `opensearch-plugin-init` 容器。
   - 要調整的設定請一律寫在 `deploy/docker/nomosmart.env`。Compose 檔不再列出預設值與應用程式相同的設定，所以這類設定若只在 shell 匯出，不會再傳給 Backend、Worker 與 Beat。
   - 新的選填設定，預設值可讓小型部署照常運作：`COMPOSE_LOG_MAX_SIZE`（`10m`）、`COMPOSE_LOG_MAX_FILES`（5）、`BACKEND_WORKERS`（2）、`OPENSEARCH_INDEX_REPLICAS`（`auto`）、`OPENSEARCH_INDEX_SHARDS`（1）、`NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS`（290000）、`NOMOSMART_API_THREADS`（40）、`NOMOSMART_REPORT_QUERY_TIMEOUT_SECONDS`（30）與 `NOMOSMART_DB_POOLER_MODE`（`none`；Compose 直接連線 PostgreSQL）。
   - 選用的 PostgreSQL 調校：`POSTGRES_SHARED_BUFFERS`、`POSTGRES_MAX_CONNECTIONS`、`POSTGRES_EFFECTIVE_CACHE_SIZE`、`POSTGRES_WORK_MEM`、`POSTGRES_MAINTENANCE_WORK_MEM`、`POSTGRES_MAX_WAL_SIZE`、`POSTGRES_RANDOM_PAGE_COST`、`POSTGRES_AUTOVACUUM_MAX_WORKERS`、`POSTGRES_AUTOVACUUM_VACUUM_COST_LIMIT` 與 `POSTGRES_MAX_PARALLEL_WORKERS_PER_GATHER`。未設定時維持 PostgreSQL 本身的預設；範本附有 64 GB 主機的參考值。修改後請重新啟動 `postgresql` 服務。連線總數＝Backend 程序數 ×（`NOMOSMART_DB_POOL_SIZE`＋`NOMOSMART_DB_MAX_OVERFLOW`）＋Worker 與 Beat，請保持在 `max_connections` 以下。

@@ -223,7 +223,17 @@ def _copy_staging(session_factory, settings: Settings, profile_id: UUID, *,
                     continue
                 staging = LiveOpenSearchStagingIndexAdapter(settings, index_override=ref)
                 if not index_layout.is_shared(ref) and not _index_exists(staging, ref):
-                    continue  # staging content already removed (expiry, cleanup): nothing to carry over
+                    # CHG-615 FIXIDX615-001: the content is already gone (publish, expiry, cleanup), so nothing is carried
+                    # over, but the reference still moves to the shared form, as a version published on layout 3 keeps
+                    # it; otherwise the old-form reference blocks the removal of the old indexes forever.
+                    target = _AtLayout(session.get(EmbeddingProfile, profile_id), index_layout.CURRENT_LAYOUT)
+                    new_ref = index_layout.staging_ref(prefix, target, index_layout.ref_target(ref))
+                    if update_references:
+                        _point_references(session, version.id, ref, new_ref)
+                        session.commit()
+                    else:
+                        moved.append((version.id, ref, new_ref))
+                    continue
                 build = session.scalar(select(EmbeddingBuild).where(
                     EmbeddingBuild.document_version_id == version.id, EmbeddingBuild.index_name == ref,
                     EmbeddingBuild.status.in_(("staged", "completed"))).order_by(EmbeddingBuild.build_revision.desc()).limit(1))

@@ -112,7 +112,15 @@ and the migration path; use the contract shipped in that version's package.
     `-postgresql.transactional.lock=false` (see the 0.6.2 notes).
   - V093 only changes the autovacuum settings of the largest tables; reads and writes continue.
 - **Before upgrading, take a PostgreSQL backup and an OpenSearch snapshot.** Both are needed to go back to 0.6.4
-  (see Rollback below).
+  (see Rollback below). Stop Frontend, Backend, Worker and Beat first: the Backend also writes to OpenSearch when a
+  document is published, so the backup and the snapshot then hold the same moment.
+  - **Compose:** the bundled OpenSearch of 0.6.4 has no snapshot repository. Add an override that sets
+    `path.repo: /usr/share/opensearch/snapshots` on the `opensearch` service and mounts a host folder there (writable
+    by uid 1000), recreate only OpenSearch (`docker compose ... up -d --no-deps opensearch`), register the folder
+    (`PUT _snapshot/pre-upgrade` with `{"type": "fs", "settings": {"location": "/usr/share/opensearch/snapshots"}}`)
+    and snapshot `{OPENSEARCH_INDEX_PREFIX}-*` with `include_global_state: false` and `wait_for_completion=true`.
+    Keep the override and the folder for the rollback window: restoring needs the same override, and indexes with
+    the same names must be deleted before the restore.
 - **Search indexes are rebuilt after the upgrade.**
   - Decide `OPENSEARCH_INDEX_SHARDS` (primary shards of each new search index, 1–1024, default 1) before upgrading:
     an index keeps its shard count once created, and the rebuild creates the new indexes with this value. Plan about
@@ -132,6 +140,8 @@ and the migration path; use the contract shipped in that version's package.
   - With one data node, existing indexes move to 0 replicas and the cluster returns to green.
 - **Compose.**
   - Docker Engine 25 or later is required: the health checks use `start_interval`.
+  - Start 0.6.5 with `docker compose ... up -d --remove-orphans`, which removes the `opensearch-plugin-init`
+    container that 0.6.4 left behind.
   - Put every value you change in `deploy/docker/nomosmart.env`. The Compose file no longer lists settings whose
     default equals the application default, so such a value exported only in the shell no longer reaches the
     Backend, Worker and Beat.
