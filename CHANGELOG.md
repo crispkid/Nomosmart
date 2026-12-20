@@ -145,8 +145,9 @@ removed settings, the two-step Helm upgrade and rolling back.
 
 ### Dependencies
 
-- Backend image (amd64): Ubuntu packages come from the 2026-12-12 snapshot (`UBUNTU_SNAPSHOT=20261212T000000Z`),
-  which includes tar 1.35+dfsg-3ubuntu0.5.
+- Backend image (amd64): Ubuntu packages come from the 2026-12-20 snapshot (`UBUNTU_SNAPSHOT=20261220T040000Z`),
+  which includes tar 1.35+dfsg-3ubuntu0.5 and login/passwd 1:4.13+dfsg1-4ubuntu3.4.
+- Frontend image: semver 7.8.6 inside sharp (was 7.8.5).
 - Compose edge: nginx 1.28.3 (was 1.27.5).
 - Helm: the optional PostgreSQL pooler uses PgBouncer 1.25.1 (`ghcr.io/cloudnative-pg/pgbouncer`).
 
