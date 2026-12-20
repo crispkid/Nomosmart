@@ -1,0 +1,48 @@
+{{- if include "nomosmart.postgresqlPooler" . }}
+{{- /* CHG-614 POOLER614-001: PgBouncer in transaction mode in front of the primary (Service <name>). CloudNativePG's
+built-in integration authenticates users with auth_query and its own client certificate (values.yaml TLS notes). */}}
+{{- $name := printf "%s-postgresql-pooler-rw" (include "nomosmart.fullname" .) }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Pooler
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "nomosmart.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgresql-pooler
+spec:
+  cluster:
+    name: {{ printf "%s-postgresql" (include "nomosmart.fullname" .) }}
+  instances: {{ .Values.postgresql.pooler.instances }}
+  type: rw
+  pgbouncer:
+    poolMode: transaction
+    image: "{{ .Values.postgresql.pooler.image.repository }}:{{ .Values.postgresql.pooler.image.tag }}"
+    {{- with .Values.postgresql.pooler.parameters }}
+    parameters:
+      {{- range $key, $value := . }}
+      {{ $key }}: {{ printf "%v" $value | quote }}
+      {{- end }}
+    {{- end }}
+  template:
+    metadata:
+      labels:
+        {{- include "nomosmart.selectorLabels" . | nindent 8 }}
+        app.kubernetes.io/component: postgresql-pooler
+    spec:
+      {{- include "nomosmart.imagePullSecrets" $ | nindent 6 }}
+      containers:
+        - name: pgbouncer
+          imagePullPolicy: {{ .Values.postgresql.pooler.image.pullPolicy }}
+          resources:
+            {{- toYaml .Values.postgresql.pooler.resources | nindent 12 }}
+      affinity:
+        podAntiAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                topologyKey: kubernetes.io/hostname
+                labelSelector:
+                  matchLabels:
+                    {{- include "nomosmart.selectorLabels" . | nindent 20 }}
+                    app.kubernetes.io/component: postgresql-pooler
+{{- end }}

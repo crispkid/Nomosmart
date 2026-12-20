@@ -92,6 +92,13 @@
         "linux/amd64": "sha256:15cb1a01e7c5235eedac2061cab8208e5f7c39dbda292f9c2d4ddaa0c1f211e6",
         "linux/arm64": "sha256:f53e168e341661cd76334215ead9dfd69f06117685d3232206192cf25218da71"
       }
+    },
+    "pgbouncer": {
+      "reference": "ghcr.io/cloudnative-pg/pgbouncer:1.25.1@sha256:e6ddfe22d845e603825e235dd8334b21ecd125abea2a2172478f556b8dee2bb8",
+      "platforms": {
+        "linux/amd64": "sha256:edaa69e36b9fb8304f96cd93740ff9500790e419031f40119c8b19aac8799814",
+        "linux/arm64": "sha256:9cd30d1d24e1252f039628137c265af82142dd44b12ee410dd34d57d1fdf7e75"
+      }
     }
   },
   "downloads": {

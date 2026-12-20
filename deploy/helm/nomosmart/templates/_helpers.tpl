@@ -238,6 +238,13 @@ affinity:
       optional: true
       {{- end }}
 {{- end }}
+{{- if include "nomosmart.postgresqlPooler" $ }}
+- name: NOMOSMART_DATABASE_DIRECT_URL
+  valueFrom:
+    secretKeyRef:
+      name: {{ include "nomosmart.secretName" $ }}
+      key: NOMOSMART_DATABASE_DIRECT_URL
+{{- end }}
 {{- end -}}
 
 {{- define "nomosmart.runtimeSecretVolumeMount" -}}
@@ -336,6 +343,27 @@ The installer sets bootstrap.evidenceRelease explicitly and is unchanged. */}}
 {{- end -}}
 
 {{/* CHG-537 HELM537-008 (E67): verify bundled PostgreSQL TLS (hostname and CA) for every chart-built URL. */}}
+{{/* CHG-614 PGTUNE614-001: postgresql.parameters, refusing the chart-managed security and replication settings. */}}
+{{- define "nomosmart.postgresqlParameters" -}}
+{{- $managed := list "ssl" "password_encryption" "wal_level" "synchronous_commit" "listen_addresses" "port" -}}
+{{- range $name, $value := .Values.postgresql.parameters | default dict -}}
+{{- if or (has $name $managed) (hasPrefix "ssl_" $name) -}}
+{{- fail (printf "postgresql.parameters.%s is chart-managed and cannot be set" $name) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson (.Values.postgresql.parameters | default dict) -}}
+{{- end -}}
+
+{{/* CHG-614 POOLER614-001: whether the application connects through the CloudNativePG Pooler. */}}
+{{- define "nomosmart.postgresqlPooler" -}}
+{{- if and .Values.postgresql.pooler .Values.postgresql.pooler.enabled -}}
+{{- if not (and (eq .Values.postgresql.mode "bundled") .Values.postgresql.operator.enabled) -}}
+{{- fail "postgresql.pooler.enabled needs postgresql.mode=bundled and postgresql.operator.enabled" -}}
+{{- end -}}
+true
+{{- end -}}
+{{- end -}}
+
 {{- define "nomosmart.postgresqlTlsQuery" -}}
 sslmode=verify-full&sslrootcert=/etc/nomosmart/tls/postgresql-ca.crt
 {{- end -}}

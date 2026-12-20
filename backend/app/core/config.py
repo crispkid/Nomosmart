@@ -24,6 +24,7 @@ SECRET_FILE_FIELDS = frozenset(
         "directory_bind_password",
         "celery_broker_url",
         "database_url",
+        "database_direct_url",
         "neo4j_admin_password",
         "neo4j_password",
         "oidc_client_secret",
@@ -67,7 +68,8 @@ class SecretFileSettingsSource(PydanticBaseSettingsSource):
         production = str(os.environ.get("APP_ENV") or self.current_state.get("app_env") or "").lower() == "production"
         values: dict[str, Any] = {}
         for field_name in SECRET_FILE_FIELDS & self.settings_cls.model_fields.keys():
-            env_name = field_name.upper()
+            alias = self.settings_cls.model_fields[field_name].validation_alias
+            env_name = alias if isinstance(alias, str) else field_name.upper()
             file_path = os.environ.get(f"{env_name}_FILE", "").strip()
             if not file_path:
                 continue
@@ -76,7 +78,7 @@ class SecretFileSettingsSource(PydanticBaseSettingsSource):
             if direct_value is not None and direct_value != file_value and production:
                 raise ValueError(f"{env_name} and {env_name}_FILE conflict")
             if direct_value is None:
-                values[field_name] = file_value
+                values[alias if isinstance(alias, str) else field_name] = file_value
         return values
 
 
@@ -132,6 +134,12 @@ class Settings(MigrationProbeSettings):
     frontend_app_origin: str = "http://127.0.0.1:3000"
 
     database_url: SecretStr = SecretStr("postgresql+psycopg2://postgres:postgres@127.0.0.1:5432/nomosmart")
+    # CHG-614 DIRECT614-001: a direct PostgreSQL connection for work that keeps session state (the index-layout upgrade's
+    # advisory lock) when DATABASE_URL points at a transaction-mode pooler. Empty means "use DATABASE_URL".
+    database_direct_url: SecretStr = Field(default=SecretStr(""), validation_alias="NOMOSMART_DATABASE_DIRECT_URL")
+    # CHG-614 POOLMODE614-001: "transaction" when DATABASE_URL points at a transaction-mode PgBouncer. Connections then
+    # carry no startup options and the timeouts below are set with SET LOCAL at the start of each transaction.
+    db_pooler_mode: Literal["none", "transaction"] = Field(default="none", validation_alias="NOMOSMART_DB_POOLER_MODE")
     model_usage_write_timeout_seconds: int = Field(default=10, ge=1, le=60, validation_alias="NOMOSMART_MODEL_USAGE_WRITE_TIMEOUT_SECONDS")
     # CHG-528 TAGPAR528-001: simultaneous Tagging model calls of one pipeline auto-tag step; 1 asks one at a time.
     tagging_max_concurrency: int = Field(default=1, ge=1, le=16, validation_alias="NOMOSMART_TAGGING_MAX_CONCURRENCY")
@@ -392,6 +400,8 @@ class Settings(MigrationProbeSettings):
             raise ValueError("Chunk token limits must satisfy MIN_CHUNK_TOKENS <= TARGET_CHUNK_TOKENS <= MAX_CHUNK_TOKENS")
         if self.chunk_overlap_tokens >= self.max_chunk_tokens:
             raise ValueError("CHUNK_OVERLAP_TOKENS must be smaller than MAX_CHUNK_TOKENS")
+        if self.db_pooler_mode == "transaction" and not self.database_direct_url.get_secret_value().strip():
+            raise ValueError("NOMOSMART_DB_POOLER_MODE=transaction requires NOMOSMART_DATABASE_DIRECT_URL")
         if self.app_env != "production":
             return self
 

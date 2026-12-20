@@ -12,12 +12,12 @@ from __future__ import annotations
 import json
 
 from app.core.config import get_settings
-from app.db.session import get_session_factory
+from app.db.session import get_direct_session_factory
 from app.domain.index_layout_upgrade import upgrade_index_layouts
 
 
 def main() -> int:
-    totals = upgrade_index_layouts(get_session_factory(), get_settings())
+    totals = upgrade_index_layouts(get_direct_session_factory(), get_settings())  # CHG-614 DIRECT614-001
     print(json.dumps(totals))
     return 1 if totals["failed"] else 0
 
