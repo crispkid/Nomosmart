@@ -280,6 +280,10 @@ class LiveOpenSearchPublishedAdapter:
             self.request("PUT", f"{base}/{index}", json.dumps(mapping).encode("utf-8"), allow_existing_index=False)
         except AppError:
             self.request("PUT", f"{base}/{index}/_mapping", json.dumps(mapping["mappings"]).encode("utf-8"))
+        # CHG-615 FIXSTG615-001: an index another worker has just created answers 503 until its primary shards are
+        # active (the shared published index of a profile is created by its first publish), so wait for them;
+        # OpenSearch answers 408 when the wait times out, which fails the write as before.
+        self.request("GET", f"{base}/_cluster/health/{index}?wait_for_status=yellow&timeout=30s", timeout=35)
         if not verify:
             return
         try:

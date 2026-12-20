@@ -221,6 +221,10 @@ class LiveOpenSearchStagingIndexAdapter:
         _validate_staging_inputs(chunks, vectors, profile)
         if self.ownership is not None:
             self.has_owned_index(project=project, document=document, version=version)
+        if index_layout.is_shared(index):
+            # CHG-615 FIXSTG615-001: the shared index may be created by another worker at this moment; it must exist
+            # with active shards before this version's old documents are deleted from it.
+            self._ensure_index(self.settings.opensearch_url.rstrip("/"), index_layout.split_ref(index)[0], profile)
         # A corrected version can select an '-edit-' index. Delete the exact
         # index we will replace, rather than leaving its former chunk IDs.
         index_layout.ref_delete(self, index, project_id=project.id, version_id=version.id)
@@ -291,6 +295,10 @@ class LiveOpenSearchStagingIndexAdapter:
             self.request("PUT", f"{base}/{index}", json.dumps(mapping).encode("utf-8"))
         except AppError:
             self.request("PUT", f"{base}/{index}/_mapping", json.dumps(mapping["mappings"]).encode("utf-8"))
+        # CHG-615 FIXSTG615-001: an index another worker has just created answers 503 until its primary shards are
+        # active, so wait for them (yellow or better) before any read or write. OpenSearch answers 408 when the wait
+        # times out, which fails the write as before.
+        self.request("GET", f"{base}/_cluster/health/{index}?wait_for_status=yellow&timeout=30s", timeout=35)
         self._verify_vector_mapping(base, index, profile)
 
     def verify_existing_chunks(self, *, project: Project, document: Document, version: DocumentVersion,
