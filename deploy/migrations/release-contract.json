@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.4",
-  "required_version": "089",
+  "required_version": "091",
   "targets": {
     "SQL": {
-      "file": "V089__embedding_rebuild_kept_index.sql",
-      "checksum": -431098577,
-      "sha256": "e207e593d61691bfc5551aaa455a9b2ed22bd36a853329e2d40721bada61a710"
+      "file": "V091__residue_check_indexes.sql",
+      "checksum": 527274391,
+      "sha256": "f6f70876571e38f956046205a92bdb5c8ebcebc92bd68465e8a467356cf3f0c8"
     }
   }
 }
