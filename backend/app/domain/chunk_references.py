@@ -14,11 +14,15 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import UTC, datetime
+from typing import TYPE_CHECKING
 from uuid import UUID, uuid4
 
 from sqlalchemy import and_, func, literal, or_, select
 
 from app.db.models import Chunk, ChunkReference, Document, DocumentVersion
+
+if TYPE_CHECKING:
+    from app.domain.document_titles import ProjectNames
 
 DOC_KINDS = "辦法|規定|規則|準則|手冊|要點|細則|制度|政策|章程|條例|守則|須知|規範|程序書|作業說明|程序"
 _NAME = rf"[《「〈]?([^，。；、：\s《》「」〈〉()（）]{{2,30}}?(?:{DOC_KINDS}))[》」〉]?"
@@ -72,26 +76,21 @@ def find_references(text: str) -> list[FoundReference]:
     return sorted(found, key=lambda item: item.start)
 
 
-def project_name_index(session, project_id: UUID) -> dict[str, list[UUID]]:
-    index: dict[str, list[UUID]] = {}
-    for doc_id, title in session.execute(select(Document.id, Document.title).where(
-            Document.project_id == project_id, Document.is_deleted.is_(False))):
-        index.setdefault(reference_key(title), []).append(doc_id)
-    return index
+def project_name_index(session, project_id: UUID) -> "ProjectNames":
+    """CHG-613 TITLERES613-001: the project's names come from the document-title index and the sync queue, checked
+    against PostgreSQL, instead of every title of the project loaded into memory."""
+    from app.domain.document_titles import ProjectNames
+
+    return ProjectNames(session, project_id)
 
 
-def resolve_key(index: dict[str, list[UUID]], key: str, source_document_id: UUID) -> UUID | None:
-    exact = [doc for doc in index.get(key, []) if doc != source_document_id]
-    if exact:
-        return exact[0] if len(exact) == 1 else None
-    if len(key) < MIN_CONTAINMENT_LENGTH:
-        return None
-    partial = {doc for name, docs in index.items() if len(name) >= MIN_CONTAINMENT_LENGTH and (key in name or name in key)
-               for doc in docs if doc != source_document_id}
-    return next(iter(partial)) if len(partial) == 1 else None
+def resolve_key(index: "ProjectNames", key: str, source_document_id: UUID) -> UUID | None:
+    """Exactly one other live document with this name; failing that, exactly one whose name contains the key or is
+    contained in it (both at least MIN_CONTAINMENT_LENGTH). Several candidates leave the reference unresolved."""
+    return index.resolve(key, source_document_id, MIN_CONTAINMENT_LENGTH)
 
 
-def _add_rule_references(session, version: DocumentVersion, chunk: Chunk, index: dict[str, list[UUID]],
+def _add_rule_references(session, version: DocumentVersion, chunk: Chunk, index: "ProjectNames",
                          actor_user_id: UUID | None, now: datetime) -> tuple[int, int]:
     added = resolved = 0
     for item in find_references(chunk.content):

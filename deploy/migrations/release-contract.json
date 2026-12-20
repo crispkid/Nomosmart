@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.4",
-  "required_version": "091",
+  "required_version": "092",
   "targets": {
     "SQL": {
-      "file": "V091__residue_check_indexes.sql",
-      "checksum": 527274391,
-      "sha256": "f6f70876571e38f956046205a92bdb5c8ebcebc92bd68465e8a467356cf3f0c8"
+      "file": "V092__document_title_sync.sql",
+      "checksum": 992048898,
+      "sha256": "afa3597350ae1a9de5ba51478be0bd3e87ddec9a71a18ca08c754be8a0edac50"
     }
   }
 }

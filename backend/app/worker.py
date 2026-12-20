@@ -137,6 +137,8 @@ celery_app.conf.beat_schedule = {
     "queue-daily-identity-sync": {"task": "app.worker.queue_scheduled_directory_sync_v2", "schedule": DirectoryDailySchedule(run_every=settings.beat_directory_schedule_check_seconds, app=celery_app)},
     "queue-scheduled-data-source-sync": {"task": "app.worker.queue_scheduled_data_source_sync", "schedule": float(settings.beat_data_source_sync_seconds)},
     "dispatch-outbox": {"task": "app.worker.dispatch_outbox", "schedule": float(settings.beat_outbox_dispatch_seconds)},
+    # CHG-613 TITLEIDX613-001 (D613-05): queued document names go to the title index at the outbox cadence.
+    "sync-document-titles": {"task": "app.worker.sync_document_titles", "schedule": float(settings.beat_outbox_dispatch_seconds)},
     "recover-stale-project-archive-runs": {"task": "app.worker.recover_stale_project_archives", "schedule": float(settings.beat_archive_recovery_seconds)},
     # CHG-511 D511-14: same cadence as archive recovery; no new setting.
     "recover-embedding-rebuilds": {"task": "app.worker.recover_embedding_rebuilds", "schedule": float(settings.beat_archive_recovery_seconds)},
@@ -520,6 +522,17 @@ def recover_embedding_rebuilds_task() -> None:
         recover_embedding_rebuilds(session, settings)
     # Retries the vector and index cleanup that failed after a rebuild.
     retry_rebuild_cleanup(factory, settings)  # CHG-520 REEMB520-002
+
+
+@celery_app.task(name="app.worker.sync_document_titles")
+def sync_document_titles_task() -> None:
+    from app.domain.document_titles import drain
+
+    try:
+        drain(get_session_factory(), settings)
+    except AppError:
+        # The queue is kept; the next tick tries again.
+        logger.warning("document_title_sync_failed", exc_info=True, extra={"worker_task": "sync_document_titles"})
 
 
 @celery_app.task(name="app.worker.upgrade_search_text_indices")

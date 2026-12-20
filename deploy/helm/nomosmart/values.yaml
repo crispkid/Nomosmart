@@ -273,8 +273,8 @@ worker:
 
 migration:
   # Migration target from deploy/migrations/release-contract.json (077 since CHG-586).
-  requiredVersion: "091"
-  requiredChecksum: "527274391"
+  requiredVersion: "092"
+  requiredChecksum: "992048898"
   baselineChecksum: ""
   checkTimeoutSeconds: 10
   jdbcUrl: ""

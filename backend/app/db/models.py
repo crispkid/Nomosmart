@@ -984,6 +984,18 @@ class ChunkIdMention(Base):
     chunk_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("chunks.id", ondelete="CASCADE"), primary_key=True)
 
 
+class DocumentTitleSync(Base):
+    """CHG-613 TITLEQ613-001 (V092): a document to write to the OpenSearch document-title index.
+
+    Filled by database triggers in the same transaction as the change; `queued_at` is the index document's external
+    version and only grows. The background task removes a row once the index holds that version.
+    """
+    __tablename__ = "document_title_sync"
+    document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), primary_key=True)
+    project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), nullable=False)
+    queued_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
 class EvidenceMention(Base):
     """CHG-611 MENTTBL611-001 (V090): a history row (`source_table`, `source_id`) mentions `mentioned` in its JSON.
 

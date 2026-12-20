@@ -175,7 +175,7 @@ def _search_hybrid_chunks(session: Session, project_id: UUID, version_ids: set[U
             max_sub = qa["subquestion_max"] if qa["subquestion_enabled"] else 0  # CHG-450 SUBQ450-004
             # CHG-578 PARALLEL578-001: classification needs only the question and titles, so it runs while the main search does.
             classification = _start_classification(session, project_id, versions, question, settings=settings, source_channel=source_channel,
-                                                   actor_user_id=actor_user_id, max_sub_questions=max_sub)
+                                                   actor_user_id=actor_user_id, max_sub_questions=max_sub, whole_project=whole_project)
     citations: list[ProjectChatCitation] = []
     query_targets: dict[UUID, tuple[str, list[float], int]] = {}
     # TOPKP486-002: with reranking, the whole candidate pool of every index is collected first and reranked once.
@@ -345,22 +345,70 @@ _CLASSIFICATION_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="que
 
 
 def _start_classification(session: Session, project_id: UUID, versions: list[DocumentVersion], question: str, *, settings,
-                          source_channel: str, actor_user_id: UUID | None, max_sub_questions: int) -> Future | None:
+                          source_channel: str, actor_user_id: UUID | None, max_sub_questions: int,
+                          whole_project: bool = False) -> Future | None:
     """CHG-445 ROUTE445-001 / CHG-450 SUBQ450-001: one Chat model call decides the reference intent and the sub-questions.
     The database reads happen here; the thread only calls the model and records usage on its own connection.
-    Returns None when the project has no usable Chat model."""
-    from app.domain.question_routing import classify_question
+    Returns None when the project has no usable Chat model.
+
+    CHG-613 TITLEROUTE613-001: a scope of more than MAX_TITLES documents takes its titles from the document-title index
+    (in the thread) plus the queued documents of the scope (read here), instead of loading every title."""
+    from app.domain.question_routing import MAX_TITLES, classify_question
     project = session.get(Project, project_id)
     model = session.get(AIModel, project.llm_model_id) if project is not None and project.llm_model_id else None
     if model is None or model.deleted_at is not None or model.model_type != "Chat":
         return None
     detached = AIModel(**{column.key: getattr(model, column.key) for column in AIModel.__table__.columns})
     version_by_document = {version.document_id: version for version in versions}
+    common = {"model": detached, "question": question, "settings": settings, "source_channel": source_channel, "project_id": project_id,
+              "actor_user_id": actor_user_id, "max_sub_questions": max_sub_questions}
+    if len(version_by_document) > MAX_TITLES:
+        from app.domain.document_titles import queued_titles
+
+        scope = set(version_by_document)
+        queued = {document_id: title for document_id, title in queued_titles(session, project_id).items() if document_id in scope}
+        return _CLASSIFICATION_POOL.submit(_classify_from_title_index, scope=scope, queued=queued, whole_project=whole_project, **common)
     titles = {title: document_id for document_id, title in session.execute(
         select(Document.id, Document.title).where(Document.id.in_(list(version_by_document)), Document.is_deleted.is_(False)))}
-    return _CLASSIFICATION_POOL.submit(classify_question, model=detached, question=question, documents=titles, settings=settings,
-                                       source_channel=source_channel, project_id=project_id, actor_user_id=actor_user_id,
-                                       max_sub_questions=max_sub_questions)
+    return _CLASSIFICATION_POOL.submit(classify_question, documents=titles, **common)
+
+
+def _classify_from_title_index(*, scope: set[UUID], queued: dict[UUID, str], whole_project: bool, question: str, settings, **common):
+    """TITLEROUTE613-001: classify with the routing titles of a large scope; an index that cannot be queried fails this routing."""
+    from app.domain.question_routing import RoutingDecision, classify_question
+
+    try:
+        titles = _routing_titles(settings, common["project_id"], question, scope=scope, queued=queued, whole_project=whole_project)
+    except AppError:
+        logger.warning("question_routing_title_index_unavailable", extra={"project_id": str(common["project_id"])})
+        return RoutingDecision(status="failed")
+    return classify_question(documents=titles, question=question, settings=settings, **common)
+
+
+def _routing_titles(settings, project_id: UUID, question: str, *, scope: set[UUID], queued: dict[UUID, str],
+                    whole_project: bool) -> dict[str, UUID]:
+    """Quoted names first, then the most similar titles, up to MAX_TITLES documents of the scope (title -> document).
+
+    Queued documents (not in the index yet, D613-02) are added with their current title: those whose name is quoted
+    with the quoted ones, the others after the index results. AppError when the index cannot be queried."""
+    from app.domain.chunk_references import reference_key
+    from app.domain.document_titles import quoted_keys, shortlist
+    from app.domain.question_routing import MAX_TITLES
+
+    hits = shortlist(settings, project_id, question, MAX_TITLES, scope_document_ids=None if whole_project else scope)
+    keys = set(quoted_keys(question))
+    quoted_queued = [(document_id, title, True) for document_id, title in queued.items() if reference_key(title) in keys]
+    chars = set(question)
+    other_queued = sorted(((document_id, title, False) for document_id, title in queued.items() if reference_key(title) not in keys),
+                          key=lambda item: (-len(chars.intersection(item[1])), item[1]))
+    ordered = [hit for hit in hits if hit[2]] + quoted_queued + [hit for hit in hits if not hit[2]] + other_queued
+    picked: dict[UUID, str] = {}
+    for document_id, title, _quoted in ordered:
+        if len(picked) >= MAX_TITLES:
+            break
+        if document_id in scope and document_id not in picked:
+            picked[document_id] = queued.get(document_id, title)
+    return {title: document_id for document_id, title in picked.items() if title}
 
 
 def _search_sub_questions(session: Session, project_id: UUID, profile_versions: dict[UUID, list[DocumentVersion]],

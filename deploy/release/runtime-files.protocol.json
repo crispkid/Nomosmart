@@ -123,6 +123,7 @@
     "deploy/helm/nomosmart/files/sql/V089__embedding_rebuild_kept_index.sql",
     "deploy/helm/nomosmart/files/sql/V090__evidence_mentions.sql",
     "deploy/helm/nomosmart/files/sql/V091__residue_check_indexes.sql",
+    "deploy/helm/nomosmart/files/sql/V092__document_title_sync.sql",
     "deploy/helm/nomosmart/templates/NOTES.txt",
     "deploy/helm/nomosmart/templates/_auth-keyring.tpl",
     "deploy/helm/nomosmart/templates/_bootstrap-init.tpl",
@@ -333,6 +334,7 @@
     "sql/migrations/V088__embedding_rebuild_targets.sql",
     "sql/migrations/V089__embedding_rebuild_kept_index.sql",
     "sql/migrations/V090__evidence_mentions.sql",
-    "sql/migrations/V091__residue_check_indexes.sql"
+    "sql/migrations/V091__residue_check_indexes.sql",
+    "sql/migrations/V092__document_title_sync.sql"
   ]
 }
