@@ -57,6 +57,7 @@
 - 登入：從未登入過的瀏覽器開啟系統時，直接顯示登入頁，不再出現「登入狀態已過期」；已登入的 Session 結束時仍會顯示這則提示。
 - 處理：兩份文件同時為新的 Embedding 模型建立向量時，兩份都會完成。先前其中一份可能以 `document_processing_unexpected_error` 失敗。
 - Helm：CloudNativePG 模式下，以 Helm 4 執行 `helm install --wait` 與 `helm upgrade --wait` 都能完成。chart 為 PostgreSQL 建立的 PodDisruptionBudget 改名為 `<fullname>-postgresql-availability`；先前 CloudNativePG 會刪除它，等待一直持續到逾時。它只計算 PostgreSQL 執行個體，開啟連線池時，節點維護期間仍保留設定數量的 PostgreSQL。
+- Helm：CloudNativePG 第一次以 `--wait --wait-for-jobs` 安裝時，即使移轉 Job 在 CloudNativePG 建好資料庫角色之前就開始，也能完成；`migration.backoffLimit` 預設改為 6（原本是 1）。
 
 ### 相依套件
 

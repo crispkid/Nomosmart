@@ -98,11 +98,19 @@ spec:
             matchExpressions:
               - key: app.kubernetes.io/component
                 operator: In
-                {{- /* CHG-614 POOLER614-001: PgBouncer connects to the primary. */}}
-                values: [postgresql{{ if include "nomosmart.postgresqlPooler" . }}, postgresql-pooler{{ end }}]
+                values: [postgresql]
             matchLabels:
               {{- include "nomosmart.selectorLabels" . | nindent 14 }}
       ports: [{protocol: TCP, port: 5432}]
+    {{- if include "nomosmart.postgresqlPooler" . }}
+    # CHG-614 POOLER614-001: PgBouncer connects to the primary. CloudNativePG labels the PgBouncer Pods itself;
+    # the Pooler template's labels do not reach them.
+    - from:
+        - podSelector:
+            matchLabels:
+              cnpg.io/poolerName: {{ include "nomosmart.fullname" . }}-postgresql-pooler-rw
+      ports: [{protocol: TCP, port: 5432}]
+    {{- end }}
     # CHG-537 HELM537-006 (E65): the operator's own namespace and Pod labels; omitted podLabels
     # (also reuse-values) keep the upstream CloudNativePG label.
     - from:
@@ -126,8 +134,7 @@ metadata:
 spec:
   podSelector:
     matchLabels:
-      {{- include "nomosmart.selectorLabels" . | nindent 6 }}
-      app.kubernetes.io/component: postgresql-pooler
+      cnpg.io/poolerName: {{ include "nomosmart.fullname" . }}-postgresql-pooler-rw
   policyTypes: [Ingress]
   ingress:
     - from:

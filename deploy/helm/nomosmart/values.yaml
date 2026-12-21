@@ -280,7 +280,9 @@ migration:
   jdbcUrl: ""
   userSecretKey: DATABASE_MIGRATION_USER
   passwordSecretKey: DATABASE_MIGRATION_PASSWORD
-  backoffLimit: 1
+  # On a first CloudNativePG install the database role may not exist yet; the retries (10 s, 20 s, 40 s, ...)
+  # wait for it within activeDeadlineSeconds.
+  backoffLimit: 6
   activeDeadlineSeconds: 900
 
 bootstrap:

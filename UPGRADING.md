@@ -183,10 +183,15 @@ and the migration path; use the contract shipped in that version's package.
     client certificate, and that key must be an ECDSA key in SEC1 format (`BEGIN EC PRIVATE KEY`); with
     `secrets.existingSecret`, add `NOMOSMART_DATABASE_DIRECT_URL` (the direct connection to
     PostgreSQL) to that Secret and point `DATABASE_URL` at `<fullname>-postgresql-pooler-rw`. To keep direct
-    connections, set `postgresql.pooler.enabled=false`. Migrations always connect directly.
+    connections, set `postgresql.pooler.enabled=false`. Migrations always connect directly. The chart's network
+    policies identify the PgBouncer Pods by the `cnpg.io/poolerName` label that CloudNativePG sets; use the same
+    label in your own policies.
   - In CloudNativePG mode the chart's PostgreSQL PodDisruptionBudget is now named
     `<fullname>-postgresql-availability` and counts only the PostgreSQL instances, not the PgBouncer pods; Helm
     removes the old one during the upgrade. `--wait` now finishes with Helm 4.
+  - `migration.backoffLimit` now defaults to 6 (was 1). On a first CloudNativePG install the migration Job can
+    start before CloudNativePG has created the database role; the retries wait for it. A value you set yourself is
+    kept.
   - `postgresql.parameters` accepts PostgreSQL parameters for the bundled server, standalone or CloudNativePG. The
     chart's own `ssl*`, `password_encryption`, `wal_level`, `synchronous_commit`, `listen_addresses` and `port`
     cannot be set there. Changing most parameters restarts PostgreSQL.

@@ -146,6 +146,8 @@ removed settings, the two-step Helm upgrade and rolling back.
   PostgreSQL PodDisruptionBudget is now named `<fullname>-postgresql-availability`; before, CloudNativePG removed
   it and the wait ran until its timeout. It counts only the PostgreSQL instances, so node maintenance keeps the
   configured number of PostgreSQL instances running when the connection pool is enabled.
+- Helm: a first CloudNativePG install with `--wait --wait-for-jobs` finishes when the migration Job starts before
+  CloudNativePG has created the database role; `migration.backoffLimit` now defaults to 6 (was 1).
 
 ### Dependencies
 
