@@ -100,7 +100,8 @@ spec:
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ $name }}
+  # CloudNativePG owns the Cluster name and <Cluster>-primary and deletes them while enablePDB is false.
+  name: {{ $name }}-availability
   labels:
     {{- include "nomosmart.labels" . | nindent 4 }}
     app.kubernetes.io/component: postgresql

@@ -398,7 +398,7 @@ postgresql:
   # connection (NOMOSMART_DATABASE_DIRECT_URL) for session-level work; migrations stay direct.
   # TLS: PgBouncer presents tls.secretName's certificate, so it must also name <fullname>-postgresql-pooler-rw, and
   # the operator signs PgBouncer's own client certificate with tls.replicationSecretName's CA, so that Secret must
-  # hold ca.key. With secrets.existingSecret, add NOMOSMART_DATABASE_DIRECT_URL to it and point DATABASE_URL at the pooler.
+  # hold ca.key, an ECDSA key in SEC1 format (BEGIN EC PRIVATE KEY). With secrets.existingSecret, add NOMOSMART_DATABASE_DIRECT_URL to it and point DATABASE_URL at the pooler.
   pooler:
     enabled: false
     instances: 2

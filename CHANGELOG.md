@@ -142,6 +142,9 @@ removed settings, the two-step Helm upgrade and rolling back.
   session has expired" notice. The notice still appears when an existing session has ended.
 - Processing: when two documents build vectors for a new Embedding model at the same time, both finish. Before, one
   of them could fail with `document_processing_unexpected_error`.
+- Helm: in CloudNativePG mode, `helm install --wait` and `helm upgrade --wait` with Helm 4 finish. The chart's
+  PostgreSQL PodDisruptionBudget is now named `<fullname>-postgresql-availability`; before, CloudNativePG removed
+  it and the wait ran until its timeout.
 
 ### Dependencies
 

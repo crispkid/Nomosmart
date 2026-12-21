@@ -116,11 +116,15 @@ and the migration path; use the contract shipped in that version's package.
   document is published, so the backup and the snapshot then hold the same moment.
   - **Compose:** the bundled OpenSearch of 0.6.4 has no snapshot repository. Add an override that sets
     `path.repo: /usr/share/opensearch/snapshots` on the `opensearch` service and mounts a host folder there (writable
-    by uid 1000), recreate only OpenSearch (`docker compose ... up -d --no-deps opensearch`), register the folder
-    (`PUT _snapshot/pre-upgrade` with `{"type": "fs", "settings": {"location": "/usr/share/opensearch/snapshots"}}`)
-    and snapshot `{OPENSEARCH_INDEX_PREFIX}-*` with `include_global_state: false` and `wait_for_completion=true`.
-    Keep the override and the folder for the rollback window: restoring needs the same override, and indexes with
-    the same names must be deleted before the restore.
+    by uid 1000; on Docker Desktop, where the host has no uid 1000, make the folder writable by all users, for
+    example `chmod 777`, for the rollback window), recreate only OpenSearch
+    (`docker compose ... up -d --no-deps opensearch`), register the folder (`PUT _snapshot/pre-upgrade` with
+    `{"type": "fs", "settings": {"location": "/usr/share/opensearch/snapshots"}}`) and snapshot
+    `{OPENSEARCH_INDEX_PREFIX}-*` (`nomosmart-*` when `OPENSEARCH_INDEX_PREFIX` is not set) with
+    `include_global_state: false`, for example
+    `PUT _snapshot/pre-upgrade/pre-0.6.5?wait_for_completion=true` with
+    `{"indices": "nomosmart-*", "include_global_state": false}`. Keep the override and the folder for the rollback
+    window: restoring needs the same override.
 - **Search indexes are rebuilt after the upgrade.**
   - Decide `OPENSEARCH_INDEX_SHARDS` (primary shards of each new search index, 1–1024, default 1) before upgrading:
     an index keeps its shard count once created, and the rebuild creates the new indexes with this value. Plan about
@@ -176,9 +180,13 @@ and the migration path; use the contract shipped in that version's package.
   - **PostgreSQL pooler** (`postgresql.pooler.enabled=true`, needs `postgresql.operator.enabled`). Before turning it
     on: the certificate in `postgresql.tls.secretName` must also name `<fullname>-postgresql-pooler-rw`; the Secret
     named by `postgresql.tls.replicationSecretName` must hold `ca.key`, which CloudNativePG uses to sign PgBouncer's
-    client certificate; with `secrets.existingSecret`, add `NOMOSMART_DATABASE_DIRECT_URL` (the direct connection to
+    client certificate, and that key must be an ECDSA key in SEC1 format (`BEGIN EC PRIVATE KEY`); with
+    `secrets.existingSecret`, add `NOMOSMART_DATABASE_DIRECT_URL` (the direct connection to
     PostgreSQL) to that Secret and point `DATABASE_URL` at `<fullname>-postgresql-pooler-rw`. To keep direct
     connections, set `postgresql.pooler.enabled=false`. Migrations always connect directly.
+  - In CloudNativePG mode the chart's PostgreSQL PodDisruptionBudget is now named
+    `<fullname>-postgresql-availability`; Helm removes the old one during the upgrade. `--wait` now finishes with
+    Helm 4.
   - `postgresql.parameters` accepts PostgreSQL parameters for the bundled server, standalone or CloudNativePG. The
     chart's own `ssl*`, `password_encryption`, `wal_level`, `synchronous_commit`, `listen_addresses` and `port`
     cannot be set there. Changing most parameters restarts PostgreSQL.
@@ -213,6 +221,12 @@ and the migration path; use the contract shipped in that version's package.
   rebuild deletes the old indexes once it switches, so the database backup alone is not enough. Documents published
   after the upgrade must be published again after the rollback (see [Rollback](#general-steps)).
   The graph store keeps its data layout in 0.6.5 and does not need to be restored.
+  - **Compose:** with the 0.6.4 configuration and the snapshot override, start OpenSearch only, then restore with
+    `POST _snapshot/pre-upgrade/pre-0.6.5/_restore` and
+    `{"indices": "nomosmart-*", "include_global_state": false}` (use your prefix and snapshot name). Delete an index
+    first only if one with the same name still exists; after the rebuild has switched, the old indexes are already
+    gone. The indexes 0.6.5 created (names ending in `-l3`, and `{OPENSEARCH_INDEX_PREFIX}-document-titles`) stay;
+    0.6.4 does not read them, and they can be deleted when the rollback window ends.
 - Verify the package with `--purpose signed-release`, update the image tags to 0.6.5 and restart Frontend, Backend,
   Worker and Beat.
 
