@@ -185,8 +185,8 @@ and the migration path; use the contract shipped in that version's package.
     PostgreSQL) to that Secret and point `DATABASE_URL` at `<fullname>-postgresql-pooler-rw`. To keep direct
     connections, set `postgresql.pooler.enabled=false`. Migrations always connect directly.
   - In CloudNativePG mode the chart's PostgreSQL PodDisruptionBudget is now named
-    `<fullname>-postgresql-availability`; Helm removes the old one during the upgrade. `--wait` now finishes with
-    Helm 4.
+    `<fullname>-postgresql-availability` and counts only the PostgreSQL instances, not the PgBouncer pods; Helm
+    removes the old one during the upgrade. `--wait` now finishes with Helm 4.
   - `postgresql.parameters` accepts PostgreSQL parameters for the bundled server, standalone or CloudNativePG. The
     chart's own `ssl*`, `password_encryption`, `wal_level`, `synchronous_commit`, `listen_addresses` and `port`
     cannot be set there. Changing most parameters restarts PostgreSQL.
@@ -222,8 +222,9 @@ and the migration path; use the contract shipped in that version's package.
   after the upgrade must be published again after the rollback (see [Rollback](#general-steps)).
   The graph store keeps its data layout in 0.6.5 and does not need to be restored.
   - **Compose:** with the 0.6.4 configuration and the snapshot override, start OpenSearch only, then restore with
-    `POST _snapshot/pre-upgrade/pre-0.6.5/_restore` and
-    `{"indices": "nomosmart-*", "include_global_state": false}` (use your prefix and snapshot name). Delete an index
+    `POST _snapshot/pre-upgrade/pre-0.6.5/_restore?wait_for_completion=true` and
+    `{"indices": "nomosmart-*", "include_global_state": false}` (use your prefix and snapshot name); the call returns
+    when the restore has finished, and 0.6.4 starts after that. Delete an index
     first only if one with the same name still exists; after the rebuild has switched, the old indexes are already
     gone. The indexes 0.6.5 created (names ending in `-l3`, and `{OPENSEARCH_INDEX_PREFIX}-document-titles`) stay;
     0.6.4 does not read them, and they can be deleted when the rollback window ends.

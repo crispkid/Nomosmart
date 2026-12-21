@@ -104,7 +104,7 @@
   - **由安裝工具建立的 Helm 部署**要分兩次升級，移轉才會執行；見[通用步驟](#通用步驟)第 4 步。
   - **`values-prod.yaml`** 現在預設開啟 `postgresql.pooler`，並以 256 GB 記憶體、32 核的參考節點設定 PostgreSQL（requests 16 CPU 與 192Gi、limits 32 CPU 與 240Gi，以及對應的 `postgresql.parameters`）。節點較小時，請在升級前依檔內註解的比例調低參數與資源。
   - **PostgreSQL 連線池**（`postgresql.pooler.enabled=true`，需要 `postgresql.operator.enabled`）。開啟前請確認：`postgresql.tls.secretName` 的憑證也要包含 `<fullname>-postgresql-pooler-rw`；`postgresql.tls.replicationSecretName` 指定的 Secret 要含 `ca.key`，CloudNativePG 用它簽發 PgBouncer 的用戶端憑證，這把金鑰必須是 SEC1 格式的 ECDSA 金鑰（`BEGIN EC PRIVATE KEY`）；使用 `secrets.existingSecret` 時，要在該 Secret 加入 `NOMOSMART_DATABASE_DIRECT_URL`（直接連到 PostgreSQL 的網址），並把 `DATABASE_URL` 改指向 `<fullname>-postgresql-pooler-rw`。想維持直接連線，請設定 `postgresql.pooler.enabled=false`。移轉一律直接連線。
-  - CloudNativePG 模式下，chart 為 PostgreSQL 建立的 PodDisruptionBudget 改名為 `<fullname>-postgresql-availability`；升級時 Helm 會移除舊的。以 Helm 4 執行 `--wait` 現在可以完成。
+  - CloudNativePG 模式下，chart 為 PostgreSQL 建立的 PodDisruptionBudget 改名為 `<fullname>-postgresql-availability`，只計算 PostgreSQL 執行個體、不計算 PgBouncer；升級時 Helm 會移除舊的。以 Helm 4 執行 `--wait` 現在可以完成。
   - `postgresql.parameters` 可設定內建 PostgreSQL 的參數，單機與 CloudNativePG 都適用。chart 自己管理的 `ssl*`、`password_encryption`、`wal_level`、`synchronous_commit`、`listen_addresses` 與 `port` 不能在這裡設定。修改大部分參數會重新啟動 PostgreSQL。
   - 記憶體上限預設改為 Frontend 320Mi、Backend 768Mi、Worker 2240Mi；沒有設定 `beat.resources` 的 Beat 照舊沿用 Worker 的值。請檢查你覆寫過的這些值。
   - `ingress.profile` 預設為 `ingress-nginx`，產生的註解與 0.6.4 相同。在 operational 以外的階段使用 `ingress.profile: generic` 或 `gatewayApi.enabled=true` 時，請在自己的 controller 或 Gateway 上設定導入階段白名單，並設定 `bootstrap.onboardingAllowlistEnforcedBy: controller`，否則 chart 不會 render。HTTPS 轉址、上傳大小與 Public API 逾時也要在 controller 或 Gateway 上設定（見 `deploy/README.md`）。
@@ -120,7 +120,7 @@
   - 既有資料、登入工作階段與 API 金鑰都可繼續使用。
 - **版本回復。** 移轉執行後，要回到 0.6.4 必須還原升級前的 PostgreSQL 備份與 OpenSearch snapshot，並搭配 0.6.4 的映像與設定。搜尋索引重建在切換後會刪除舊索引，所以只還原資料庫備份並不足夠。升級後才發布的文件，回復後要重新發布（見[通用步驟](#通用步驟)的版本回復）。
   圖譜資料庫在 0.6.5 沒有改變資料格式，不需要還原。
-  - **Compose：** 以 0.6.4 的設定加上 snapshot override 只啟動 OpenSearch，再以 `POST _snapshot/pre-upgrade/pre-0.6.5/_restore`、內容 `{"indices": "nomosmart-*", "include_global_state": false}` 還原（前綴與 snapshot 名稱請換成您使用的）。只有同名索引還存在時才需要先刪除；索引重建切換後，舊索引已經刪除。0.6.5 建立的索引（名稱結尾為 `-l3`，以及 `{OPENSEARCH_INDEX_PREFIX}-document-titles`）會留著；0.6.4 不會讀取，回復期間結束後可以刪除。
+  - **Compose：** 以 0.6.4 的設定加上 snapshot override 只啟動 OpenSearch，再以 `POST _snapshot/pre-upgrade/pre-0.6.5/_restore?wait_for_completion=true`、內容 `{"indices": "nomosmart-*", "include_global_state": false}` 還原（前綴與 snapshot 名稱請換成您使用的）；這個呼叫會等還原完成才回應，之後再啟動 0.6.4。只有同名索引還存在時才需要先刪除；索引重建切換後，舊索引已經刪除。0.6.5 建立的索引（名稱結尾為 `-l3`，以及 `{OPENSEARCH_INDEX_PREFIX}-document-titles`）會留著；0.6.4 不會讀取，回復期間結束後可以刪除。
 - 以 `--purpose signed-release` 驗證安裝包，把映像標籤改為 0.6.5，重新啟動 Frontend、Backend、Worker 與 Beat。
 
 ### 升級到 0.6.4（從 0.6.3）

@@ -144,7 +144,8 @@ removed settings, the two-step Helm upgrade and rolling back.
   of them could fail with `document_processing_unexpected_error`.
 - Helm: in CloudNativePG mode, `helm install --wait` and `helm upgrade --wait` with Helm 4 finish. The chart's
   PostgreSQL PodDisruptionBudget is now named `<fullname>-postgresql-availability`; before, CloudNativePG removed
-  it and the wait ran until its timeout.
+  it and the wait ran until its timeout. It counts only the PostgreSQL instances, so node maintenance keeps the
+  configured number of PostgreSQL instances running when the connection pool is enabled.
 
 ### Dependencies
 

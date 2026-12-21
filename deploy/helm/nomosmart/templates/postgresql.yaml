@@ -110,6 +110,8 @@ spec:
   selector:
     matchLabels:
       cnpg.io/cluster: {{ $name }}
+      # Pooler pods carry the same cluster label; count PostgreSQL instances only.
+      cnpg.io/podRole: instance
 {{- if and (eq .Values.postgresql.mode "bundled") .Values.postgresql.backup.enabled }}
 ---
 apiVersion: barmancloud.cnpg.io/v1
