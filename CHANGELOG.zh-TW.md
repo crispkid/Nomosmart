@@ -60,7 +60,7 @@
 ### 相依套件
 
 - 後端映像（amd64）：Ubuntu 套件改用 2026-12-20 的 snapshot（`UBUNTU_SNAPSHOT=20261220T040000Z`），其中 tar 為 1.35+dfsg-3ubuntu0.5、login／passwd 為 1:4.13+dfsg1-4ubuntu3.4。
-- 前端映像：sharp 內附的 semver 7.8.6（原為 7.8.5）。
+- 前端映像：sharp 內附的 semver 7.8.6（原為 7.8.5）；Alpine 的 busybox、busybox-binsh、ssl_client 1.37.0-r35（原為 1.37.0-r32）。
 - Compose 邊界：nginx 1.28.3（原為 1.27.5）。
 - Helm：選用的 PostgreSQL 連線池使用 PgBouncer 1.25.1（`ghcr.io/cloudnative-pg/pgbouncer`）。
 
