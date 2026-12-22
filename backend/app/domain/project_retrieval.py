@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 from collections import Counter
+from dataclasses import dataclass
 from concurrent.futures import Future, ThreadPoolExecutor
 import urllib.error
 
@@ -44,6 +45,59 @@ def _resolve_retrieval_scope(session: Session, project_id: UUID, document_versio
     if not requested_ids or not requested_ids.issubset(manifest_ids):
         raise AppError("retrieval_scope_denied", "Retrieval scope must be active published document versions in this project", status_code=403)
     return manifests, manifest_ids, requested_ids
+
+
+SELECTED_SCOPE_MAX = 200  # CHG-621 SCOPELIMIT621-001 (D621-04)
+
+
+def check_selected_scope_size(document_version_ids) -> None:
+    """CHG-621 SCOPELIMIT621-001: an explicit scope names at most 200 different versions."""
+    if len(set(document_version_ids or [])) > SELECTED_SCOPE_MAX:
+        raise AppError("retrieval_scope_too_large", f"A selected scope may name at most {SELECTED_SCOPE_MAX} document versions",
+                       status_code=422, details={"max": SELECTED_SCOPE_MAX})
+
+
+@dataclass(frozen=True)
+class RetrievalScope:
+    """The scope of one question (CHG-621 SCOPEALL621-001).
+
+    `search_ids` is what the question searches: every ready live version for the whole-project scope, otherwise the
+    named versions. What is stored and compared is `ids`: empty for the whole project (D621-02), so neither the
+    request, the record nor the response lists every document.
+    """
+
+    all_documents: bool
+    search_ids: set[UUID]
+
+    @property
+    def ids(self) -> set[UUID]:
+        return set() if self.all_documents else set(self.search_ids)
+
+    @property
+    def stored(self) -> list[str]:
+        return [str(item) for item in sorted(self.ids, key=str)]
+
+    @property
+    def document_version_id(self) -> UUID | None:
+        return next(iter(self.ids)) if len(self.ids) == 1 else None
+
+    @property
+    def document_scope(self) -> str:
+        return "all" if self.all_documents else "selected"
+
+
+def resolve_question_scope(session: Session, project_id: UUID, scope_mode: str, document_version_ids) -> RetrievalScope:
+    """Published questions without versions search every ready live document; staging needs exactly its versions."""
+    check_selected_scope_size(document_version_ids)
+    if scope_mode == "document_staging":
+        return RetrievalScope(False, _resolve_document_staging_scope(session, project_id, document_version_ids))
+    _manifests, _manifest_ids, requested = _resolve_retrieval_scope(session, project_id, document_version_ids)
+    return RetrievalScope(not document_version_ids, requested)
+
+
+def document_scope_of(scope_mode: str | None, stored_ids) -> str:
+    """CHG-621 SCOPEALL621-002: a published record or run that stores no versions asked the whole project."""
+    return "all" if scope_mode in {"published", "project_chat"} and not stored_ids else "selected"
 
 
 def _active_retrieval_manifest_query(project_id: UUID):

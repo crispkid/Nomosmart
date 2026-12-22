@@ -28,7 +28,7 @@ export type {
   ReferenceSourceProjectResponse, DocumentReferenceImportResponse
 } from "./apiClient/reviewTypes";
 export type {
-  ProjectGraphResponse, ProjectServingStatusResponse, ProjectChatQueryResponse, ProjectChatCitation, ChatTurnContext, ConversationMode,
+  ProjectGraphResponse, ProjectServingStatusResponse, ChatDocumentItem, ChatDocumentPage, DocumentScope, ProjectChatQueryResponse, ProjectChatCitation, ChatTurnContext, ConversationMode,
   ProjectChatRecordResponse, ProjectChatConversationResponse, ProjectChatConversationPage,
   ProjectChatConversationDeleteResponse, ValidationRunResponse, ValidationRunItem, ReportSummaryResponse, ReportFilterOptionsResponse, NotificationResponse, NotificationCountResponse,
   SystemParametersPayload, SystemParameterApiValues, SystemParameterSectionResponse,
@@ -54,7 +54,7 @@ export {
   approveApprovalTask, rejectApprovalTask, publishDocumentVersion, switchActiveDocumentVersion,
   getDocumentLifecycleImpact, updateDocumentLifecycle, renameDocument, listProjectReferenceSources,
   importProjectDocumentReferences, updateDocumentReferenceVersion, getProjectGraph, getProjectGraphNeighbors,
-  getDocumentVersionGraph, getProjectServingStatus, queryProjectChat, listProjectChatConversationPage,
+  getDocumentVersionGraph, getProjectServingStatus, listChatDocuments, queryProjectChat, listProjectChatConversationPage,
   getProjectChatConversation, downloadProjectChatConversationCsv, deleteProjectChatConversation,
   updateProjectChatFeedback, createProjectChatValidationRun, getProjectChatValidationRun,
   getProjectChatValidationRunProgress, getProjectChatValidationRunItems,

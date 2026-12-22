@@ -12,7 +12,7 @@ import type {
   NotificationCountResponse, NotificationResponse, ProjectChatConversationDeleteResponse,
   ChatTurnContext, ConversationMode, ProjectChatConversationPage, ProjectChatConversationResponse, ProjectChatQueryResponse,
   ProjectChatRecordResponse, ProjectGraphResponse, ProjectServingStatusResponse, ReportFilterOptionsResponse,
-  ReportSummaryResponse, ValidationRunResponse
+  ReportSummaryResponse, ValidationRunResponse, ChatDocumentPage, DocumentScope
 } from "./servingTypes";
 
 export type CursorPage<T> = { items: T[]; has_more: boolean; next_cursor: string | null };
@@ -92,8 +92,19 @@ export async function getProjectGraphNeighbors(apiFetch: ApiFetch, projectId: st
 export async function getDocumentVersionGraph(apiFetch: ApiFetch, projectId: string, documentId: string, versionId: string, nodeLimit = 120, signal?: AbortSignal) {
   return apiJson<ProjectGraphResponse>(apiFetch, `/projects/${projectId}/documents/${documentId}/versions/${versionId}/graph?node_limit=${nodeLimit}`, { signal });
 }
-export async function getProjectServingStatus(apiFetch: ApiFetch, projectId: string, signal?: AbortSignal) {
-  return apiJson<ProjectServingStatusResponse>(apiFetch, `/projects/${projectId}/serving-status`, { signal });
+/** CHG-621 CHATUI621-001: the summary with the newest LIMIT documents (a paged read; never the whole list). */
+export async function getProjectServingStatus(apiFetch: ApiFetch, projectId: string, signal?: AbortSignal, limit = 3) {
+  return apiJson<ProjectServingStatusResponse>(apiFetch, `/projects/${projectId}/serving-status?limit=${limit}`, { signal });
+}
+/** CHG-621 CHATDOC621-001: browse (cursor), search by name (q) or look up versions (version_ids) of the live documents. */
+export async function listChatDocuments(apiFetch: ApiFetch, projectId: string, options: { q?: string; versionIds?: string[]; cursor?: string | null; limit?: number; signal?: AbortSignal } = {}) {
+  const params = new URLSearchParams();
+  if (options.q) params.set("q", options.q);
+  for (const id of options.versionIds ?? []) params.append("version_id", id);
+  if (options.cursor) params.set("cursor", options.cursor);
+  if (options.limit) params.set("limit", String(options.limit));
+  const query = params.toString();
+  return apiJson<ChatDocumentPage>(apiFetch, `/projects/${projectId}/chat/documents${query ? `?${query}` : ""}`, { signal: options.signal });
 }
 type ChatQueryPayload = { question: string; document_version_ids?: string[] | null; scope_mode: "published" | "document_staging"; top_k?: number; top_p?: number; conversation_id?: string | null; conversation_title?: string | null; conversation_mode?: ConversationMode; previous_record_id?: string | null };
 type OpenResponsesCitation = ProjectChatQueryResponse["citations"][number];
@@ -106,6 +117,7 @@ type OpenResponsesResource = {
   previous_response_id?: string | null;
   "nomosmart:manifest_version_ids"?: string[];
   "nomosmart:selected_document_version_ids"?: string[];
+  "nomosmart:document_scope"?: DocumentScope;
   "nomosmart:llm_model_id"?: string | null;
   "nomosmart:latency_ms"?: number | null;
   "nomosmart:prompt_version"?: string | null;
@@ -199,6 +211,7 @@ function chatQueryResult(resource: OpenResponsesResource): ProjectChatQueryRespo
     citations,
     manifest_version_ids: resource["nomosmart:manifest_version_ids"] ?? [],
     selected_version_ids: resource["nomosmart:selected_document_version_ids"] ?? [],
+    document_scope: resource["nomosmart:document_scope"],
     status: resource["nomosmart:answer_status"],
     retrieval_strategy: "hybrid",
     prompt_version: resource["nomosmart:prompt_version"] ?? null,

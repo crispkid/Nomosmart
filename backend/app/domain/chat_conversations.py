@@ -157,7 +157,9 @@ def conversation_identities(session: Session, ids: list[UUID]) -> dict[UUID, Con
         for row in records:
             try:
                 values = row.selected_document_version_ids
-                if not isinstance(values, list) or not values:
+                # CHG-621 SCOPEALL621-002: a published record without versions asked the whole project.
+                whole_project = row.scope_mode == "published" and row.document_version_id is None
+                if not isinstance(values, list) or (not values and not whole_project):
                     raise ValueError("Missing fixed scope")
                 versions = frozenset(UUID(str(value)) for value in values)
                 selected.add(versions)

@@ -37,8 +37,8 @@ from app.domain.embedding_rebuild import mark_question_request
 from app.domain.project_access import get_scoped_project
 from app.security.project_roles import require_project_operation
 from app.domain.project_retrieval import (
-    _resolve_document_staging_scope,
-    _resolve_retrieval_scope,
+    check_selected_scope_size,
+    resolve_question_scope,
     _search_document_staging_chunks,
     _search_published_chunks,
     _select_chat_model,
@@ -115,13 +115,16 @@ def _resource_from_result(request: Request, parsed: CreateRequest, result, creat
             llm_model_id=result.llm_model_id,
             latency_ms=result.latency_ms,
             extra=_internal_extra(result.conversation_id, result.conversation_title, result.manifest_version_ids, result.prompt_version,
-                                  result.conversation_mode, result.context),
+                                  result.conversation_mode, result.context, result.document_scope),
         ),
     )
 
 
-def _internal_extra(conversation_id: UUID, title: str, manifest_ids, prompt_version: str | None, mode: str, turn_context: dict) -> dict:
+def _internal_extra(conversation_id: UUID, title: str, manifest_ids, prompt_version: str | None, mode: str, turn_context: dict,
+                    document_scope: str) -> dict:
+    # CHG-621 SCOPEALL621-001: manifest_version_ids lists the selected versions only; a whole-project answer lists none.
     return {
+        "nomosmart:document_scope": document_scope,
         "nomosmart:conversation": {"id": str(conversation_id), "title": title, "mode": mode},
         "nomosmart:context": turn_context,
         "nomosmart:manifest_version_ids": [str(item) for item in sorted(manifest_ids, key=str)],
@@ -146,15 +149,13 @@ def _prepare_chat_test_stream(request: Request, parsed: CreateRequest, payload: 
     project = get_scoped_project(session, parsed.project_id, context)
     if payload.scope_mode == "document_staging" and len(set(payload.document_version_ids or [])) != 1:
         raise AppError("document_version_scope_required", "Document chat requires exactly one document version", status_code=422)
+    check_selected_scope_size(payload.document_version_ids)  # CHG-621 SCOPELIMIT621-001
     require_conversation_identity(session, project_id=project.id, conversation_id=conversation_id,
         user_id=context.user_id, scope_mode=payload.scope_mode,
         requested_ids=set(payload.document_version_ids) if payload.document_version_ids else None)
-    if payload.scope_mode == "document_staging":
-        manifest_ids: set[UUID] = set()
-        requested_ids = _resolve_document_staging_scope(session, project.id, payload.document_version_ids)
-    else:
-        _manifests, manifest_ids, requested_ids = _resolve_retrieval_scope(session, project.id, payload.document_version_ids)
-    _ensure_conversation_can_continue(session, project.id, conversation_id, requested_ids, context.user_id, payload.scope_mode)
+    scope = resolve_question_scope(session, project.id, payload.scope_mode, payload.document_version_ids)  # CHG-621
+    requested_ids, stored_ids = scope.search_ids, scope.ids
+    _ensure_conversation_can_continue(session, project.id, conversation_id, stored_ids, context.user_id, payload.scope_mode)
     started = perf_counter()
     asked_at = datetime.now(UTC)
     conversation_mode, turn = chat_test_context(session, settings, project, payload, user_id=context.user_id, conversation_id=conversation_id)
@@ -181,13 +182,14 @@ def _prepare_chat_test_stream(request: Request, parsed: CreateRequest, payload: 
         return answer_extensions(
             request_id=request_id,
             answer_status=answer_status,
-            selected_document_version_ids=requested_ids,
+            selected_document_version_ids=stored_ids,
             system_prompt_source=provider_stream.system_prompt_source,
             system_prompt_version_id=provider_stream.system_prompt_version_id,
             system_prompt_content_hash=provider_stream.system_prompt_content_hash,
             llm_model_id=chat_model_id,
             latency_ms=latency_ms,
-            extra=_internal_extra(conversation_id, title, manifest_ids, provider_stream.prompt_version, conversation_mode, turn.extension()),
+            extra=_internal_extra(conversation_id, title, stored_ids, provider_stream.prompt_version, conversation_mode, turn.extension(),
+                                  scope.document_scope),
         )
 
     async def events():
@@ -203,7 +205,7 @@ def _prepare_chat_test_stream(request: Request, parsed: CreateRequest, payload: 
                 yield event
             async for chunk in provider_stream.chunks:
                 if await request.is_disconnected():
-                    await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "partial" if answer_parts else "cancelled", "chat_test_stream_cancelled")
+                    await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, stored_ids, token_usage, provider_started, "partial" if answer_parts else "cancelled", "chat_test_stream_cancelled")
                     log_stream_finished(request, project_id=project_id, result="cancelled", error_code="chat_test_stream_cancelled", started=started)
                     return
                 if chunk.text:
@@ -227,7 +229,7 @@ def _prepare_chat_test_stream(request: Request, parsed: CreateRequest, payload: 
             await run_blocking(  # CHG-527 ASYNCDB527-001: database work off the event loop
                 _persist_chat_record,
                 record_id=record_id, project_id=project_id, user_id=user_id, payload=payload, conversation_id=conversation_id,
-                title=title, requested_ids=requested_ids, citations=citations, answer=raw_answer, chat_model_id=chat_model_id,
+                title=title, requested_ids=stored_ids, citations=citations, answer=raw_answer, chat_model_id=chat_model_id,
                 provider_stream=provider_stream, token_usage=token_usage, latency_ms=latency_ms, asked_at=asked_at,
                 provider_latency_ms=max(0, int((perf_counter() - provider_started) * 1000)),
                 conversation_mode=conversation_mode, turn=turn, retrieval_trace=tuning.trace,
@@ -248,11 +250,11 @@ def _prepare_chat_test_stream(request: Request, parsed: CreateRequest, payload: 
             log_stream_finished(request, project_id=project_id, result="completed", started=started)
         except (asyncio.CancelledError, GeneratorExit):
             # GeneratorExit: the client left while the stream waited to send an event (CHG-476).
-            await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "partial" if answer_parts else "cancelled", "chat_test_stream_cancelled")
+            await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, stored_ids, token_usage, provider_started, "partial" if answer_parts else "cancelled", "chat_test_stream_cancelled")
             log_stream_finished(request, project_id=project_id, result="cancelled", error_code="chat_test_stream_cancelled", started=started)
             raise
         except AppError as exc:
-            await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, "failed", exc.code)
+            await run_blocking(_record_stream_usage, chat_model_id, project_id, user_id, payload, stored_ids, token_usage, provider_started, "failed", exc.code)
             log_stream_finished(request, project_id=project_id, result="failed", error_code=exc.code, started=started)
             failed = build_response(response_uuid=record_id, request=parsed, created_at=asked_at, completed_at=datetime.now(UTC), status="failed", answer=None, annotations=None, token_usage=token_usage, extensions=extensions(None), error=exc)
             for event in events_out.fail(failed, exc, request_id):
@@ -301,7 +303,7 @@ def _persist_chat_record(
             scope_mode=payload.scope_mode,
             conversation_id=conversation_id,
             conversation_title=title,
-            selected_document_version_ids=[str(item) for item in sorted(requested_ids, key=str)],
+            selected_document_version_ids=[str(item) for item in sorted(requested_ids, key=str)],  # CHG-621: [] = whole project
             question=payload.question,
             answer=answer,
             reference_docs=[citation_persistence_payload(citation) for citation in citations],
@@ -348,7 +350,7 @@ def _persist_chat_record(
         session.commit()
 
 
-def _record_stream_usage(chat_model_id, project_id, user_id, payload, requested_ids, token_usage, provider_started, status: str, error_code: str) -> None:
+def _record_stream_usage(chat_model_id, project_id, user_id, payload, stored_ids, token_usage, provider_started, status: str, error_code: str) -> None:
     if chat_model_id is None:
         return
     with get_session_factory()() as session:
@@ -365,7 +367,7 @@ def _record_stream_usage(chat_model_id, project_id, user_id, payload, requested_
             error_code=error_code,
             latency_ms=max(0, int((perf_counter() - provider_started) * 1000)),
             project_id=project_id,
-            document_version_id=next(iter(requested_ids)) if len(requested_ids) == 1 else None,
+            document_version_id=next(iter(stored_ids)) if len(stored_ids) == 1 else None,
             actor_user_id=user_id,
             metadata={"scope_mode": payload.scope_mode},
         )

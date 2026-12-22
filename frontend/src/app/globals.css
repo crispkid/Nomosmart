@@ -4558,7 +4558,13 @@ small {
   flex-direction: column;
   gap: 10px;
   min-height: 0;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+
+/* CHG-621: only the document list shrinks, and never below about three rows. */
+.project-document-region > :not(.project-document-options) {
+  flex-shrink: 0;
 }
 
 .project-sidebar-divider {
@@ -4600,6 +4606,94 @@ small {
   cursor: pointer;
 }
 
+/* CHG-621 CHATUI621-002: whole-project or selected reference documents. */
+.project-scope-modes {
+  display: grid;
+  gap: 6px;
+}
+
+.project-scope-modes label {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 9px;
+  background: var(--surface);
+  cursor: pointer;
+}
+
+.project-scope-modes label.active {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.project-scope-modes input {
+  margin: 2px 0 0;
+  accent-color: var(--accent);
+}
+
+.project-scope-modes strong,
+.project-scope-modes small {
+  display: block;
+}
+
+.project-scope-modes strong {
+  font-size: 12px;
+}
+
+.project-scope-modes small,
+.project-scope-note {
+  color: var(--text2);
+  font-size: 12px;
+}
+
+.project-scope-selected {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.project-scope-selected > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  border-radius: 6px;
+  padding: 3px 4px 3px 8px;
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.project-scope-selected > span.unavailable {
+  background: var(--surface2);
+  color: var(--text2);
+}
+
+.project-scope-selected button {
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 6px;
+  padding: 2px;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.project-scope-selected button:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+}
+
+.project-scope-more {
+  justify-self: center;
+}
+
 .project-document-search {
   display: flex;
   align-items: center;
@@ -4629,7 +4723,7 @@ small {
   align-content: start;
   gap: 6px;
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 132px;
   max-height: none;
   overflow-y: auto;
 }

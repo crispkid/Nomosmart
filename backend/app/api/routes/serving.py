@@ -32,6 +32,8 @@ from app.api.schemas import (
     ProjectGraphResponse,
     ProjectServingDocumentStatus,
     ProjectServingStatusResponse,
+    ChatDocumentItem,
+    ChatDocumentPage,
     ValidationRunCreatePayload,
     ValidationCancellationResponse,
     ValidationRunItemResponse,
@@ -48,6 +50,7 @@ from app.db.models import AIModel, ActiveVersionManifest, ChatFeedbackEvent, Cha
 from app.db.session import get_db
 from app.domain.validation_runner import _uuid_set
 from app.domain.project_retrieval import (
+    SELECTED_SCOPE_MAX,
     _active_retrieval_manifest_query,
     _generate_citation_bound_answer,
     _resolve_document_staging_scope,
@@ -55,6 +58,9 @@ from app.domain.project_retrieval import (
     _search_document_staging_chunks,
     _search_published_chunks,
     _select_chat_model,
+    check_selected_scope_size,
+    document_scope_of,
+    resolve_question_scope,
 )
 from app.domain.chat_citations import citation_persistence_payload, compact_citation_view, hydrate_citation_groups, validate_citation_markers
 from app.domain.model_usage import record_model_usage
@@ -70,6 +76,7 @@ from app.security.project_roles import require_project_operation
 
 
 router = APIRouter(tags=["serving"])
+SERVING_STATUS_UNPAGED_MAX = 1000  # CHG-621 SRVCAP621-001 (D621-05)
 
 
 @router.get("/projects/{project_id}/graph", response_model=ProjectGraphResponse)
@@ -192,7 +199,7 @@ def get_project_serving_status(
     CHG-612 (B-233): the summary and the unpaged list come from one SQL pass over stored records: the manifest's
     graph visibility (CHG-607) and each version's latest graph sync job (SRVSUM612-001, SRVROW612-001). Only the rows
     of a requested page are checked against Neo4j (SRVPAGE612-001). Without cursor and limit the response carries no
-    next_cursor.
+    next_cursor; CHG-621 SRVCAP621-001 caps it at 1000 rows and then gives the cursor of the next page.
     """
     project = _get_scoped_project(session, project_id, context)
     paged = cursor is not None or limit is not None
@@ -214,22 +221,16 @@ def get_project_serving_status(
     readiness = "empty" if not total else "ready" if ready_index_count == total and graph_ready_count == total else "partial"
     summary = {"project_id": project.id, "readiness": readiness, "active_document_count": total,
                "ready_index_count": ready_index_count, "graph_ready_count": graph_ready_count}
-    chunk_count = case((EmbeddingBuild.document_version_id == ActiveVersionManifest.document_version_id, EmbeddingBuild.chunk_count),
-                       else_=select(func.count(Chunk.id)).where(
-                           Chunk.project_id == ActiveVersionManifest.project_id, Chunk.document_id == ActiveVersionManifest.document_id,
-                           Chunk.document_version_id == ActiveVersionManifest.document_version_id, Chunk.status == "active")
-                       .correlate(ActiveVersionManifest).scalar_subquery())
-    if paged:
-        # CHG-615 FIXPERF615-001: a page reads the latest graph sync job of its own rows only (one indexed lookup per
-        # row) instead of joining the latest job of every version of the project; the statuses are the same.
-        row_status = (select(GraphSyncJob.status)
-                      .where(GraphSyncJob.project_id == project.id,
-                             GraphSyncJob.document_version_id == ActiveVersionManifest.document_version_id)
-                      .order_by(GraphSyncJob.created_at.desc()).limit(1)
-                      .correlate(ActiveVersionManifest).scalar_subquery())
-        row_source = _active_retrieval_manifest_query(project.id)
-    else:
-        row_status, row_source = latest_status, base
+    chunk_count = _manifest_chunk_count()
+    # CHG-615 FIXPERF615-001: rows read the latest graph sync job of their own version only (one indexed lookup per
+    # row) instead of joining the latest job of every version of the project; the statuses are the same. Since
+    # CHG-621 the unpaged list is at most 1000 rows too, so it reads its rows the same way.
+    row_status = (select(GraphSyncJob.status)
+                  .where(GraphSyncJob.project_id == project.id,
+                         GraphSyncJob.document_version_id == ActiveVersionManifest.document_version_id)
+                  .order_by(GraphSyncJob.created_at.desc()).limit(1)
+                  .correlate(ActiveVersionManifest).scalar_subquery())
+    row_source = _active_retrieval_manifest_query(project.id)
     row_ready = ActiveVersionManifest.graph_visible.is_(True) & (row_status == "completed")
     rows_query = (row_source.with_only_columns(
         ActiveVersionManifest.id, ActiveVersionManifest.created_at, ActiveVersionManifest.document_id, Document.title,
@@ -250,8 +251,17 @@ def get_project_serving_status(
             version_label=row.version_label, publication_generation=row.publication_generation, chunk_count=int(row.chunk_count or 0),
             index_ready=row.index_ready, **{"graph_sync_status": status_of(row), "graph_node_count": None, "graph_edge_count": None, **graph})
 
+    def cursor_after(last) -> str:
+        return encode_cursor(request.app.state.settings, namespace="serving-status",
+                             payload={"project": str(project.id), "created_at": last.created_at.isoformat(), "id": str(last.id)})
+
     if not paged:
-        return ProjectServingStatusResponse(**summary, documents=[item(row) for row in session.execute(rows_query)])
+        # CHG-621 SRVCAP621-001: at most 1000 rows; a longer list continues in paged mode from next_cursor.
+        rows = list(session.execute(rows_query.limit(SERVING_STATUS_UNPAGED_MAX + 1)))
+        if len(rows) <= SERVING_STATUS_UNPAGED_MAX:
+            return ProjectServingStatusResponse(**summary, documents=[item(row) for row in rows])
+        rows = rows[:SERVING_STATUS_UNPAGED_MAX]
+        return ProjectServingStatusResponse(**summary, documents=[item(row) for row in rows], next_cursor=cursor_after(rows[-1]))
     page_size = limit or 50
     if after is not None:
         rows_query = rows_query.where(tuple_(ActiveVersionManifest.created_at, ActiveVersionManifest.id) < tuple_(*after))
@@ -259,8 +269,7 @@ def get_project_serving_status(
     next_cursor = None
     if len(page) > page_size:
         page = page[:page_size]
-        last = page[-1]
-        next_cursor = encode_cursor(request.app.state.settings, namespace="serving-status", payload={"project": str(project.id), "created_at": last.created_at.isoformat(), "id": str(last.id)})
+        next_cursor = cursor_after(page[-1])
     # A completed historical job is not proof that the current graph still matches the canonical source: the rows
     # of this page are verified against Neo4j without mutating or querying LLMs.
     from app.domain.graph_projection import build_graph_projection
@@ -282,6 +291,85 @@ def get_project_serving_status(
             graph["graph_sync_status"] = "failed"
         documents.append(item(row, **graph))
     return ProjectServingStatusResponse(**summary, documents=documents, next_cursor=next_cursor)
+
+
+def _manifest_chunk_count():
+    """Chunk count of a manifest row: its own published build's count, else its active chunks (CHG-612)."""
+    return case((EmbeddingBuild.document_version_id == ActiveVersionManifest.document_version_id, EmbeddingBuild.chunk_count),
+                else_=select(func.count(Chunk.id)).where(
+                    Chunk.project_id == ActiveVersionManifest.project_id, Chunk.document_id == ActiveVersionManifest.document_id,
+                    Chunk.document_version_id == ActiveVersionManifest.document_version_id, Chunk.status == "active")
+                .correlate(ActiveVersionManifest).scalar_subquery())
+
+
+CHAT_DOCUMENT_SEARCH_MAX = 50  # CHG-621 D621-06
+
+
+@router.get("/projects/{project_id}/chat/documents", response_model=ChatDocumentPage)
+def list_chat_documents(
+    project_id: UUID,
+    request: Request,
+    q: str | None = Query(default=None, max_length=200),
+    version_id: list[UUID] = Query(default=[]),
+    cursor: str | None = Query(default=None, max_length=1024),
+    limit: int = Query(default=50, ge=1, le=200),
+    context: IdentityContext = Depends(get_identity_context),
+    session: Session = Depends(get_db),
+) -> ChatDocumentPage:
+    """CHG-621 CHATDOC621-001: the live documents the project chat can name, newest publication first.
+
+    Browsing pages by cursor; `q` finds documents whose name contains it (document name index of CHG-613 plus the
+    documents still queued for it, checked against PostgreSQL) and returns at most 50 without paging; `version_id`
+    returns the named versions that are live documents (selected documents and a fixed version).
+    """
+    project = _get_scoped_project(session, project_id, context)
+    rows_query = (_active_retrieval_manifest_query(project.id).with_only_columns(
+        ActiveVersionManifest.id, ActiveVersionManifest.created_at, ActiveVersionManifest.document_id, Document.title,
+        ActiveVersionManifest.document_version_id, DocumentVersion.version_label, Document.source_type,
+        _manifest_chunk_count().label("chunk_count"), ActiveVersionManifest.index_ready, maintain_column_froms=True)
+        .outerjoin(EmbeddingBuild, EmbeddingBuild.id == ActiveVersionManifest.embedding_build_id)
+        .order_by(ActiveVersionManifest.created_at.desc(), ActiveVersionManifest.id.desc()))
+
+    def item(row) -> ChatDocumentItem:
+        return ChatDocumentItem(document_id=row.document_id, document_version_id=row.document_version_id, title=row.title,
+                                version_label=row.version_label, source_type=row.source_type, chunk_count=int(row.chunk_count or 0),
+                                index_ready=bool(row.index_ready))
+
+    if version_id:
+        check_selected_scope_size(version_id)
+        rows = session.execute(rows_query.where(ActiveVersionManifest.document_version_id.in_(set(version_id))))
+        return ChatDocumentPage(items=[item(row) for row in rows])
+    if q is not None:
+        text_query = q.strip()
+        if len(text_query) < 2:
+            raise AppError("chat_document_query_too_short", "Document name search needs at least 2 characters", status_code=422)
+        from app.domain import document_titles
+        size = min(limit, CHAT_DOCUMENT_SEARCH_MAX)
+        indexed, total = document_titles.names_containing(get_settings(), project.id, text_query, size + 1)
+        queued = document_titles.queued_names_containing(session, project.id, text_query, size + 1)
+        order = {document_id: position for position, document_id in enumerate(dict.fromkeys([*indexed, *queued]))}
+        rows = [row for row in session.execute(rows_query.where(ActiveVersionManifest.document_id.in_(list(order))))
+                if text_query.casefold() in row.title.casefold()]  # the index may still hold an older name
+        rows.sort(key=lambda row: order[row.document_id])
+        return ChatDocumentPage(items=[item(row) for row in rows[:size]],
+                                truncated=len(rows) > size or total > len(indexed) or len(queued) > size)
+    if cursor is not None:
+        payload = decode_cursor(request.app.state.settings, namespace="chat-documents", value=cursor)
+        try:
+            if payload.get("project") != str(project.id):
+                raise ValueError("cursor_project_mismatch")
+            after = (datetime.fromisoformat(str(payload["created_at"])), UUID(str(payload["id"])))
+        except (KeyError, TypeError, ValueError) as exc:
+            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
+        rows_query = rows_query.where(tuple_(ActiveVersionManifest.created_at, ActiveVersionManifest.id) < tuple_(*after))
+    rows = list(session.execute(rows_query.limit(limit + 1)))
+    next_cursor = None
+    if len(rows) > limit:
+        rows = rows[:limit]
+        last = rows[-1]
+        next_cursor = encode_cursor(request.app.state.settings, namespace="chat-documents",
+                                    payload={"project": str(project.id), "created_at": last.created_at.isoformat(), "id": str(last.id)})
+    return ChatDocumentPage(items=[item(row) for row in rows], next_cursor=next_cursor)
 
 
 def _serving_base(project_id: UUID):
@@ -314,17 +402,15 @@ def _answer_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, 
     project = _get_scoped_project(session, project_id, context)
     if payload.scope_mode == "document_staging" and len(set(payload.document_version_ids or [])) != 1:
         raise AppError("document_version_scope_required", "Document chat requires exactly one document version", status_code=422)
+    check_selected_scope_size(payload.document_version_ids)  # CHG-621 SCOPELIMIT621-001
     # Identity denial precedes even retrieval readiness resolution. An unavailable
     # index must not disguise a foreign conversation ID as a new conversation.
     require_conversation_identity(session, project_id=project.id, conversation_id=conversation_id,
         user_id=context.user_id, scope_mode=payload.scope_mode,
         requested_ids=set(payload.document_version_ids) if payload.document_version_ids else None)
-    if payload.scope_mode == "document_staging":
-        manifest_ids: set[UUID] = set()
-        requested_ids = _resolve_document_staging_scope(session, project.id, payload.document_version_ids)
-    else:
-        _manifests, manifest_ids, requested_ids = _resolve_retrieval_scope(session, project.id, payload.document_version_ids)
-    _ensure_conversation_can_continue(session, project.id, conversation_id, requested_ids, context.user_id, payload.scope_mode)
+    scope = resolve_question_scope(session, project.id, payload.scope_mode, payload.document_version_ids)  # CHG-621
+    requested_ids = scope.search_ids
+    _ensure_conversation_can_continue(session, project.id, conversation_id, scope.ids, context.user_id, payload.scope_mode)
     started = perf_counter()
     # CHG-435 MTURN435-001..009: mode rule, earlier turns and the (rewritten) search question.
     conversation_mode, turn = chat_test_context(session, get_settings(), project, payload, user_id=context.user_id, conversation_id=conversation_id)
@@ -355,7 +441,7 @@ def _answer_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, 
                 error_code=exc.code,
                 latency_ms=max(0, int((perf_counter() - provider_started) * 1000)),
                 project_id=project.id,
-                document_version_id=next(iter(requested_ids)) if len(requested_ids) == 1 else None,
+                document_version_id=scope.document_version_id,
                 actor_user_id=context.user_id,
                 metadata={"scope_mode": payload.scope_mode},
             )
@@ -368,11 +454,11 @@ def _answer_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, 
     record = ChatRecord(
         id=uuid4(),
         project_id=project.id,
-        document_version_id=next(iter(requested_ids)) if len(requested_ids) == 1 else None,
+        document_version_id=scope.document_version_id,
         scope_mode=payload.scope_mode,
         conversation_id=conversation_id,
         conversation_title=title,
-        selected_document_version_ids=[str(item) for item in sorted(requested_ids, key=str)],
+        selected_document_version_ids=scope.stored,  # CHG-621: [] = the whole project
         question=payload.question,
         answer=answer,
         reference_docs=[citation_persistence_payload(citation) for citation in citations],
@@ -420,7 +506,7 @@ def _answer_chat_test_query(project_id: UUID, payload: ProjectChatQueryPayload, 
     session.commit()
     session.refresh(record)
     compact = compact_citation_view(answer, citations)
-    return ProjectChatQueryResponse(chat_record_id=record.id, conversation_id=conversation_id, conversation_title=title, answer=compact.answer or "", citations=compact.citations, manifest_version_ids=sorted(manifest_ids, key=str), selected_version_ids=sorted(requested_ids, key=str), status=status, retrieval_strategy="hybrid", prompt_version=prompt_version, system_prompt_source=provider_result.system_prompt_source, system_prompt_version_id=provider_result.system_prompt_version_id, system_prompt_content_hash=provider_result.system_prompt_content_hash, system_prompt_layers=provider_result.system_prompt_layers, llm_model_id=chat_model.id if chat_model else None, token_usage=token_usage, latency_ms=latency_ms, previous_response_id=turn.previous_id, conversation_mode=conversation_mode, context=turn.extension())
+    return ProjectChatQueryResponse(chat_record_id=record.id, conversation_id=conversation_id, conversation_title=title, answer=compact.answer or "", citations=compact.citations, manifest_version_ids=sorted(scope.ids, key=str), selected_version_ids=sorted(scope.ids, key=str), document_scope=scope.document_scope, status=status, retrieval_strategy="hybrid", prompt_version=prompt_version, system_prompt_source=provider_result.system_prompt_source, system_prompt_version_id=provider_result.system_prompt_version_id, system_prompt_content_hash=provider_result.system_prompt_content_hash, system_prompt_layers=provider_result.system_prompt_layers, llm_model_id=chat_model.id if chat_model else None, token_usage=token_usage, latency_ms=latency_ms, previous_response_id=turn.previous_id, conversation_mode=conversation_mode, context=turn.extension())
 
 
 @router.get("/projects/{project_id}/chat/conversations", response_model=ProjectChatConversationPage)
@@ -713,6 +799,10 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
     project = _get_scoped_project(session, project_id, context)
     # Needs the chat_test operation of the member's role template.
     require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
+    # CHG-621 SCOPELIMIT621-001: the run's scope and every CSV row's documents name at most 200 versions.
+    check_selected_scope_size(payload.selected_document_version_ids)
+    for question in payload.questions:
+        check_selected_scope_size(question.selected_document_ids)
     if payload.scope_mode == "document_staging":
         selected_ids = _resolve_document_staging_scope(session, project.id, payload.selected_document_version_ids)
         if len(selected_ids) != 1:
@@ -721,8 +811,11 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
                 "Document validation requires exactly one document version",
                 status_code=422,
             )
+        stored_ids = set(selected_ids)
     else:
+        # CHG-621 VALSCOPE621-001: without versions the run asks the whole project and stores no version list.
         _manifests, _manifest_ids, selected_ids = _resolve_retrieval_scope(session, project.id, payload.selected_document_version_ids)
+        stored_ids = set(selected_ids) if payload.selected_document_version_ids else set()
     now = datetime.now(UTC)
     run_scope = "document_staging" if payload.scope_mode == "document_staging" else "project_chat"
     input_item_ids = [item.input_item_id or uuid4() for item in payload.questions]
@@ -739,7 +832,7 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
         session,
         project=project,
         scope_mode=payload.scope_mode,
-        selected_ids=selected_ids,
+        selected_ids=stored_ids,
         max_attempts=max_attempts,
         retrieval_top_k=payload.retrieval_top_k,
         retrieval_top_p=payload.retrieval_top_p,
@@ -755,7 +848,7 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
         document_version_id=next(iter(selected_ids))
         if payload.scope_mode == "document_staging" and len(selected_ids) == 1
         else None,
-        selected_document_ids=[str(item) for item in sorted(selected_ids, key=str)],
+        selected_document_ids=[str(item) for item in sorted(stored_ids, key=str)],
         execution_manifest=execution_manifest,
         execution_manifest_hash=execution_manifest_hash,
         max_attempts=max_attempts,
@@ -771,7 +864,9 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
         zip(payload.questions, input_item_ids, strict=True),
         start=1,
     ):
-        row_scope = set(item.selected_document_ids or selected_ids)
+        # A whole-project run checks a row's own documents against every ready live version (selected_ids); a row
+        # without documents stores none and asks the whole project (CHG-621 VALSCOPE621-001).
+        row_scope = set(item.selected_document_ids or stored_ids)
         if not row_scope.issubset(selected_ids):
             raise AppError("validation_scope_denied", "CSV row selected documents must be within the fixed conversation scope", status_code=403)
         input_payload = {
@@ -1483,11 +1578,15 @@ def _authorize_document_staging_identity(
 
 
 def _ensure_conversation_can_continue(session: Session, project_id: UUID, conversation_id: UUID, requested_ids: set[UUID], user_id: UUID, scope_mode: str) -> None:
+    """REQUESTED_IDS is the stored scope: empty for a whole-project published conversation (CHG-621 SCOPEALL621-002),
+    which continues while the project has a ready document (the caller's scope resolution already required one)."""
     identity = require_conversation_identity(session, project_id=project_id, conversation_id=conversation_id,
         user_id=user_id, scope_mode=scope_mode, requested_ids=requested_ids)
     if identity is not None:
+        if scope_mode != "document_staging" and not requested_ids:
+            return
         eligible = (_staging_continuable_version_ids(session, project_id, requested_ids)
-                    if scope_mode == "document_staging" else _active_version_ids(session, project_id))
+                    if scope_mode == "document_staging" else _active_version_ids(session, project_id, within=requested_ids))
         if not requested_ids or not requested_ids.issubset(eligible):
             raise AppError("conversation_read_only", "Conversation retrieval scope is no longer available", status_code=403)
 
@@ -1552,7 +1651,14 @@ def _conversation_summaries(session: Session, project_id: UUID, records: list[Ch
                and identities[record.conversation_id].project_ids == {project_id}]
     names = dict(session.execute(select(User.id, User.display_name).where(
         User.id.in_({record.created_by for record in records}))).all()) if records else {}
-    active_ids = _active_version_ids(session, project_id)
+    # CHG-621: read only the versions these conversations name, and whether the project has any ready document for the
+    # whole-project ones, instead of every ready version of the project.
+    named = set().union(*(_uuid_set(record.selected_document_version_ids) for record in records
+                          if record.scope_mode != "document_staging")) if records else set()
+    active_ids = _active_version_ids(session, project_id, within=named) if named else set()
+    project_ready = bool(records) and session.scalar(
+        _active_retrieval_manifest_query(project_id).where(ActiveVersionManifest.index_ready.is_(True))
+        .with_only_columns(ActiveVersionManifest.id).limit(1)) is not None
     hydrated_by_record_id: dict[UUID, list] = {}
     if include_records and records:
         hydrated_groups = hydrate_citation_groups(
@@ -1575,20 +1681,26 @@ def _conversation_summaries(session: Session, project_id: UUID, records: list[Ch
         creator_id = identities[conversation_id].creator_id
         is_mine = creator_id is not None and creator_id == user_id
         selected_ids = sorted(_uuid_set(latest.selected_document_version_ids), key=str)
+        document_scope = document_scope_of(latest.scope_mode, selected_ids)
         continuable_ids = (
             _staging_continuable_version_ids(session, project_id, set(selected_ids))
             if latest.scope_mode == "document_staging"
             else active_ids
         )
+        # CHG-621 SCOPEALL621-002: a whole-project conversation continues while the project has a ready document; a selected
+        # one stored before the 200-document limit (SCOPELIMIT621-001) can no longer be asked, so it is read-only.
+        scope_available = project_ready if document_scope == "all" else (
+            bool(selected_ids) and len(selected_ids) <= SELECTED_SCOPE_MAX and set(selected_ids).issubset(continuable_ids))
         responses.append(
             ProjectChatConversationResponse(
                 id=conversation_id,
                 title=latest.conversation_title or _conversation_title(ordered[0].question),
                 scope_mode=latest.scope_mode,
                 selected_document_version_ids=selected_ids,
+                document_scope=document_scope,
                 message_count=len(ordered),
                 updated_at=latest.created_at,
-                can_continue=is_mine and bool(selected_ids) and set(selected_ids).issubset(continuable_ids),
+                can_continue=is_mine and scope_available,
                 created_by_user_id=creator_id,
                 created_by_display_name=names.get(creator_id),
                 is_mine=is_mine,
@@ -1596,7 +1708,7 @@ def _conversation_summaries(session: Session, project_id: UUID, records: list[Ch
                 can_evaluate=is_mine,
                 can_export=is_mine,
                 read_only_reason=("not_conversation_creator" if not is_mine else
-                                  "retrieval_scope_unavailable" if not selected_ids or not set(selected_ids).issubset(continuable_ids) else None),
+                                  "retrieval_scope_unavailable" if not scope_available else None),
                 conversation_mode=ordered[0].conversation_mode or "single",
                 latest_record_id=latest.id,
                 records=[_chat_record_response(row, citations=hydrated_by_record_id.get(row.id)) for row in ordered] if include_records else [],
@@ -1645,6 +1757,10 @@ def _record_version_ids(records: list[ChatRecord]) -> set[UUID]:
         version_ids.update(_uuid_set(record.selected_document_version_ids))
         if record.document_version_id is not None:
             version_ids.add(record.document_version_id)
+        if document_scope_of(record.scope_mode, record.selected_document_version_ids) == "all":
+            # CHG-621: a whole-project answer may cite any version of the project; citations are still matched to
+            # chunks of this project by hydrate_citation_groups.
+            version_ids.update(_citation_version_ids([record.reference_docs]))
     return version_ids
 
 
@@ -1674,6 +1790,7 @@ def _chat_record_response(record: ChatRecord, *, citations: list | None = None) 
         conversation_title=record.conversation_title,
         scope_mode=record.scope_mode,
         selected_document_version_ids=sorted(_uuid_set(record.selected_document_version_ids), key=str),
+        document_scope=document_scope_of(record.scope_mode, record.selected_document_version_ids),
         question=record.question,
         answer=compact.answer,
         citations=[ProjectChatCitation(**citation) if isinstance(citation, dict) else citation for citation in compact.citations],
@@ -1860,6 +1977,7 @@ def _validation_run_metadata(run: ValidationRun, *, items: list[ValidationRunIte
         status=run.status,
         run_scope=run.run_scope,
         selected_document_ids=sorted(_uuid_set(run.selected_document_ids), key=str),
+        document_scope=document_scope_of(run.run_scope, run.selected_document_ids),
         execution_manifest=_public_validation_manifest(run.execution_manifest),
         execution_manifest_hash=run.execution_manifest_hash,
         max_attempts=run.max_attempts,
@@ -1942,8 +2060,13 @@ def _authorized_validation_run(session: Session, run_id: UUID, context: Identity
     return run
 
 
-def _active_version_ids(session: Session, project_id: UUID) -> set[UUID]:
-    return {manifest.document_version_id for manifest in session.scalars(_active_retrieval_manifest_query(project_id).where(ActiveVersionManifest.index_ready.is_(True)))}
+def _active_version_ids(session: Session, project_id: UUID, *, within: set[UUID] | None = None) -> set[UUID]:
+    """Ready live versions of the project; WITHIN limits the read to those versions (CHG-621: a selected scope never
+    reads the whole project)."""
+    query = _active_retrieval_manifest_query(project_id).where(ActiveVersionManifest.index_ready.is_(True))
+    if within is not None:
+        query = query.where(ActiveVersionManifest.document_version_id.in_(list(within)))
+    return set(session.scalars(query.with_only_columns(ActiveVersionManifest.document_version_id)))
 
 
 def _filter_graph_edges(edges: list[ProjectGraphEdge], nodes: dict[str, ProjectGraphNode]) -> list[ProjectGraphEdge]:
