@@ -85,6 +85,7 @@
   - V093 只調整最大幾張表的 autovacuum 設定，讀寫照常。
 - **升級前請先備好 PostgreSQL 備份與 OpenSearch snapshot。** 回到 0.6.4 時兩者都需要（見下方的版本回復）。請先停止 Frontend、Backend、Worker 與 Beat：Backend 在發布文件時也會寫入 OpenSearch，停止後備份與 snapshot 才會是同一時刻的內容。
   - **Compose：** 0.6.4 內建的 OpenSearch 沒有 snapshot repository。請加一個 override：在 `opensearch` 服務設定 `path.repo: /usr/share/opensearch/snapshots`，並把一個主機資料夾掛到該路徑（uid 1000 要能寫入；Docker Desktop 的主機沒有 uid 1000，回復期間請讓所有使用者都能寫入這個資料夾，例如 `chmod 777`）；只重建 OpenSearch（`docker compose ... up -d --no-deps opensearch`），註冊這個資料夾（`PUT _snapshot/pre-upgrade`，內容 `{"type": "fs", "settings": {"location": "/usr/share/opensearch/snapshots"}}`），再以 `include_global_state: false` 對 `{OPENSEARCH_INDEX_PREFIX}-*`（沒有設定 `OPENSEARCH_INDEX_PREFIX` 時為 `nomosmart-*`）建立 snapshot，例如 `PUT _snapshot/pre-upgrade/pre-0.6.5?wait_for_completion=true`，內容 `{"indices": "nomosmart-*", "include_global_state": false}`。回復期間請保留 override 與資料夾：還原時需要同一個 override。
+  - **Helm：** 用 chart 的 `opensearch.snapshot` repository（在 `values.yaml` 開啟時）或你自己的 OpenSearch snapshot repository，以 `include_global_state: false` 對 `{OPENSEARCH_INDEX_PREFIX}-*` 建立 snapshot。
 - **升級後會重建搜尋索引。**
   - 升級前先決定 `OPENSEARCH_INDEX_SHARDS`（每個新搜尋索引的主分片數，1～1024，預設 1）：索引建立後分片數不能再改，重建時會用這個值建立新索引。每個主分片約 10～50 GB，分片數最好是資料節點數的整數倍（見 `deploy/README.md` 的 [Search index sizing](deploy/README.md#search-index-sizing)）。
   - 移轉完成後，Worker 用 PostgreSQL 保存的向量，約每 10 分鐘處理一次，把每個 Embedding Profile 的索引重建成新格式，直到全部完成。想立刻開始並等待完成，可以在後端容器執行 `python -m app.deployment.rebuild_search_indexes`。過程不呼叫模型。在某個 Profile 的新索引完成並核對之前，搜尋照舊使用舊索引；切換後刪除該 Profile 的舊索引。
