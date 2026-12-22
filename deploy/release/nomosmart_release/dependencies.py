@@ -28,6 +28,25 @@ OFFICIAL_REPOSITORIES = {
     "barman_cloud_sidecar": "ghcr.io/cloudnative-pg/plugin-barman-cloud-sidecar",
     "pgbouncer": "ghcr.io/cloudnative-pg/pgbouncer",  # CHG-614 POOLER614-001: Helm postgresql.pooler
 }
+# CHG-615 FIXPKG615-001: an image added to the protocol inventory is required only in protocol locks of the release
+# that added it and later, so a package of an earlier release still verifies with the current tools. (The legacy lock
+# keeps its fixed release label and always holds the full inventory.)
+ADDED_IN = {"pgbouncer": (0, 6, 5)}
+
+
+def _release_tuple(version: str) -> tuple[int, ...] | None:
+    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", version) if isinstance(version, str) else None
+    return tuple(int(part) for part in match.groups()) if match else None
+
+
+def repositories_for(repositories: dict[str, str], version: str) -> dict[str, str]:
+    """The inventory a lock of `version` holds: every image except those added in a later release."""
+    release = _release_tuple(version)
+    if release is None:
+        return dict(repositories)
+    return {name: repo for name, repo in repositories.items() if release >= ADDED_IN.get(name, (0, 0, 0))}
+
+
 OFFICIAL_DOWNLOADS = {
     "opensearch_repository_s3": r"https://artifacts\.opensearch\.org/releases/plugins/repository-s3/(\d+\.\d+\.\d+)/repository-s3-\1\.zip",
     "cloudnativepg_manifest": r"https://raw\.githubusercontent\.com/cloudnative-pg/cloudnative-pg/v(\d+\.\d+\.\d+)/releases/cnpg-\1\.yaml",
@@ -113,10 +132,11 @@ def validate_protocol_dependencies(payload: Any, *, version: str) -> dict[str, A
             or type(payload.get("auth_contract_revision")) is not int or payload["auth_contract_revision"] != 2
             or payload.get("release_version") != version):
         raise ReleaseContractError("protocol dependency lock type or version is invalid")
-    if not isinstance(payload["images"], dict) or set(payload["images"]) != set(PROTOCOL_REPOSITORIES):
+    repositories = repositories_for(PROTOCOL_REPOSITORIES, version)
+    if not isinstance(payload["images"], dict) or set(payload["images"]) != set(repositories):
         raise ReleaseContractError("protocol dependency image inventory differs")
     # Keep the current inventory explicit; historical schemas retain their rules.
-    for name, repository in PROTOCOL_REPOSITORIES.items():
+    for name, repository in repositories.items():
         row = payload["images"][name]
         if not isinstance(row, dict) or set(row) != {"reference", "platforms"}:
             raise ReleaseContractError(f"protocol dependency fields differ: {name}")

@@ -26,7 +26,7 @@ async def _lifespan(application: FastAPI) -> AsyncIterator[None]:
 def create_app(settings: Settings | None = None) -> FastAPI:
     effective_settings = settings or get_settings()
     configure_logging(effective_settings.log_level, effective_settings.log_format)
-    application = FastAPI(title="NomoSmart API", version="0.6.4", lifespan=_lifespan)
+    application = FastAPI(title="NomoSmart API", version="0.6.5", lifespan=_lifespan)
     application.state.settings = effective_settings
     application.add_middleware(RequestIdMiddleware)
     application.add_middleware(

@@ -43,6 +43,5 @@ spec:
                 topologyKey: kubernetes.io/hostname
                 labelSelector:
                   matchLabels:
-                    {{- include "nomosmart.selectorLabels" . | nindent 20 }}
-                    app.kubernetes.io/component: postgresql-pooler
+                    cnpg.io/poolerName: {{ $name }}
 {{- end }}

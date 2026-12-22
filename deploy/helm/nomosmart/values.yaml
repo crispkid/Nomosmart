@@ -69,16 +69,16 @@ compatibility:
   publicApiContract: v1-scoped-graph-idempotent
   securityContract: chg260-mounted-secrets-password-only
 
-# Pin application images by digest with tag: "0.6.4@sha256:<digest>",
+# Pin application images by digest with tag: "0.6.5@sha256:<digest>",
 # the same form used for the migration image below.
 image:
   frontend:
     repository: nomosmart/frontend
-    tag: "0.6.4"
+    tag: "0.6.5"
     pullPolicy: IfNotPresent
   backend:
     repository: nomosmart/backend
-    tag: "0.6.4"
+    tag: "0.6.5"
     pullPolicy: IfNotPresent
   migration:
     repository: flyway/flyway
@@ -280,7 +280,9 @@ migration:
   jdbcUrl: ""
   userSecretKey: DATABASE_MIGRATION_USER
   passwordSecretKey: DATABASE_MIGRATION_PASSWORD
-  backoffLimit: 1
+  # On a first CloudNativePG install the database role may not exist yet; the retries (10 s, 20 s, 40 s, ...)
+  # wait for it within activeDeadlineSeconds.
+  backoffLimit: 6
   activeDeadlineSeconds: 900
 
 bootstrap:
@@ -398,7 +400,7 @@ postgresql:
   # connection (NOMOSMART_DATABASE_DIRECT_URL) for session-level work; migrations stay direct.
   # TLS: PgBouncer presents tls.secretName's certificate, so it must also name <fullname>-postgresql-pooler-rw, and
   # the operator signs PgBouncer's own client certificate with tls.replicationSecretName's CA, so that Secret must
-  # hold ca.key. With secrets.existingSecret, add NOMOSMART_DATABASE_DIRECT_URL to it and point DATABASE_URL at the pooler.
+  # hold ca.key, an ECDSA key in SEC1 format (BEGIN EC PRIVATE KEY). With secrets.existingSecret, add NOMOSMART_DATABASE_DIRECT_URL to it and point DATABASE_URL at the pooler.
   pooler:
     enabled: false
     instances: 2

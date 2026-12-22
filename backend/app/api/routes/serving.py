@@ -219,11 +219,23 @@ def get_project_serving_status(
                            Chunk.project_id == ActiveVersionManifest.project_id, Chunk.document_id == ActiveVersionManifest.document_id,
                            Chunk.document_version_id == ActiveVersionManifest.document_version_id, Chunk.status == "active")
                        .correlate(ActiveVersionManifest).scalar_subquery())
-    rows_query = (base.with_only_columns(
+    if paged:
+        # CHG-615 FIXPERF615-001: a page reads the latest graph sync job of its own rows only (one indexed lookup per
+        # row) instead of joining the latest job of every version of the project; the statuses are the same.
+        row_status = (select(GraphSyncJob.status)
+                      .where(GraphSyncJob.project_id == project.id,
+                             GraphSyncJob.document_version_id == ActiveVersionManifest.document_version_id)
+                      .order_by(GraphSyncJob.created_at.desc()).limit(1)
+                      .correlate(ActiveVersionManifest).scalar_subquery())
+        row_source = _active_retrieval_manifest_query(project.id)
+    else:
+        row_status, row_source = latest_status, base
+    row_ready = ActiveVersionManifest.graph_visible.is_(True) & (row_status == "completed")
+    rows_query = (row_source.with_only_columns(
         ActiveVersionManifest.id, ActiveVersionManifest.created_at, ActiveVersionManifest.document_id, Document.title,
         ActiveVersionManifest.document_version_id, DocumentVersion.version_label, ActiveVersionManifest.publication_generation,
-        chunk_count.label("chunk_count"), ActiveVersionManifest.index_ready, graph_ready.label("graph_ready"),
-        latest_status.label("job_status"), maintain_column_froms=True)
+        chunk_count.label("chunk_count"), ActiveVersionManifest.index_ready, row_ready.label("graph_ready"),
+        row_status.label("job_status"), maintain_column_froms=True)
         .outerjoin(EmbeddingBuild, EmbeddingBuild.id == ActiveVersionManifest.embedding_build_id)
         .order_by(ActiveVersionManifest.created_at.desc(), ActiveVersionManifest.id.desc()))
 

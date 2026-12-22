@@ -12,18 +12,151 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.6.5]
+
+Database migration target: **093** (new migrations V077 to V093). Read the 0.6.5 notes in
+[UPGRADING.md](UPGRADING.md) for the space and time the migrations need, the search index rebuild, the new and
+removed settings, the two-step Helm upgrade and rolling back.
+
+### Changed
+
+- Search: search indexes use a new layout. Vectors are kept at half precision (faiss fp16), each document's stored
+  source keeps a checksum instead of the vector and no longer carries four display copies of the chunk text, and
+  each Embedding Profile has one shared staging index instead of one per document version. After the upgrade the
+  Worker rebuilds the existing indexes in the new layout from the vectors PostgreSQL keeps, without calling a model,
+  and switches each profile when its new index is complete; search keeps working meanwhile. Scores can differ
+  slightly at half precision.
+- Search: the new setting `OPENSEARCH_INDEX_SHARDS` (1–1024, default 1) sets the primary shards of each new search
+  index; an index keeps its shard count once created. The new setting `OPENSEARCH_INDEX_REPLICAS` (`auto` or 0–9,
+  default `auto`) sets the replicas of new and existing indexes: `auto` uses 0 on one data node and 1 on two or
+  more. A bundled single-node OpenSearch returns to green.
+- Search: vector search applies the project, index scope and version conditions inside the k-NN search, so it
+  returns the nearest chunks among those the question may use; with many projects in one index, results are more
+  complete. Vector and keyword search go out in one request, question classification runs alongside the main search,
+  and the vectors of all sub-questions come from one request per Embedding Profile.
+- Search: the published index holds only the live version of each active document. Publishing, switching the live
+  version, deactivating, deleting and restoring a document update it after the change is saved. Answers are
+  unchanged.
+- Questions: in a scope of more than 300 documents, question routing first takes the documents the question names in
+  《》, 「」, 〈〉 or quotation marks, then the most similar names, from the new search index
+  `{OPENSEARCH_INDEX_PREFIX}-document-titles`, which the Worker keeps up to date. Chunk reference name matching
+  reads the same index; its rules are unchanged. Scopes of up to 300 documents are unchanged.
+- Questions: answering no longer holds a database connection while it waits for a model. The conversation lock moves
+  to Redis: a second request in the same conversation still answers `409 conversation_busy`, and when Redis cannot
+  be reached a question answers `503 conversation_lock_unavailable` without calling a model. The new setting
+  `NOMOSMART_API_THREADS` (1–1000, default 40) sets the request threads of each backend process.
+- Embedding model change: changing the Embedding model of a project or of the system first estimates the rebuild in
+  the background. `POST /api/v1/projects/model-change-impact` and `POST /api/v1/system/embedding-changes/impact` add
+  `embedding_rebuild.estimate_job` and return `estimate: null` until the estimate is ready. The consent sent to
+  `PUT /api/v1/projects/{id}` and `POST /api/v1/system/embedding-changes` must carry its `estimate_id`; the new
+  errors are `422 embedding_rebuild_estimate_required`, `409 embedding_rebuild_estimate_not_ready` and
+  `409 embedding_rebuild_estimate_stale`. The confirmation dialog shows the estimate's progress before consent.
+- Embedding model change: during a rebuild the project keeps answering questions and taking feedback, with the old
+  vectors until the switch and the new ones after it; other changes still answer
+  `409 project_embedding_rebuild_running`. The switch is one step, and the new vectors are filled in afterwards in
+  batches; rebuild records add `phase`, `filled_chunks` and `total_chunks`. When a rebuild fails, the project
+  returns to its model and keeps the new vectors already built, and a later change to the same model reuses them
+  without calling the model again.
+- Knowledge graph: the project graph loads one layer at a time. `GET /api/v1/projects/{id}/graph` returns the
+  project and its live documents, or up to 20 `DocumentGroup` nodes when there are more than 50. `graph/neighbors`
+  returns the next layer of a project or group, or a document's version graph with its links to other documents
+  (`node_limit` up to 500); chunk, tag and version ids answer `404 graph_node_not_found`. `graph/paths` accepts only
+  two document nodes. `total_node_count`, `total_edge_count` and `node_type_counts` count the whole published graph
+  exactly. The graph page opens each layer as you zoom in, with a path bar to go back.
+- Knowledge graph: publishing, switching versions, renaming, deleting and restoring documents rewrite only the
+  reference links of the documents involved.
+- Reports: system-wide `/reports/summary` and `/reports/export.csv` without dates cover the last 30 days, and a
+  system-wide range longer than 366 days answers `422 report_date_range_too_long`; the reports page says so before
+  sending. The summary and approval statistics stop after `NOMOSMART_REPORT_QUERY_TIMEOUT_SECONDS` (5–300, default
+  30) with `503 report_query_timeout`. A report summary is reused for 30 seconds, so changes made by other server
+  processes appear within 30 seconds.
+- API: `GET /api/v1/projects/{project_id}/serving-status` computes its summary from stored records. Without `cursor`
+  and `limit`, each document's `graph_node_count` and `graph_edge_count` are `null`; a paged request still compares
+  its page with the graph store.
+- Documents: the new setting `NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS` (1,000–10,000,000, default 290,000) limits the
+  text of one document. A longer document stops at the end of station 1 with `document_text_too_large`, and saving a
+  longer full text answers `413 document_text_too_large`; the message suggests splitting the document.
+- Documents: the deployment upload ceiling (`NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB`, `MAX_UPLOAD_SIZE_MB`) defaults
+  to 45 MB instead of 100 MB. The upload limit on the settings page defaults to 20 MB and can be raised up to the
+  ceiling without redeploying; a value still at the old default of 100 becomes 20, and a value an administrator
+  chose is kept.
+- Archive: the cleanup after archiving a project runs in groups of up to 200 documents, and a retry continues with
+  what is left. Objects outside the project's own storage path, such as source files used by reference, are no
+  longer deleted by that project's cleanup. The API is unchanged.
+- Maintenance: the soft-deleted residue cleanup and the graph and index residue checks read reference tables that
+  the database keeps up to date instead of reading every chunk and history record. A cleanup planned before the upgrade
+  answers `soft_residue_reference_changed` and must be planned again.
+- Performance: background work starts right after the API saves a change instead of at the next scheduler tick, the
+  Worker takes one task at a time, large documents are written to search with a single refresh at the end, streaming
+  answers reuse model connections, and project lists add up recorded chunk counts. Results are unchanged.
+- Interface: pages download less font data and make fewer requests, and switching the language no longer checks the
+  sign-in again. The system prompt editor, the System Management dialogs, the one-time API key window, the content
+  editor and the draft restore prompt keep focus inside while open and return it when closed. System Management →
+  Roles → LDAP groups shows 50 groups per page (20, 50 or 100) and searches by name or path.
+- Compose: container logs keep at most `COMPOSE_LOG_MAX_FILES` files of `COMPOSE_LOG_MAX_SIZE` (default 5 × `10m`).
+  The Backend runs `BACKEND_WORKERS` API processes (default 2). Health checks probe every 2 seconds while services
+  start, which needs Docker Engine 25 or later. Memory limits default to Frontend `320m`, Backend `1792m`, Worker
+  `2240m` and Beat `320m`.
+- Compose: OpenSearch starts with the plugins in its image and downloads nothing. The edge serves HTTPS over HTTP/2,
+  reuses its connections to Frontend and Backend, and does not start when `FRONTEND_EDGE_UPSTREAM` or
+  `BACKEND_EDGE_UPSTREAM` is not an `http://host[:port]` address. The Compose file passes only the settings whose
+  value differs from the application default; set other values in `deploy/docker/nomosmart.env`.
+- Compose: PostgreSQL reads `shared_buffers`, `max_connections`, `effective_cache_size`, `work_mem`,
+  `maintenance_work_mem`, `max_wal_size`, `random_page_cost`, `autovacuum_max_workers`,
+  `autovacuum_vacuum_cost_limit` and `max_parallel_workers_per_gather` from the matching `POSTGRES_<NAME>` settings,
+  which default to PostgreSQL's own values.
+- Settings: `CELERY_BROKER_URL` is optional and defaults to `REDIS_URL`.
+- Helm: `ingress.profile` selects `ingress-nginx` (default, unchanged) or `generic`, which adds no
+  `nginx.ingress.kubernetes.io/*` annotations, so the chart works behind any Ingress controller. `gatewayApi` adds
+  Gateway API HTTPRoutes (`gateway.networking.k8s.io/v1`) attached to a Gateway you run. Outside the operational
+  phase both need `bootstrap.onboardingAllowlistEnforcedBy: controller`, with the onboarding allowlist set on your
+  controller or Gateway.
+- Helm: `postgresql.parameters` sets PostgreSQL parameters of the bundled server, and `postgresql.pooler` adds a
+  CloudNativePG PgBouncer pooler in transaction mode; the application connects through it and migrations stay
+  direct. New settings `NOMOSMART_DB_POOLER_MODE` (`none` or `transaction`) and `NOMOSMART_DATABASE_DIRECT_URL`.
+  `values-prod.yaml` turns the pooler on and sizes PostgreSQL for a node with 256 GB of memory and 32 cores, and
+  `values-opensearch-large.example.yaml` shows a larger OpenSearch.
+- Helm: memory limits default to Frontend 320Mi, Backend 768Mi and Worker 2240Mi. The OpenSearch S3 repository
+  plugin is installed only when `opensearch.snapshot.enabled=true`.
+- Database: migrations V077 to V093 move each version's layout and full text to their own table and drop the JSON
+  copies, store embedding vectors as float32 bytes, record citation counts, first publication times and graph
+  counts, and add indexes and autovacuum settings for the largest tables. API responses are unchanged.
+- Local ingress tool: the Traefik controller that `deploy/local/prepare-ingress.py` generates no longer checks for
+  new versions or sends usage statistics.
+
+### Removed
+
+- The Celery result backend: the setting `CELERY_RESULT_BACKEND`, the Compose secret files `celery_result_backend`
+  and `celery_broker_url`, the Helm secret key `CELERY_RESULT_BACKEND`, and `celery_result_backend` in the readiness
+  details. Values that are still set are ignored.
+- Compose: the `opensearch-plugin-init` service, the `opensearch_plugins` volume and the settings
+  `OPENSEARCH_REPOSITORY_S3_URL` and `OPENSEARCH_REPOSITORY_S3_SHA256`.
+- Database: the unused tables `revoked_auth_tokens` and `identity_reauth_flows`.
+
 ### Fixed
 
 - Upgrade guide and deployment guide: an image-only Helm upgrade that skips a needed migration keeps the old
   Backend, Frontend and Worker serving, but the default standalone Beat stops until the migration has run. The
   guides previously said the old Beat keeps running.
-- Sign-in: opening the application in a browser that has never signed in goes to the login page without the
-  "Your session has expired" notice. The notice still appears when an existing session has ended.
+- Sign-in: opening the application in a browser that has never signed in goes to the login page without the "Your
+  session has expired" notice. The notice still appears when an existing session has ended.
+- Processing: when two documents build vectors for a new Embedding model at the same time, both finish. Before, one
+  of them could fail with `document_processing_unexpected_error`.
+- Helm: in CloudNativePG mode, `helm install --wait` and `helm upgrade --wait` with Helm 4 finish. The chart's
+  PostgreSQL PodDisruptionBudget is now named `<fullname>-postgresql-availability`; before, CloudNativePG removed
+  it and the wait ran until its timeout. It counts only the PostgreSQL instances, so node maintenance keeps the
+  configured number of PostgreSQL instances running when the connection pool is enabled.
+- Helm: a first CloudNativePG install with `--wait --wait-for-jobs` finishes when the migration Job starts before
+  CloudNativePG has created the database role; `migration.backoffLimit` now defaults to 6 (was 1).
 
 ### Dependencies
 
-- Backend image (amd64): Ubuntu packages come from the 2026-12-12 snapshot (`UBUNTU_SNAPSHOT=20261212T000000Z`),
-  which includes tar 1.35+dfsg-3ubuntu0.5.
+- Backend image (amd64): Ubuntu packages come from the 2026-12-20 snapshot (`UBUNTU_SNAPSHOT=20261220T040000Z`),
+  which includes tar 1.35+dfsg-3ubuntu0.5 and login/passwd 1:4.13+dfsg1-4ubuntu3.4.
+- Frontend image: semver 7.8.6 inside sharp (was 7.8.5); Alpine busybox, busybox-binsh and ssl_client 1.37.0-r35
+  (was 1.37.0-r32).
+- Compose edge: nginx 1.28.3 (was 1.27.5).
+- Helm: the optional PostgreSQL pooler uses PgBouncer 1.25.1 (`ghcr.io/cloudnative-pg/pgbouncer`).
 
 ## [0.6.4]
 

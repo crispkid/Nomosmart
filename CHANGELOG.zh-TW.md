@@ -11,14 +11,60 @@
 
 ## [未發佈]
 
+## [0.6.5]
+
+資料庫移轉目標：**093**（新增移轉 V077 到 V093）。移轉需要的空間與時間、搜尋索引重建、新增與移除的設定、Helm 分兩次升級與版本回復，請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.5 說明。
+
+### 變更
+
+- 搜尋：搜尋索引改用新格式。向量以半精度（faiss fp16）保存；每份文件的原始內容改存向量的 checksum，不再存向量，也不再帶切片文字的四份顯示用副本；每個 Embedding Profile 共用一個暫存索引，不再每個文件版本一個。升級後由 Worker 用 PostgreSQL 保存的向量，在背景把既有索引重建成新格式（不呼叫模型），每個 Profile 的新索引完成後才切換，期間搜尋照常。半精度下的分數可能有些微差異。
+- 搜尋：新設定 `OPENSEARCH_INDEX_SHARDS`（1～1024，預設 1）決定之後新建搜尋索引的主分片數；索引建立後分片數不能再改。新設定 `OPENSEARCH_INDEX_REPLICAS`（`auto` 或 0～9，預設 `auto`）決定新舊索引的副本數：`auto` 在只有 1 個資料節點時為 0，2 個以上為 1。內建的單節點 OpenSearch 會回到綠燈。
+- 搜尋：向量搜尋把專案、索引範圍與版本條件放在 k-NN 搜尋之內，從這題可以使用的切片中找最接近的結果；同一個索引裡有很多專案時，結果更完整。向量與關鍵字搜尋合併成一個請求送出，問題分類與主要搜尋同時進行，所有子問題的查詢向量每個 Embedding Profile 只送一次請求。
+- 搜尋：正式索引只放每份啟用文件的生效版本。發布、切換生效版本、停用、刪除與還原文件時，會在變更儲存後更新正式索引。回答內容不變。
+- 提問：提問範圍超過 300 份文件時，路由先挑題目中以《》、「」、〈〉或引號標出名稱的文件，再依名稱相似度補足，資料來自新的搜尋索引 `{OPENSEARCH_INDEX_PREFIX}-document-titles`（由 Worker 持續更新）。切片引用的名稱比對也讀這個索引，比對規則不變。300 份以內的範圍行為不變。
+- 提問：等待模型回應期間不再佔用資料庫連線。對話鎖改存在 Redis：同一對話的第二個請求仍回 `409 conversation_busy`；Redis 無法連線時，提問回 `503 conversation_lock_unavailable`，不會呼叫模型。新設定 `NOMOSMART_API_THREADS`（1～1000，預設 40）決定每個後端程序處理請求的執行緒數。
+- 更換 Embedding 模型：更換專案或系統的 Embedding 模型時，先在背景估算重建量。`POST /api/v1/projects/model-change-impact` 與 `POST /api/v1/system/embedding-changes/impact` 新增 `embedding_rebuild.estimate_job`，估算完成前 `estimate` 為 `null`。送到 `PUT /api/v1/projects/{id}` 與 `POST /api/v1/system/embedding-changes` 的同意內容必須帶這次估算的 `estimate_id`；新錯誤碼為 `422 embedding_rebuild_estimate_required`、`409 embedding_rebuild_estimate_not_ready` 與 `409 embedding_rebuild_estimate_stale`。確認視窗在同意前顯示估算進度。
+- 更換 Embedding 模型：重建期間專案仍可問答與回饋，切換前用舊向量、切換後用新向量；其他變更照舊回 `409 project_embedding_rebuild_running`。切換一次完成，新向量之後分批補寫；重建紀錄新增 `phase`、`filled_chunks` 與 `total_chunks`。重建失敗時專案退回原模型，並保留已建好的新向量；之後再換到同一個模型時直接沿用，不再呼叫模型。
+- 知識圖譜：專案圖譜改為一層一層載入。`GET /api/v1/projects/{id}/graph` 回傳專案與其生效文件；文件超過 50 份時改回最多 20 個 `DocumentGroup` 群組節點。`graph/neighbors` 回傳專案或群組的下一層，或某份文件的版本圖譜與它和其他文件之間的關係（`node_limit` 上限為 500）；切片、標籤與版本 id 回 `404 graph_node_not_found`。`graph/paths` 只接受兩個文件節點。`total_node_count`、`total_edge_count` 與 `node_type_counts` 精確計算整個已發布圖譜。圖譜頁放大時逐層開啟，並可用上方路徑列回到上一層。
+- 知識圖譜：發布、切換版本、改名、刪除與還原文件時，只重寫相關文件的引用關係。
+- 報表：系統範圍的 `/reports/summary` 與 `/reports/export.csv` 沒帶日期時統計最近 30 天；系統範圍超過 366 天時回 `422 report_date_range_too_long`，報表頁會在送出前提示。報表摘要與簽核統計超過 `NOMOSMART_REPORT_QUERY_TIMEOUT_SECONDS`（5～300，預設 30）秒時回 `503 report_query_timeout`。報表摘要會重用 30 秒，其他伺服器程序做的變更最晚 30 秒後出現。
+- API：`GET /api/v1/projects/{project_id}/serving-status` 的摘要改由已存紀錄計算。不帶 `cursor` 與 `limit` 時，每份文件的 `graph_node_count` 與 `graph_edge_count` 為 `null`；分頁請求仍會把該頁與圖譜資料庫比對。
+- 文件：新設定 `NOMOSMART_DOCUMENT_MAX_TEXT_TOKENS`（1,000～10,000,000，預設 290,000）限制單一文件的文字量。超過時，文件在第 1 站結束時以 `document_text_too_large` 停止；儲存超過上限的全文會回 `413 document_text_too_large`，訊息會建議拆成較小的文件。
+- 文件：部署層的上傳上限（`NOMOSMART_DOCUMENT_MAX_UPLOAD_SIZE_MB`、`MAX_UPLOAD_SIZE_MB`）預設由 100 MB 改為 45 MB。設定頁的上傳上限預設 20 MB，不需重新部署即可調高到部署層上限；仍是舊預設 100 的值會改為 20，管理員自訂的值不變。
+- 封存：封存專案後的清除改為每組最多 200 份文件分批進行，重試時從剩下的部分繼續。不在該專案儲存路徑下的物件（例如引用沿用的來源檔）不再由該專案的清除刪除。API 不變。
+- 維護：軟刪除殘留清理，以及圖譜與索引殘留檢查，改讀由資料庫隨時維護的引用對照表，不再逐筆讀取切片與歷史紀錄。升級前已規劃的清除，執行時會回 `soft_residue_reference_changed`，需要重新規劃。
+- 效能：API 儲存變更後立刻開始背景工作，不再等下一次排程；Worker 一次只取一個工作；大型文件寫入搜尋索引時只在最後一批刷新；串流回答重用模型連線；專案清單的切片數改加總已記錄的數字。結果不變。
+- 介面：頁面下載的字型資料與請求變少，切換介面語言時不再重新確認登入狀態。系統提示詞編輯器、系統管理的對話框、一次性 API 金鑰視窗、內容編輯器與草稿還原提示在開啟時讓焦點留在視窗內，關閉後焦點回到原本的控制項。「系統管理 › 角色 › LDAP 群組」每頁顯示 50 個群組（可選 20、50、100），並可依名稱或路徑搜尋。
+- Compose：容器日誌最多保留 `COMPOSE_LOG_MAX_FILES` 個、每個 `COMPOSE_LOG_MAX_SIZE` 的檔案（預設 5 個 × `10m`）。Backend 執行 `BACKEND_WORKERS` 個 API 程序（預設 2）。服務啟動期間每 2 秒做一次健康檢查，需要 Docker Engine 25 以上。記憶體上限預設為 Frontend `320m`、Backend `1792m`、Worker `2240m`、Beat `320m`。
+- Compose：OpenSearch 使用映像內建的外掛啟動，不再下載任何檔案。邊界 nginx 的 HTTPS 支援 HTTP/2、重複使用到 Frontend 與 Backend 的連線；`FRONTEND_EDGE_UPSTREAM` 或 `BACKEND_EDGE_UPSTREAM` 不是 `http://host[:port]` 格式時不會啟動。Compose 檔只傳入和應用程式預設不同的設定，其他設定值請寫在 `deploy/docker/nomosmart.env`。
+- Compose：PostgreSQL 的 `shared_buffers`、`max_connections`、`effective_cache_size`、`work_mem`、`maintenance_work_mem`、`max_wal_size`、`random_page_cost`、`autovacuum_max_workers`、`autovacuum_vacuum_cost_limit` 與 `max_parallel_workers_per_gather` 改由對應的 `POSTGRES_<名稱>` 設定，預設值等於 PostgreSQL 本身的預設。
+- 設定：`CELERY_BROKER_URL` 改為選填，未設定時使用 `REDIS_URL`。
+- Helm：`ingress.profile` 可選 `ingress-nginx`（預設，行為不變）或 `generic`；`generic` 不加任何 `nginx.ingress.kubernetes.io/*` 註解，chart 可以搭配任何 Ingress controller。`gatewayApi` 新增掛在你自己的 Gateway 上的 Gateway API HTTPRoute（`gateway.networking.k8s.io/v1`）。在 operational 以外的階段，這兩種都需要設定 `bootstrap.onboardingAllowlistEnforcedBy: controller`，並在自己的 controller 或 Gateway 上設定導入階段白名單。
+- Helm：`postgresql.parameters` 設定內建 PostgreSQL 的參數；`postgresql.pooler` 新增 CloudNativePG 的 PgBouncer 連線池（交易模式），應用程式經連線池連線，移轉維持直連。新設定 `NOMOSMART_DB_POOLER_MODE`（`none` 或 `transaction`）與 `NOMOSMART_DATABASE_DIRECT_URL`。`values-prod.yaml` 預設開啟連線池，並以 256 GB 記憶體、32 核的節點設定 PostgreSQL；`values-opensearch-large.example.yaml` 提供較大型的 OpenSearch 範例。
+- Helm：記憶體上限預設為 Frontend 320Mi、Backend 768Mi、Worker 2240Mi。OpenSearch 的 S3 repository 外掛只在 `opensearch.snapshot.enabled=true` 時安裝。
+- 資料庫：移轉 V077 到 V093 把每個版本的版面與全文搬到獨立的資料表並刪除 JSON 舊複本、向量改以 float32 位元組保存、記錄引用數、首次發布時間與圖譜計數，並為最大的幾張表新增索引與 autovacuum 設定。API 回應不變。
+- 本機 ingress 工具：`deploy/local/prepare-ingress.py` 產生的 Traefik controller 不再檢查新版本，也不傳送使用統計。
+
+### 移除
+
+- Celery 結果儲存：設定 `CELERY_RESULT_BACKEND`、Compose 金鑰檔 `celery_result_backend` 與 `celery_broker_url`、Helm 金鑰鍵 `CELERY_RESULT_BACKEND`，以及就緒檢查明細中的 `celery_result_backend`。仍設定的值會被忽略。
+- Compose：`opensearch-plugin-init` 服務、`opensearch_plugins` volume，以及設定 `OPENSEARCH_REPOSITORY_S3_URL` 與 `OPENSEARCH_REPOSITORY_S3_SHA256`。
+- 資料庫：沒有使用的資料表 `revoked_auth_tokens` 與 `identity_reauth_flows`。
+
 ### 修正
 
 - 升級說明與部署說明：Helm 只換映像、漏了需要的移轉時，舊的 Backend、Frontend 與 Worker 照常服務，但預設的獨立 Beat 會停止，直到移轉完成。先前文件寫成舊 Beat 會繼續執行。
 - 登入：從未登入過的瀏覽器開啟系統時，直接顯示登入頁，不再出現「登入狀態已過期」；已登入的 Session 結束時仍會顯示這則提示。
+- 處理：兩份文件同時為新的 Embedding 模型建立向量時，兩份都會完成。先前其中一份可能以 `document_processing_unexpected_error` 失敗。
+- Helm：CloudNativePG 模式下，以 Helm 4 執行 `helm install --wait` 與 `helm upgrade --wait` 都能完成。chart 為 PostgreSQL 建立的 PodDisruptionBudget 改名為 `<fullname>-postgresql-availability`；先前 CloudNativePG 會刪除它，等待一直持續到逾時。它只計算 PostgreSQL 執行個體，開啟連線池時，節點維護期間仍保留設定數量的 PostgreSQL。
+- Helm：CloudNativePG 第一次以 `--wait --wait-for-jobs` 安裝時，即使移轉 Job 在 CloudNativePG 建好資料庫角色之前就開始，也能完成；`migration.backoffLimit` 預設改為 6（原本是 1）。
 
 ### 相依套件
 
-- 後端映像（amd64）：Ubuntu 套件改用 2026-12-12 的 snapshot（`UBUNTU_SNAPSHOT=20261212T000000Z`），其中 tar 為 1.35+dfsg-3ubuntu0.5。
+- 後端映像（amd64）：Ubuntu 套件改用 2026-12-20 的 snapshot（`UBUNTU_SNAPSHOT=20261220T040000Z`），其中 tar 為 1.35+dfsg-3ubuntu0.5、login／passwd 為 1:4.13+dfsg1-4ubuntu3.4。
+- 前端映像：sharp 內附的 semver 7.8.6（原為 7.8.5）；Alpine 的 busybox、busybox-binsh、ssl_client 1.37.0-r35（原為 1.37.0-r32）。
+- Compose 邊界：nginx 1.28.3（原為 1.27.5）。
+- Helm：選用的 PostgreSQL 連線池使用 PgBouncer 1.25.1（`ghcr.io/cloudnative-pg/pgbouncer`）。
 
 ## [0.6.4]
 
