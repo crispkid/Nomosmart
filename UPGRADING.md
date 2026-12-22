@@ -125,6 +125,8 @@ and the migration path; use the contract shipped in that version's package.
     `PUT _snapshot/pre-upgrade/pre-0.6.5?wait_for_completion=true` with
     `{"indices": "nomosmart-*", "include_global_state": false}`. Keep the override and the folder for the rollback
     window: restoring needs the same override.
+  - **Helm:** snapshot `{OPENSEARCH_INDEX_PREFIX}-*` with `include_global_state: false` to the chart's
+    `opensearch.snapshot` repository (when enabled in `values.yaml`) or to your own OpenSearch snapshot repository.
 - **Search indexes are rebuilt after the upgrade.**
   - Decide `OPENSEARCH_INDEX_SHARDS` (primary shards of each new search index, 1–1024, default 1) before upgrading:
     an index keeps its shard count once created, and the rebuild creates the new indexes with this value. Plan about
