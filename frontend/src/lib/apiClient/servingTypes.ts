@@ -31,9 +31,24 @@ export type ProjectServingStatusResponse = {
     graph_node_count: number | null;
     graph_edge_count: number | null;
   }[];
-  /** Present only when cursor or limit is sent (OPT424-015, D424-15); null on the last page. */
+  /** Present when cursor or limit is sent (OPT424-015, D424-15), null on the last page; CHG-621 also on an unpaged list cut at 1000 rows. */
   next_cursor?: string | null;
 };
+
+/** CHG-621 CHATDOC621-001: "all" = the whole project (no versions listed), "selected" = the listed versions. */
+export type DocumentScope = "all" | "selected";
+
+/** CHG-621 CHATDOC621-001: a live document the project chat can name. */
+export type ChatDocumentItem = {
+  document_id: string;
+  document_version_id: string;
+  title: string;
+  version_label: string | null;
+  source_type: string | null;
+  chunk_count: number;
+  index_ready: boolean;
+};
+export type ChatDocumentPage = { items: ChatDocumentItem[]; next_cursor?: string | null; truncated?: boolean };
 
 export type ProjectChatQueryResponse = {
   chat_record_id?: string | null;
@@ -64,6 +79,7 @@ export type ProjectChatQueryResponse = {
   }[];
   manifest_version_ids: string[];
   selected_version_ids?: string[];
+  document_scope?: DocumentScope;
   status?: "answered" | "no_answer";
   retrieval_strategy?: "keyword" | "vector" | "hybrid";
   prompt_version?: string | null;
@@ -88,6 +104,7 @@ export type ProjectChatRecordResponse = {
   conversation_title: string | null;
   scope_mode?: "published" | "document_staging" | null;
   selected_document_version_ids: string[];
+  document_scope?: DocumentScope;
   question: string;
   answer: string | null;
   citations: ProjectChatCitation[];
@@ -114,6 +131,7 @@ export type ProjectChatConversationResponse = {
   title: string;
   scope_mode?: "published" | "document_staging" | null;
   selected_document_version_ids: string[];
+  document_scope?: DocumentScope;
   message_count: number;
   updated_at: string;
   can_continue: boolean;

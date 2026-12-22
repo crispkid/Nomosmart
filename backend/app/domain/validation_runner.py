@@ -211,11 +211,12 @@ def _execute_held_item(session: Session, run: ValidationRun, project: Project, i
         record = ChatRecord(
             id=uuid4(),
             project_id=project.id,
-            document_version_id=next(iter(requested_ids)) if len(requested_ids) == 1 else None,
+            # CHG-621 VALSCOPE621-001: an item without versions asked the whole project and stores no version list.
+            document_version_id=next(iter(selected_ids)) if len(selected_ids) == 1 else None,
             scope_mode=chat_scope_mode,
             conversation_id=conversation_id,
             conversation_title=f"Validation: {item.conversation_key}" if item.conversation_key else f"Validation: {item.question[:80]}",
-            selected_document_version_ids=[str(value) for value in sorted(requested_ids, key=str)],
+            selected_document_version_ids=[str(value) for value in sorted(selected_ids, key=str)],
             question=item.question,
             answer=provider_result.answer,
             reference_docs=[citation_persistence_payload(citation) for citation in citations],

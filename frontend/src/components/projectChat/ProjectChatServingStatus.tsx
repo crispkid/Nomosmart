@@ -26,7 +26,8 @@ export function ProjectChatServingStatus({ servingExpanded, servingReadinessLabe
           {(servingStatus?.documents ?? []).slice(0, 3).map((document) => (
             <span key={document.document_version_id}>{document.document_title} · {document.version_label} · {format("projectChatPublicationGeneration", { generation: document.publication_generation })} · {document.index_ready ? t("projectChatIndexReady") : t("projectChatIndexNotReady")} · {document.graph_sync_status ?? t("projectChatGraphUnknown")}</span>
           ))}
-          {servingStatus && servingStatus.documents.length > 3 ? <span>{format("projectChatServingMore", { count: servingStatus.documents.length - 3 })}</span> : null}
+          {/* CHG-621 CHATUI621-001: the page reads 3 documents; the rest is counted from the summary. */}
+          {servingStatus && servingStatus.active_document_count > Math.min(3, servingStatus.documents.length) ? <span>{format("projectChatServingMore", { count: servingStatus.active_document_count - Math.min(3, servingStatus.documents.length) })}</span> : null}
         </div>
       ) : null}
     </section>

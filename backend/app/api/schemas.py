@@ -1518,8 +1518,29 @@ class ProjectServingStatusResponse(BaseModel):
     ready_index_count: int
     graph_ready_count: int
     documents: list[ProjectServingDocumentStatus] = Field(default_factory=list)
-    # Present only in paged mode (OPT424-015, D424-15); null on the last page.
+    # Present in paged mode (OPT424-015, D424-15), null on the last page; since CHG-621 SRVCAP621-001 also on an
+    # unpaged list that stopped at 1000 rows.
     next_cursor: str | None = None
+
+
+class ChatDocumentItem(BaseModel):
+    """One live document of the project chat's document choice (CHG-621 CHATDOC621-001)."""
+
+    document_id: UUID
+    document_version_id: UUID
+    title: str
+    version_label: str | None = None
+    source_type: str | None = None
+    chunk_count: int = 0
+    index_ready: bool
+
+
+class ChatDocumentPage(BaseModel):
+    items: list[ChatDocumentItem] = Field(default_factory=list)
+    # Browsing only: the next page, null on the last one.
+    next_cursor: str | None = None
+    # Name search only: more documents match than were returned.
+    truncated: bool = False
 
 
 class ProjectChatQueryPayload(BaseModel):
@@ -1569,6 +1590,8 @@ class ProjectChatQueryResponse(BaseModel):
     citations: list[ProjectChatCitation]
     manifest_version_ids: list[UUID]
     selected_version_ids: list[UUID] = Field(default_factory=list)
+    # CHG-621 SCOPEALL621-002: "all" = the whole project (no versions listed), "selected" = the listed versions.
+    document_scope: Literal["all", "selected"] = "selected"
     status: Literal["answered", "no_answer"] = "answered"
     retrieval_strategy: Literal["keyword", "vector", "hybrid"] = "keyword"
     prompt_version: str | None = None
@@ -1590,6 +1613,8 @@ class ProjectChatRecordResponse(BaseModel):
     conversation_title: str | None = None
     scope_mode: Literal["published", "document_staging"] | None = None
     selected_document_version_ids: list[UUID] = Field(default_factory=list)
+    # CHG-621 SCOPEALL621-002: "all" = the whole project (no versions listed), "selected" = the listed versions.
+    document_scope: Literal["all", "selected"] = "selected"
     question: str
     answer: str | None = None
     citations: list[ProjectChatCitation] = Field(default_factory=list)
@@ -1618,6 +1643,8 @@ class ProjectChatConversationResponse(BaseModel):
     title: str
     scope_mode: Literal["published", "document_staging"] | None = None
     selected_document_version_ids: list[UUID]
+    # CHG-621 SCOPEALL621-002: "all" = the whole project (no versions listed), "selected" = the listed versions.
+    document_scope: Literal["all", "selected"] = "selected"
     message_count: int
     updated_at: datetime
     can_continue: bool = False
@@ -1852,6 +1879,8 @@ class ValidationRunResponse(BaseModel):
     status: Literal["queued", "running", "completed", "partial_failed", "failed", "cancelled"]
     run_scope: str
     selected_document_ids: list[UUID] = Field(default_factory=list)
+    # CHG-621 VALSCOPE621-001: "all" = every ready live document when each question runs.
+    document_scope: Literal["all", "selected"] = "selected"
     execution_manifest: dict[str, Any] = Field(default_factory=dict)
     execution_manifest_hash: str
     max_attempts: int
