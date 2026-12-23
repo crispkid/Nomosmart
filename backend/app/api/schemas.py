@@ -1524,7 +1524,7 @@ class ProjectServingStatusResponse(BaseModel):
 
 
 class ChatDocumentItem(BaseModel):
-    """One live document of the project chat's document choice (CHG-621 CHATDOC621-001)."""
+    """The live document a document-level chat asks (CHG-624 LVLDOC624-001)."""
 
     document_id: UUID
     document_version_id: UUID
@@ -1537,10 +1537,6 @@ class ChatDocumentItem(BaseModel):
 
 class ChatDocumentPage(BaseModel):
     items: list[ChatDocumentItem] = Field(default_factory=list)
-    # Browsing only: the next page, null on the last one.
-    next_cursor: str | None = None
-    # Name search only: more documents match than were returned.
-    truncated: bool = False
 
 
 class ProjectChatQueryPayload(BaseModel):

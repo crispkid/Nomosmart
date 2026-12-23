@@ -219,22 +219,6 @@ def shortlist(settings: Settings, project_id: UUID, question: str, limit: int, *
     return list(picked.values())
 
 
-def names_containing(settings: Settings, project_id: UUID, text: str, size: int) -> tuple[list[UUID], int]:
-    """CHG-621 CHATDOC621-001: published, live documents whose name contains TEXT (at least 2 characters), best match
-    first, as (document ids, total matches). The bigram phrase of TEXT matches exactly the names that contain it."""
-    filters = [{"term": {"project_id": str(project_id)}}, {"term": {"published": True}}, {"term": {"deleted": False}}]
-    hits, total = _search(settings, {"bool": {"filter": filters, "must": [{"match_phrase": {"title": text}}]}}, size)
-    return [UUID(hit["_id"]) for hit in hits], total
-
-
-def queued_names_containing(session, project_id: UUID, text: str, size: int) -> list[UUID]:
-    """Live documents of the project waiting in the name queue whose current name contains TEXT (D613-02)."""
-    return list(session.scalars(select(Document.id).join(DocumentTitleSync, DocumentTitleSync.document_id == Document.id)
-                                .where(DocumentTitleSync.project_id == project_id, Document.project_id == project_id,
-                                       Document.is_deleted.is_(False), Document.title.icontains(text, autoescape=True))
-                                .order_by(Document.id).limit(size)))
-
-
 def queued_titles(session, project_id: UUID) -> dict[UUID, str]:
     """Live documents of the project that wait in the queue, with their current title (D613-02)."""
     return dict(session.execute(select(Document.id, Document.title).join(DocumentTitleSync, DocumentTitleSync.document_id == Document.id)

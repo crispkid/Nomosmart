@@ -54,7 +54,7 @@ export {
   approveApprovalTask, rejectApprovalTask, publishDocumentVersion, switchActiveDocumentVersion,
   getDocumentLifecycleImpact, updateDocumentLifecycle, renameDocument, listProjectReferenceSources,
   importProjectDocumentReferences, updateDocumentReferenceVersion, getProjectGraph, getProjectGraphNeighbors,
-  getDocumentVersionGraph, getProjectServingStatus, listChatDocuments, queryProjectChat, listProjectChatConversationPage,
+  getDocumentVersionGraph, getProjectServingStatus, getChatDocument, queryProjectChat, listProjectChatConversationPage,
   getProjectChatConversation, downloadProjectChatConversationCsv, deleteProjectChatConversation,
   updateProjectChatFeedback, createProjectChatValidationRun, getProjectChatValidationRun,
   getProjectChatValidationRunProgress, getProjectChatValidationRunItems,

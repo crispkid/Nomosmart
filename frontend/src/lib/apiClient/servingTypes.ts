@@ -48,7 +48,7 @@ export type ChatDocumentItem = {
   chunk_count: number;
   index_ready: boolean;
 };
-export type ChatDocumentPage = { items: ChatDocumentItem[]; next_cursor?: string | null; truncated?: boolean };
+export type ChatDocumentPage = { items: ChatDocumentItem[] };
 
 export type ProjectChatQueryResponse = {
   chat_record_id?: string | null;

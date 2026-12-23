@@ -6,8 +6,6 @@ import { checkScenarios, scenarioFields } from "@/lib/validationScenarios";
 import { type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 
-/** CHG-621 SCOPELIMIT621-001: a selected scope names at most 200 document versions; an empty scope is the whole project. */
-export const SELECTED_SCOPE_MAX = 200;
 export type Entry = { id: number; recordId?: string; validationItemId?: string; question: string; answer?: string; citations?: ProjectChatCitation[]; loading?: boolean; error?: string; status?: "answered" | "no_answer"; retrievalStrategy?: string; context?: ChatTurnContext };
 export type Judgment = "correct" | "revision";
 
@@ -186,8 +184,10 @@ export function parseValidationQuestionsCsv(contents: string, scopeIds: string[]
     };
   }).filter((item): item is CsvValidationQuestion => item !== null);
   checkScenarios(questions, format, rowNumbers);
-  // An empty scope is the whole project (CHG-621): the server checks that a row's documents are ready active documents.
-  const invalidIds = scopeIds.length ? questions.flatMap((question) => question.selected_document_ids ?? []).filter((id) => !scopeIds.includes(id)) : [];
+  // CHG-624 LVLUI624-002: a project chat asks the whole project, so no row may name documents.
+  const scopedRows = scopeIds.length ? [] : rowNumbers.filter((_, index) => questions[index].selected_document_ids?.length);
+  if (scopedRows.length) throw new Error(format("projectChatCsvScopeNotSupported", { rows: scopedRows.join(", ") }));
+  const invalidIds = questions.flatMap((question) => question.selected_document_ids ?? []).filter((id) => !scopeIds.includes(id));
   if (invalidIds.length) throw new Error(format("projectChatCsvInvalidScope", { ids: [...new Set(invalidIds)].join(", ") }));
   if (!questions.length) throw new UiValidationError("projectChatCsvNoQuestions");
   return questions;

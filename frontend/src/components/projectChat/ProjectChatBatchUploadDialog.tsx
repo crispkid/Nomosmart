@@ -47,7 +47,7 @@ export function ProjectChatBatchUploadDialog({ activeValidationRun, batchComplet
         ) : (
           <div className="batch-upload-body">
             <div className="batch-template-row">
-              <div><strong>{t("csvTemplate")}</strong><small>question, expected_answer, expected_keywords, selected_document_ids, category, priority, conversation_key, turn</small><small>{t("validationScenarioCsvHelp")}</small></div>
+              <div><strong>{t("csvTemplate")}</strong><small>question, expected_answer, expected_keywords, category, priority, conversation_key, turn</small><small>{t("validationScenarioCsvHelp")}</small></div>
               <button className="action-button secondary" onClick={downloadQuestionTemplate} type="button"><FileDown size={16} /> {t("downloadTemplate")}</button>
             </div>
             <label
@@ -61,7 +61,7 @@ export function ProjectChatBatchUploadDialog({ activeValidationRun, batchComplet
               <span><strong>{t("selectCsvFile")}</strong><small>{t("projectChatCsvUploadHelp")}</small></span>
               <input accept=".csv,text/csv" onChange={selectUploadFile} type="file" />
             </label>
-            {uploadFileName ? <div className="batch-file-status"><FileText size={18} /><span><strong>{uploadFileName}</strong><small>{uploadError ? localize(uploadError) : format("projectChatValidQuestionCount", { questions: uploadQuestions.length, documents: scopeIds.length })}</small></span></div> : null}
+            {uploadFileName ? <div className="batch-file-status"><FileText size={18} /><span><strong>{uploadFileName}</strong><small>{uploadError ? localize(uploadError) : format("projectChatValidQuestionCount", { questions: uploadQuestions.length })}</small></span></div> : null}
             {uploadError ? <FeedbackMessage tone="error">{localize(uploadError)}</FeedbackMessage> : null}
             {retrievalInvalid ? <FeedbackMessage tone="error">{t("chatRetrievalInvalid")}</FeedbackMessage> : null}
             {uploadQuestions.some((question) => question.conversation_key) ? <p className="batch-scenario-preview">{(() => { const preview = scenarioPreview(uploadQuestions); return format("validationScenarioPreview", { singles: preview.singles, scenarios: preview.scenarios.length, turns: preview.scenarios.reduce((sum, item) => sum + item.turns, 0) }); })()}</p> : null}

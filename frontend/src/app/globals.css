@@ -1461,14 +1461,14 @@ button {
 
 /* CHG-453: inputs drawn inside a bordered wrapper (search boxes, toolbars) keep their bare look. Placed before the
    wrapper rules, so each wrapper's own declarations still win. */
-:is(.reference-search, .project-document-search, .system-toolbar, .system-role-toolbar, .settings-search) input {
+:is(.reference-search, .system-toolbar, .system-role-toolbar, .settings-search) input {
   min-height: revert;
   padding: revert;
   border-radius: revert;
   background: revert;
 }
 
-:is(.reference-search, .project-document-search, .system-toolbar, .system-role-toolbar, .settings-search) input:focus {
+:is(.reference-search, .system-toolbar, .system-role-toolbar, .settings-search) input:focus {
   box-shadow: none;
 }
 
@@ -4543,7 +4543,7 @@ small {
 
 .project-chat-sidebar {
   display: grid;
-  grid-template-rows: minmax(0, 3fr) auto auto minmax(0, 2fr) auto;
+  grid-template-rows: auto auto auto minmax(0, 1fr) auto;
   gap: 10px;
   min-width: 0;
   min-height: 0;
@@ -4560,11 +4560,6 @@ small {
   min-height: 0;
   overflow-x: hidden;
   overflow-y: auto;
-}
-
-/* CHG-621: only the document list shrinks, and never below about three rows. */
-.project-document-region > :not(.project-document-options) {
-  flex-shrink: 0;
 }
 
 .project-sidebar-divider {
@@ -4606,212 +4601,24 @@ small {
   cursor: pointer;
 }
 
-/* CHG-621 CHATUI621-002: whole-project or selected reference documents. */
-.project-scope-modes {
-  display: grid;
-  gap: 6px;
-}
-
-.project-scope-modes label {
-  display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  gap: 8px;
-  align-items: start;
+/* CHG-624: what this chat asks; nothing to choose. */
+.project-scope-summary {
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 9px;
   background: var(--surface);
-  cursor: pointer;
-}
-
-.project-scope-modes label.active {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.project-scope-modes input {
-  margin: 2px 0 0;
-  accent-color: var(--accent);
-}
-
-.project-scope-modes strong,
-.project-scope-modes small {
-  display: block;
-}
-
-.project-scope-modes strong {
-  font-size: 12px;
-}
-
-.project-scope-modes small,
-.project-scope-note {
-  color: var(--text2);
-  font-size: 12px;
-}
-
-.project-scope-selected {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  max-height: 96px;
-  overflow-y: auto;
-}
-
-.project-scope-selected > span {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  max-width: 100%;
-  border-radius: 6px;
-  padding: 3px 4px 3px 8px;
-  background: var(--accent-soft);
-  color: var(--accent-ink);
-  font-size: 12px;
   overflow-wrap: anywhere;
 }
 
-.project-scope-selected > span.unavailable {
-  background: var(--surface2);
-  color: var(--text2);
-}
-
-.project-scope-selected button {
-  display: grid;
-  place-items: center;
-  border: 0;
-  border-radius: 6px;
-  padding: 2px;
-  background: transparent;
-  color: inherit;
-  cursor: pointer;
-}
-
-.project-scope-selected button:hover {
-  background: color-mix(in srgb, var(--accent) 16%, transparent);
-}
-
-.project-scope-more {
-  justify-self: center;
-}
-
-.project-document-search {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  height: 38px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 0 10px;
-  background: var(--surface);
-  color: var(--text2);
-}
-
-.project-document-search:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 12%, transparent);
-}
-
-.project-document-search input {
-  width: 100%;
-  border: 0;
-  outline: 0;
-  background: transparent;
-}
-
-.project-document-options {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  flex: 1 1 auto;
-  min-height: 132px;
-  max-height: none;
-  overflow-y: auto;
-}
-
-.project-document-options > button {
-  display: grid;
-  grid-template-columns: 20px minmax(0, 1fr);
-  gap: 8px;
-  width: 100%;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 9px;
-  background: var(--surface);
-  color: var(--text);
-  text-align: left;
-  cursor: pointer;
-}
-
-.project-document-options > button:hover,
-.project-document-options > button.selected {
-  border-color: var(--accent);
-  background: var(--accent-soft);
-}
-
-.project-document-options > button.disabled {
-  border-color: var(--border);
-  background: var(--surface2);
-  color: var(--text2);
-  cursor: not-allowed;
-  opacity: 0.78;
-}
-
-.project-document-options > button.disabled:hover {
-  border-color: var(--border);
-  background: var(--surface2);
-}
-
-.document-check {
-  display: grid;
-  place-items: center;
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
-
-.selected .document-check {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: var(--on-accent);
-}
-
-.project-document-options strong,
-.project-document-options small {
+.project-scope-summary strong,
+.project-scope-summary small {
   display: block;
-  min-width: 0;
-}
-
-.project-document-options strong {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
   font-size: 12px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
-.project-document-options strong em {
-  flex: 0 0 auto;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-control);
-  padding: 2px 6px;
-  background: var(--surface);
-  color: var(--text2);
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 600;
-}
-
-.project-document-options small {
+.project-scope-summary small {
   margin-top: 3px;
   color: var(--text2);
-  font-size: 12px;
-}
-
-.scope-apply {
-  width: 100%;
 }
 
 .project-chat-models {
@@ -5021,11 +4828,6 @@ small {
   .project-document-region {
     max-height: none;
     overflow: visible;
-  }
-
-  .project-document-options {
-    min-height: 120px;
-    max-height: 210px;
   }
 
   .project-chat-main {
