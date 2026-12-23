@@ -1774,14 +1774,9 @@ class PublicApiEndUser(BaseModel):
     department: str | None = Field(default=None, max_length=255)
 
 
-class PublicApiChatScope(BaseModel):
-    document_ids: list[UUID] | None = None
-
-
 class PublicApiChatPayload(BaseModel):
     question: str = Field(min_length=1, max_length=4000)
     end_user: PublicApiEndUser
-    scope: PublicApiChatScope | None = None
     top_k: int | None = Field(default=None, ge=1, le=20)  # CHG-486 TOPKP486-003
     top_p: float | None = Field(default=None, ge=0.1, le=1.0)
 

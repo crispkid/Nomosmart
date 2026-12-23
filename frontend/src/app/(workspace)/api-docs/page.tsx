@@ -74,9 +74,6 @@ Content-Type: application/json
     "employee_name": "Alex Chen",
     "department": "Legal"
   },
-  "nomosmart:scope": {
-    "document_ids": ["<document_id>"]
-  },
   "nomosmart:top_k": 5,
   "nomosmart:top_p": 0.8
 }`;
@@ -114,7 +111,11 @@ const jsonAnswerExample = `{
   "usage": { "input_tokens": 120, "output_tokens": 48, "total_tokens": 168, ... },
   "nomosmart:answer_status": "answered",
   "nomosmart:request_id": "<request_id>",
-  "nomosmart:selected_document_ids": ["<document_id>"],
+  "nomosmart:referenced_documents": [{
+    "document_id": "<document_id>",
+    "document_version_id": "<document_version_id>",
+    "title": "<document_title>"
+  }],
   "nomosmart:context": { "turns_used": 0, "truncated": false, "rewritten_query": null, "rewrite_status": "not_needed" },
   ...
 }`;
