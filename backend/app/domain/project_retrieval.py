@@ -47,13 +47,13 @@ def _resolve_retrieval_scope(session: Session, project_id: UUID, document_versio
     return manifests, manifest_ids, requested_ids
 
 
-SELECTED_SCOPE_MAX = 200  # CHG-621 SCOPELIMIT621-001 (D621-04)
+SELECTED_SCOPE_MAX = 1  # CHG-624 LVLSCOPE624-001: a question asks the whole project or one document
 
 
 def check_selected_scope_size(document_version_ids) -> None:
-    """CHG-621 SCOPELIMIT621-001: an explicit scope names at most 200 different versions."""
+    """CHG-624 LVLSCOPE624-001: the scope comes from the level asked at, never from a choice of several documents."""
     if len(set(document_version_ids or [])) > SELECTED_SCOPE_MAX:
-        raise AppError("retrieval_scope_too_large", f"A selected scope may name at most {SELECTED_SCOPE_MAX} document versions",
+        raise AppError("retrieval_scope_too_large", "A question searches the whole project or exactly one document version",
                        status_code=422, details={"max": SELECTED_SCOPE_MAX})
 
 

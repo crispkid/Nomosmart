@@ -96,15 +96,9 @@ export async function getDocumentVersionGraph(apiFetch: ApiFetch, projectId: str
 export async function getProjectServingStatus(apiFetch: ApiFetch, projectId: string, signal?: AbortSignal, limit = 3) {
   return apiJson<ProjectServingStatusResponse>(apiFetch, `/projects/${projectId}/serving-status?limit=${limit}`, { signal });
 }
-/** CHG-621 CHATDOC621-001: browse (cursor), search by name (q) or look up versions (version_ids) of the live documents. */
-export async function listChatDocuments(apiFetch: ApiFetch, projectId: string, options: { q?: string; versionIds?: string[]; cursor?: string | null; limit?: number; signal?: AbortSignal } = {}) {
-  const params = new URLSearchParams();
-  if (options.q) params.set("q", options.q);
-  for (const id of options.versionIds ?? []) params.append("version_id", id);
-  if (options.cursor) params.set("cursor", options.cursor);
-  if (options.limit) params.set("limit", String(options.limit));
-  const query = params.toString();
-  return apiJson<ChatDocumentPage>(apiFetch, `/projects/${projectId}/chat/documents${query ? `?${query}` : ""}`, { signal: options.signal });
+/** CHG-624 LVLDOC624-001: the live document of VERSIONID, or no item when it is not live. */
+export async function getChatDocument(apiFetch: ApiFetch, projectId: string, versionId: string, signal?: AbortSignal) {
+  return apiJson<ChatDocumentPage>(apiFetch, `/projects/${projectId}/chat/documents?version_id=${encodeURIComponent(versionId)}`, { signal });
 }
 type ChatQueryPayload = { question: string; document_version_ids?: string[] | null; scope_mode: "published" | "document_staging"; top_k?: number; top_p?: number; conversation_id?: string | null; conversation_title?: string | null; conversation_mode?: ConversationMode; previous_record_id?: string | null };
 type OpenResponsesCitation = ProjectChatQueryResponse["citations"][number];

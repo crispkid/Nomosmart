@@ -11,7 +11,7 @@ import { ChangeEvent, DragEvent, FormEvent, KeyboardEvent, useCallback, useEffec
 import { Bot, Download, MessageSquarePlus, Send, Trash2, Upload, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
-import { createProjectChatValidationRun, deleteProjectChatConversation, downloadProjectChatConversationCsv, getProjectChatConversation, getProjectServingStatus, listChatDocuments, listProjectChatConversationPage, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type ChatDocumentItem, type DocumentScope, type ProjectServingStatusResponse, type ValidationRunResponse } from "@/lib/api";
+import { createProjectChatValidationRun, deleteProjectChatConversation, downloadProjectChatConversationCsv, getChatDocument, getProjectChatConversation, getProjectServingStatus, listProjectChatConversationPage, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type ChatDocumentItem, type DocumentScope, type ProjectServingStatusResponse, type ValidationRunResponse } from "@/lib/api";
 import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked } from "@/lib/chatConversationAccess";
 import { ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
@@ -21,7 +21,7 @@ import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate } from "@/lib/validationRunPolling";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
 
-import { SELECTED_SCOPE_MAX, conversationFromHistory, isUuid, keepsValidationRunOnUpload, newConversationId, parseValidationQuestionsCsv, retrievalErrorMessage, sameScopeIds, validationItemMessage, validationItemsByInput, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
+import { conversationFromHistory, isUuid, keepsValidationRunOnUpload, newConversationId, parseValidationQuestionsCsv, retrievalErrorMessage, sameScopeIds, validationItemMessage, validationItemsByInput, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
 import { ProjectChatBatchUploadDialog } from "./projectChat/ProjectChatBatchUploadDialog";
 import { ProjectChatDocumentScope } from "./projectChat/ProjectChatDocumentScope";
 import { ProjectChatEntryPair } from "./projectChat/ProjectChatEntryPair";
@@ -36,15 +36,10 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   const [documentSource, setDocumentSource] = useState<"loading" | "live" | "empty" | "error">("loading");
   const [servingStatus, setServingStatus] = useState<ProjectServingStatusResponse | null>(null);
   const readyCount = servingStatus?.ready_index_count ?? 0;
-  // CHG-621 CHATUI621-002: the draft scope is every active document (no versions sent) or up to 200 chosen versions.
-  const [scopeMode, setScopeMode] = useState<DocumentScope>("all");
-  const [selectedIds, setSelectedIds] = useState<string[]>([]);
-  // Live documents read so far by version id (choice list, searches, look-ups); null = not a live document any more.
+  // Live documents looked up by version id; null = not a live document any more.
   const [knownDocuments, setKnownDocuments] = useState<Record<string, ChatDocumentItem | null>>({});
-  const rememberDocuments = useCallback((items: ChatDocumentItem[]) => {
-    if (items.length) setKnownDocuments((current) => ({ ...current, ...Object.fromEntries(items.map((item) => [item.document_version_id, item])) }));
-  }, []);
-  const draftScopeIds = useMemo(() => fixedVersionId !== undefined ? [fixedVersionId] : scopeMode === "all" ? [] : selectedIds, [fixedVersionId, scopeMode, selectedIds]);
+  // CHG-624 LVLUI624-001: the page decides the scope: the whole project (no versions sent) or the pinned document.
+  const draftScopeIds = useMemo(() => fixedVersionId !== undefined ? [fixedVersionId] : [], [fixedVersionId]);
   const [conversations, setConversations] = useState<ProjectConversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [draftMode, setDraftMode] = useState<ConversationMode>("single");
@@ -75,9 +70,9 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   const chatThreadRef = useRef<HTMLDivElement>(null);
   const activeConversation = activeConversationId ? conversations.find((conversation) => conversation.id === activeConversationId) ?? null : null;
   const access = chatConversationAccess(activeConversation?.history, currentUser?.user_id);
-  // An empty scope asks the whole project and needs one ready document; a selected one needs each of its versions ready.
+  // An empty scope asks the whole project and needs one ready document; a document needs its own version ready.
   const scopeReady = useCallback((ids: string[]) => ids.length === 0 ? readyCount > 0
-    : ids.length <= SELECTED_SCOPE_MAX && ids.every((id) => Boolean(knownDocuments[id]?.index_ready)), [knownDocuments, readyCount]);
+    : ids.length === 1 && ids.every((id) => Boolean(knownDocuments[id]?.index_ready)), [knownDocuments, readyCount]);
   const fixedScopeReady = fixedVersionId === undefined || (isUuid(fixedVersionId) && scopeReady([fixedVersionId])
     && (!activeConversation || sameScopeIds(activeConversation.scopeIds, [fixedVersionId])));
   const canContinue = authReady && historyStatus === "ready" && fixedScopeReady && !activeConversation?.validationRunId && (!activeConversation?.persisted || access.canContinue);
@@ -88,10 +83,9 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   const queryBusy = entries.some((entry) => entry.loading);
   const latestEntry = entries[entries.length - 1];
   const judgments = activeConversation?.judgments ?? {};
-  const scopeDirty = activeConversation ? !sameScopeIds(draftScopeIds, activeConversation.scopeIds) : false;
-  // "Selected documents" with nothing picked is not the whole project: it needs at least one document (CHATUI621-002).
-  const choosingNone = fixedVersionId === undefined && scopeMode === "selected" && !selectedIds.length;
-  const draftUsable = !choosingNone && (draftScopeIds.length === 0 ? readyCount > 0 : draftScopeIds.length <= SELECTED_SCOPE_MAX);
+  // Older conversations may list several documents; those can only be read (LVLSCOPE624-002).
+  const oldSelection = scopeIds.length > 1;
+  const draftUsable = fixedVersionId !== undefined || readyCount > 0;
   const orderedConversations = [...conversations].sort((a, b) => b.updatedAt - a.updatedAt);
   const persistedConversationCount = conversations.filter((conversation) => conversation.persisted).length;
   const allScopeIdsFormal = scopeIds.every((id) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id));
@@ -114,8 +108,6 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     setValidationConversationId(null);
     setKnownDocuments({});
     setServingStatus(null);
-    setScopeMode("all");
-    setSelectedIds([]);
     setQuestion("");
     setUploadOpen(false);
     setRevisionEntryId(null);
@@ -141,8 +133,6 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
       setActiveConversationId(null);
       setActiveValidationRun(null);
       setValidationConversationId(null);
-      setScopeMode("all");
-      setSelectedIds([]);
       setHistoryCursor(null);
       setHistoryBusy(false);
       setQuestion("");
@@ -164,10 +154,6 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         setConversations(restored);
         // A version-pinned entry starts a fresh own conversation, never a shared one.
         setActiveConversationId(fixedVersionId === undefined ? restored[0].id : null);
-        if (fixedVersionId === undefined) {
-          setScopeMode(restored[0].scopeIds.length ? "selected" : "all");
-          setSelectedIds(restored[0].scopeIds);
-        }
       } else {
         setConversations([]);
         setActiveConversationId(null);
@@ -186,7 +172,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   // CHG-621 CHATUI621-001: the status line reads the summary with 3 documents; a fixed version is looked up by itself.
   const readDocuments = useCallback((signal: AbortSignal) => Promise.all([
     getProjectServingStatus(apiFetch, projectId!, signal),
-    fixedVersionId !== undefined && isUuid(fixedVersionId) ? listChatDocuments(apiFetch, projectId!, { versionIds: [fixedVersionId], signal }) : Promise.resolve(null),
+    fixedVersionId !== undefined && isUuid(fixedVersionId) ? getChatDocument(apiFetch, projectId!, fixedVersionId, signal) : Promise.resolve(null),
   ]), [apiFetch, projectId, fixedVersionId]);
   useReadResource(readDocuments, JSON.stringify([projectId, currentUser?.user_id ?? null, fixedVersionId ?? null]), Boolean(authReady && projectId), {
     onStart: () => { documentsScope.current = scopeEpoch.current.capture(); },
@@ -206,21 +192,19 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     },
   });
 
-  // A selected scope restored from history names versions this page has not read yet: look them up (at most 200).
-  const unknownScopeIds = useMemo(() => scopeIds.filter((id) => !(id in knownDocuments) && isUuid(id)), [knownDocuments, scopeIds]);
+  // A document conversation restored from history names a version this page has not read yet: look it up.
+  const unknownScopeId = scopeIds.length === 1 && !(scopeIds[0] in knownDocuments) && isUuid(scopeIds[0]) ? scopeIds[0] : null;
   useEffect(() => {
-    if (!authReady || !projectId || !unknownScopeIds.length || unknownScopeIds.length > SELECTED_SCOPE_MAX) return;
+    if (!authReady || !projectId || !unknownScopeId) return;
     const controller = new AbortController();
     const scope = scopeEpoch.current.capture();
-    listChatDocuments(apiFetch, projectId, { versionIds: unknownScopeIds, signal: controller.signal })
+    getChatDocument(apiFetch, projectId, unknownScopeId, controller.signal)
       .then((page) => {
-        if (!scopeEpoch.current.isCurrent(scope)) return;
-        const found = Object.fromEntries(page.items.map((item) => [item.document_version_id, item]));
-        setKnownDocuments((current) => ({ ...current, ...Object.fromEntries(unknownScopeIds.map((id) => [id, found[id] ?? null])) }));
+        if (scopeEpoch.current.isCurrent(scope)) setKnownDocuments((current) => ({ ...current, [unknownScopeId]: page.items[0] ?? null }));
       })
-      .catch(() => undefined);  // unknown versions stay unknown: the scope is simply not ready
+      .catch(() => undefined);  // an unknown version stays unknown: the scope is simply not ready
     return () => controller.abort();
-  }, [apiFetch, authReady, projectId, unknownScopeIds]);
+  }, [apiFetch, authReady, projectId, unknownScopeId]);
 
   async function loadMoreHistory() {
     if (!params?.id || !historyCursor || historyBusy) return;
@@ -322,10 +306,6 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     setUploadError("");
     setDeleteTargetId(null);
     setActiveConversationId(conversation.id);
-    if (fixedVersionId === undefined) {
-      setScopeMode(conversation.scopeIds.length ? "selected" : "all");
-      if (conversation.scopeIds.length) setSelectedIds(conversation.scopeIds);
-    }
     setQuestion("");
   }
 
@@ -368,7 +348,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!question.trim() || !allScopeIdsEligible || scopeDirty || queryBusy || !canContinue) return;
+    if (!question.trim() || !allScopeIdsEligible || queryBusy || !canContinue) return;
     const scope = scopeEpoch.current.capture();
     const now = Date.now();
     const text = question.trim();
@@ -473,8 +453,8 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   }
 
   function downloadQuestionTemplate() {
-    const template = "\uFEFFquestion,expected_answer,expected_keywords,selected_document_ids,category,priority,conversation_key,turn\n"
-      + `"${t("projectChatTemplateQuestion")}","${t("projectChatTemplateExpectedAnswer")}","${t("projectChatTemplateKeywords")}","${scopeIds.join(";")}","${t("projectChatTemplateCategory")}","${t("projectChatTemplatePriority")}","",""\n`;
+    const template = "\uFEFFquestion,expected_answer,expected_keywords,category,priority,conversation_key,turn\n"
+      + `"${t("projectChatTemplateQuestion")}","${t("projectChatTemplateExpectedAnswer")}","${t("projectChatTemplateKeywords")}","${t("projectChatTemplateCategory")}","${t("projectChatTemplatePriority")}","",""\n`;
     saveCsvFile(template, "nomosmart-project-chat-test-template.csv");
   }
 
@@ -574,7 +554,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     </p> : null}
     <section className="project-chat-shell">
       <aside className="project-chat-sidebar">
-        <ProjectChatDocumentScope apiFetch={apiFetch} draftUsable={draftUsable} fixedVersionId={fixedVersionId} knownDocuments={knownDocuments} projectId={projectId} readyCount={readyCount} rememberDocuments={rememberDocuments} scopeDirty={scopeDirty} scopeMode={scopeMode} selectedIds={selectedIds} setScopeMode={setScopeMode} setSelectedIds={setSelectedIds} sourceLabel={documentSourceLabel} startScopedConversation={startScopedConversation} />
+        <ProjectChatDocumentScope readyCount={readyCount} scopeDocument={scopeIds.length === 1 ? knownDocuments[scopeIds[0]] : undefined} scopeIds={scopeIds} sourceLabel={documentSourceLabel} statusRead={servingStatus !== null} />
         <ProjectChatServingStatus servingExpanded={servingExpanded} servingReadinessLabel={servingReadinessLabel} servingStatus={servingStatus} setServingExpanded={setServingExpanded} />
         <div aria-hidden="true" className="project-sidebar-divider" role="separator" />
         <ProjectChatHistoryList activateConversation={activateConversation} activeConversationId={activeConversationId} currentUser={currentUser} historyBusy={historyBusy} historyCursor={historyCursor} historyError={historyError} historyStatus={historyStatus} loadMoreHistory={loadMoreHistory} orderedConversations={orderedConversations} persistedConversationCount={persistedConversationCount} setDeleteError={setDeleteError} setDeleteTargetId={setDeleteTargetId} />
@@ -583,16 +563,16 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
 
       <div className="chat-conversation-panel project-chat-main">
         <header className="chat-conversation-header">
-          <div><strong>{t("projectChatKnowledgeValidation")}</strong><small>{scopeIds.length || (!activeConversation && choosingNone) ? format("projectChatCurrentScopeSummary", { count: scopeIds.length }) : t("projectChatCurrentScopeAll")}</small></div>
+          <div><strong>{t("projectChatKnowledgeValidation")}</strong><small>{scopeIds.length ? format("projectChatCurrentScopeSummary", { count: scopeIds.length }) : t("projectChatCurrentScopeAll")}</small></div>
           <div className="chat-conversation-header-actions">
-            <button className="action-button secondary" disabled={!allScopeIdsEligible || scopeDirty || queryBusy || !canContinue} onClick={openUploadModal} type="button"><Upload size={16} /> {t("uploadTestConversations")}</button>
+            <button className="action-button secondary" disabled={!allScopeIdsEligible || queryBusy || !canContinue} onClick={openUploadModal} type="button"><Upload size={16} /> {t("uploadTestConversations")}</button>
             <button className="action-button secondary" disabled={!entries.length || !access.canExport} onClick={() => void downloadConversation()} type="button"><Download size={16} /> {t("downloadConversation")}</button>
             <button className="action-button secondary" disabled={!draftUsable || historyStatus !== "ready"} onClick={startScopedConversation} type="button"><MessageSquarePlus size={16} /> {t("chatNewOwnConversation")}</button>
           </div>
         </header>
         <div className="chat-thread" aria-live="polite" ref={chatThreadRef}>
           {historyStatus === "ready" && historyError ? <FeedbackField>{localize(historyError)}</FeedbackField> : null}
-          {(activeConversation?.persisted || activeConversation?.validationRunId) && !canContinue ? <FeedbackMessage tone="info">{t(otherConversation ? "chatOtherConversationReadOnly" : "chatConversationWriteDenied")}</FeedbackMessage> : null}
+          {(activeConversation?.persisted || activeConversation?.validationRunId) && !canContinue ? <FeedbackMessage tone="info">{t(otherConversation ? "chatOtherConversationReadOnly" : oldSelection ? "projectChatOldScopeReadOnly" : "chatConversationWriteDenied")}</FeedbackMessage> : null}
           {!entries.length ? <div className="chat-empty-state"><Bot size={24} /><strong>{t("projectChatEmptyTitle")}</strong><span>{t("projectChatEmptyHelp")}</span></div> : null}
           {entries.map((entry) => <ProjectChatEntryPair access={access} authorName={authorName} entry={entry} judgments={judgments} key={entry.id} persistFeedback={persistFeedback} setRevisionEntryId={setRevisionEntryId} setRevisionText={setRevisionText} />)}
         </div>
@@ -601,7 +581,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
           if (activeConversation && !activeConversation.entries.length && !activeConversation.persisted) setConversations((current) => current.map((conversation) => conversation.id === activeConversation.id ? { ...conversation, mode } : conversation));
         }} />
         {params?.id ? <ChatRetrievalSettings apiFetch={apiFetch} projectId={params.id} value={retrievalOverride} onChange={setRetrievalOverride} disabled={queryBusy} t={t} format={format} /> : null}
-        <form aria-busy={queryBusy} className="chat-composer" onSubmit={submit}><label htmlFor="project-chat-question">{t("askQuestion")}</label><div><textarea disabled={!canContinue || queryBusy} id="project-chat-question" onChange={(event) => setQuestion(event.target.value)} onKeyDown={submitOnEnter} placeholder={t("projectChatQuestionPlaceholder")} rows={2} value={question} /><button aria-label={queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")} className="action-button" disabled={!canContinue || !question.trim() || !allScopeIdsEligible || scopeDirty || queryBusy || retrievalValues.invalid} type="submit"><Send size={16} /> {queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")}</button></div>{scopeDirty ? <FeedbackMessage tone="warning">{t("projectChatScopeChangedWarning")}</FeedbackMessage> : null}</form>
+        <form aria-busy={queryBusy} className="chat-composer" onSubmit={submit}><label htmlFor="project-chat-question">{t("askQuestion")}</label><div><textarea disabled={!canContinue || queryBusy} id="project-chat-question" onChange={(event) => setQuestion(event.target.value)} onKeyDown={submitOnEnter} placeholder={t("projectChatQuestionPlaceholder")} rows={2} value={question} /><button aria-label={queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")} className="action-button" disabled={!canContinue || !question.trim() || !allScopeIdsEligible || queryBusy || retrievalValues.invalid} type="submit"><Send size={16} /> {queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")}</button></div></form>
       </div>
     </section>
     {uploadOpen ? <ProjectChatBatchUploadDialog activeValidationRun={activeValidationRun} batchCompletedCount={batchCompletedCount} canRetryFailedValidation={canRetryFailedValidation} confirmBatchUpload={confirmBatchUpload} downloadQuestionTemplate={downloadQuestionTemplate} dropUploadFile={dropUploadFile} retrievalInvalid={retrievalValues.invalid} retryFailedValidationItems={retryFailedValidationItems} scopeIds={scopeIds} selectUploadFile={selectUploadFile} setUploadDragging={setUploadDragging} setUploadOpen={setUploadOpen} uploadDragging={uploadDragging} uploadError={uploadError} uploadFileName={uploadFileName} uploadQuestions={uploadQuestions} validationFinished={validationFinished} /> : null}

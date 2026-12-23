@@ -308,68 +308,21 @@ CHAT_DOCUMENT_SEARCH_MAX = 50  # CHG-621 D621-06
 @router.get("/projects/{project_id}/chat/documents", response_model=ChatDocumentPage)
 def list_chat_documents(
     project_id: UUID,
-    request: Request,
-    q: str | None = Query(default=None, max_length=200),
-    version_id: list[UUID] = Query(default=[]),
-    cursor: str | None = Query(default=None, max_length=1024),
-    limit: int = Query(default=50, ge=1, le=200),
+    version_id: UUID = Query(...),
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> ChatDocumentPage:
-    """CHG-621 CHATDOC621-001: the live documents the project chat can name, newest publication first.
-
-    Browsing pages by cursor; `q` finds documents whose name contains it (document name index of CHG-613 plus the
-    documents still queued for it, checked against PostgreSQL) and returns at most 50 without paging; `version_id`
-    returns the named versions that are live documents (selected documents and a fixed version).
-    """
+    """CHG-624 LVLDOC624-001: the live document a document-level chat asks, or no item when the version is not live."""
     project = _get_scoped_project(session, project_id, context)
-    rows_query = (_active_retrieval_manifest_query(project.id).with_only_columns(
-        ActiveVersionManifest.id, ActiveVersionManifest.created_at, ActiveVersionManifest.document_id, Document.title,
-        ActiveVersionManifest.document_version_id, DocumentVersion.version_label, Document.source_type,
-        _manifest_chunk_count().label("chunk_count"), ActiveVersionManifest.index_ready, maintain_column_froms=True)
+    rows = session.execute(_active_retrieval_manifest_query(project.id).with_only_columns(
+        ActiveVersionManifest.document_id, Document.title, ActiveVersionManifest.document_version_id, DocumentVersion.version_label,
+        Document.source_type, _manifest_chunk_count().label("chunk_count"), ActiveVersionManifest.index_ready, maintain_column_froms=True)
         .outerjoin(EmbeddingBuild, EmbeddingBuild.id == ActiveVersionManifest.embedding_build_id)
-        .order_by(ActiveVersionManifest.created_at.desc(), ActiveVersionManifest.id.desc()))
-
-    def item(row) -> ChatDocumentItem:
-        return ChatDocumentItem(document_id=row.document_id, document_version_id=row.document_version_id, title=row.title,
-                                version_label=row.version_label, source_type=row.source_type, chunk_count=int(row.chunk_count or 0),
-                                index_ready=bool(row.index_ready))
-
-    if version_id:
-        check_selected_scope_size(version_id)
-        rows = session.execute(rows_query.where(ActiveVersionManifest.document_version_id.in_(set(version_id))))
-        return ChatDocumentPage(items=[item(row) for row in rows])
-    if q is not None:
-        text_query = q.strip()
-        if len(text_query) < 2:
-            raise AppError("chat_document_query_too_short", "Document name search needs at least 2 characters", status_code=422)
-        from app.domain import document_titles
-        size = min(limit, CHAT_DOCUMENT_SEARCH_MAX)
-        indexed, total = document_titles.names_containing(get_settings(), project.id, text_query, size + 1)
-        queued = document_titles.queued_names_containing(session, project.id, text_query, size + 1)
-        order = {document_id: position for position, document_id in enumerate(dict.fromkeys([*indexed, *queued]))}
-        rows = [row for row in session.execute(rows_query.where(ActiveVersionManifest.document_id.in_(list(order))))
-                if text_query.casefold() in row.title.casefold()]  # the index may still hold an older name
-        rows.sort(key=lambda row: order[row.document_id])
-        return ChatDocumentPage(items=[item(row) for row in rows[:size]],
-                                truncated=len(rows) > size or total > len(indexed) or len(queued) > size)
-    if cursor is not None:
-        payload = decode_cursor(request.app.state.settings, namespace="chat-documents", value=cursor)
-        try:
-            if payload.get("project") != str(project.id):
-                raise ValueError("cursor_project_mismatch")
-            after = (datetime.fromisoformat(str(payload["created_at"])), UUID(str(payload["id"])))
-        except (KeyError, TypeError, ValueError) as exc:
-            raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-        rows_query = rows_query.where(tuple_(ActiveVersionManifest.created_at, ActiveVersionManifest.id) < tuple_(*after))
-    rows = list(session.execute(rows_query.limit(limit + 1)))
-    next_cursor = None
-    if len(rows) > limit:
-        rows = rows[:limit]
-        last = rows[-1]
-        next_cursor = encode_cursor(request.app.state.settings, namespace="chat-documents",
-                                    payload={"project": str(project.id), "created_at": last.created_at.isoformat(), "id": str(last.id)})
-    return ChatDocumentPage(items=[item(row) for row in rows], next_cursor=next_cursor)
+        .where(ActiveVersionManifest.document_version_id == version_id))
+    return ChatDocumentPage(items=[
+        ChatDocumentItem(document_id=row.document_id, document_version_id=row.document_version_id, title=row.title,
+                         version_label=row.version_label, source_type=row.source_type, chunk_count=int(row.chunk_count or 0),
+                         index_ready=bool(row.index_ready)) for row in rows])
 
 
 def _serving_base(project_id: UUID):
@@ -799,10 +752,7 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
     project = _get_scoped_project(session, project_id, context)
     # Needs the chat_test operation of the member's role template.
     require_project_operation(session, project.id, context.user_id, set(context.visible_project_ids), "chat_test", code="project_chat_test_required")  # CHG-514
-    # CHG-621 SCOPELIMIT621-001: the run's scope and every CSV row's documents name at most 200 versions.
-    check_selected_scope_size(payload.selected_document_version_ids)
-    for question in payload.questions:
-        check_selected_scope_size(question.selected_document_ids)
+    check_selected_scope_size(payload.selected_document_version_ids)  # CHG-624 LVLSCOPE624-001
     if payload.scope_mode == "document_staging":
         selected_ids = _resolve_document_staging_scope(session, project.id, payload.selected_document_version_ids)
         if len(selected_ids) != 1:
@@ -864,11 +814,11 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
         zip(payload.questions, input_item_ids, strict=True),
         start=1,
     ):
-        # A whole-project run checks a row's own documents against every ready live version (selected_ids); a row
-        # without documents stores none and asks the whole project (CHG-621 VALSCOPE621-001).
+        # CHG-624 LVLVAL624-001: every row uses the run's own scope; a whole-project run stores none, so a row naming a
+        # document is refused.
         row_scope = set(item.selected_document_ids or stored_ids)
-        if not row_scope.issubset(selected_ids):
-            raise AppError("validation_scope_denied", "CSV row selected documents must be within the fixed conversation scope", status_code=403)
+        if not row_scope.issubset(stored_ids):
+            raise AppError("validation_scope_denied", "A CSV row cannot name documents outside the scope of its run", status_code=403)
         input_payload = {
             "question": item.question,
             "expected_answer": item.expected_answer,
@@ -1687,8 +1637,8 @@ def _conversation_summaries(session: Session, project_id: UUID, records: list[Ch
             if latest.scope_mode == "document_staging"
             else active_ids
         )
-        # CHG-621 SCOPEALL621-002: a whole-project conversation continues while the project has a ready document; a selected
-        # one stored before the 200-document limit (SCOPELIMIT621-001) can no longer be asked, so it is read-only.
+        # CHG-621 SCOPEALL621-002: a whole-project conversation continues while the project has a ready document; an older
+        # one that lists several documents can no longer be asked, so it is read-only (CHG-624 LVLSCOPE624-002).
         scope_available = project_ready if document_scope == "all" else (
             bool(selected_ids) and len(selected_ids) <= SELECTED_SCOPE_MAX and set(selected_ids).issubset(continuable_ids))
         responses.append(
