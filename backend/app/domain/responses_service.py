@@ -56,8 +56,8 @@ _BEHAVIOR_FIELDS = (
     "temperature", "top_p", "presence_penalty", "frequency_penalty", "top_logprobs",
     "max_output_tokens", "max_tool_calls", "reasoning", "text",
 )
-_COMMON_FIELDS = {"model", "input", "stream", "metadata", "store", "instructions", "previous_response_id", "nomosmart:scope", "nomosmart:top_k", "nomosmart:top_p"}
-_CHANNEL_FIELDS = {"public": {"nomosmart:end_user"}, "internal": {"nomosmart:conversation"}}
+_COMMON_FIELDS = {"model", "input", "stream", "metadata", "store", "instructions", "previous_response_id", "nomosmart:top_k", "nomosmart:top_p"}
+_CHANNEL_FIELDS = {"public": {"nomosmart:end_user"}, "internal": {"nomosmart:conversation", "nomosmart:scope"}}
 
 
 @dataclass(frozen=True)
@@ -73,7 +73,6 @@ class CreateRequest:
     top_p: float | None = None  # CHG-486 TOPKP486-003; None = system default
     metadata: dict[str, str] = field(default_factory=dict)
     end_user: PublicApiEndUser | None = None
-    document_ids: list[UUID] | None = None
     scope_mode: Literal["published", "document_staging"] = "published"
     document_version_ids: list[UUID] | None = None
     conversation_id: UUID | None = None
@@ -91,9 +90,12 @@ def invalid(code: str, message: str, param: str | None = None, *, status_code: i
 def parse_create_request(body: Any, *, channel: Channel) -> CreateRequest:
     if not isinstance(body, dict):
         raise invalid("invalid_request_body", "Request body must be a JSON object")
+    if channel == "public" and body.get("nomosmart:scope") is not None:
+        # CHG-623 PUBSCOPE623-001: refused, not ignored, so a caller never believes a narrower scope was used.
+        raise invalid("unsupported_parameter", "The public API always searches the whole project; remove 'nomosmart:scope'", "nomosmart:scope")
     allowed = _COMMON_FIELDS | _CHANNEL_FIELDS[channel] | set(_NEUTRAL_FIELDS) | set(_BEHAVIOR_FIELDS)
-    for name in body:
-        if name not in allowed:
+    for name, value in body.items():
+        if name not in allowed and not (name == "nomosmart:scope" and value is None):
             raise invalid("unsupported_parameter", f"Parameter '{name}' is not supported", name)
     for name, accepts in _NEUTRAL_FIELDS.items():
         if name in body and not accepts(body[name]):
@@ -126,10 +128,6 @@ def parse_create_request(body: Any, *, channel: Channel) -> CreateRequest:
     top_p = _parse_top_p(body.get("nomosmart:top_p"))
     request = dict(channel=channel, model=model, project_id=project_id, question=question, stream=bool(stream), top_k=top_k, top_p=top_p, metadata=metadata,
                    previous_response_id=previous_response_id if previous_id else None, previous_id=previous_id, truncation=body.get("truncation"))
-    scope = body.get("nomosmart:scope")
-    if scope is not None and not isinstance(scope, dict):
-        raise invalid("invalid_type", "nomosmart:scope must be an object", "nomosmart:scope")
-
     if channel == "public":
         if body.get("nomosmart:end_user") is None:
             raise invalid("missing_required_parameter", "nomosmart:end_user is required", "nomosmart:end_user")
@@ -137,14 +135,11 @@ def parse_create_request(body: Any, *, channel: Channel) -> CreateRequest:
             end_user = PublicApiEndUser.model_validate(body["nomosmart:end_user"])
         except ValidationError as exc:
             raise invalid("invalid_end_user", "nomosmart:end_user is invalid", _validation_param("nomosmart:end_user", exc)) from exc
-        document_ids = None
-        if scope is not None:
-            for key in scope:
-                if key != "document_ids":
-                    raise invalid("unsupported_parameter", f"Scope field '{key}' is not supported", f"nomosmart:scope.{key}")
-            document_ids = _uuid_list(scope.get("document_ids"), "nomosmart:scope.document_ids")
-        return CreateRequest(**request, end_user=end_user, document_ids=document_ids)
+        return CreateRequest(**request, end_user=end_user)
 
+    scope = body.get("nomosmart:scope")
+    if scope is not None and not isinstance(scope, dict):
+        raise invalid("invalid_type", "nomosmart:scope must be an object", "nomosmart:scope")
     scope = scope or {}
     for key in scope:
         if key not in {"mode", "document_version_ids"}:
@@ -236,6 +231,18 @@ def citation_annotations(answer: str, citations: list[Any], *, project_id: UUID,
     return annotations
 
 
+def referenced_documents(annotations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """CHG-623 PUBREF623-001: the documents the answer cites, each version once, in the order first cited."""
+
+    documents: dict[str, dict[str, Any]] = {}
+    for annotation in annotations:
+        detail = annotation["nomosmart:citation"]
+        version_id = str(detail["document_version_id"])
+        documents.setdefault(version_id, {"document_id": str(detail["document_id"]), "document_version_id": version_id,
+                                          "title": annotation["title"]})
+    return list(documents.values())
+
+
 def build_response(
     *,
     response_uuid: UUID,
@@ -292,18 +299,20 @@ def answer_extensions(
     *,
     request_id: str | None,
     answer_status: str,
-    selected_document_version_ids: list[UUID] | set[UUID],
     system_prompt_source: str | None,
     system_prompt_version_id: UUID | None,
     system_prompt_content_hash: str | None,
     llm_model_id: UUID | None,
     latency_ms: int | None,
+    selected_document_version_ids: list[UUID] | set[UUID] | None = None,
     extra: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "nomosmart:request_id": request_id,
         "nomosmart:answer_status": answer_status,
-        "nomosmart:selected_document_version_ids": [str(item) for item in sorted(selected_document_version_ids, key=str)],
+        # The public API names the cited documents instead (CHG-623).
+        **({} if selected_document_version_ids is None else
+           {"nomosmart:selected_document_version_ids": [str(item) for item in sorted(selected_document_version_ids, key=str)]}),
         "nomosmart:system_prompt": {
             "source": system_prompt_source,
             "version_id": str(system_prompt_version_id) if system_prompt_version_id else None,

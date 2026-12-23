@@ -15,22 +15,20 @@ from sqlalchemy.orm import Session
 
 from app.api.blocking import run_blocking
 from app.api.routes.serving import (
-    _active_retrieval_manifest_query,
     _generate_citation_bound_answer,
     _search_published_chunks,
     _select_chat_model,
 )
+from app.domain.project_retrieval import _live_version_ids
 from app.domain.retrieval_tuning import resolve_retrieval_tuning
 from app.api.schemas import (
     ProjectChatCitation,
     PublicApiChatPayload,
-    PublicApiChatScope,
     PublicApiFeedbackPayload,
     PublicApiFeedbackResponse,
 )
 from app.core.errors import AppError
 from app.db.models import (
-    ActiveVersionManifest,
     AIModel,
     ChatFeedbackEvent,
     IdempotencyKey,
@@ -55,6 +53,7 @@ from app.domain.responses_service import (
     format_response_id,
     parse_create_request,
     parse_response_id,
+    referenced_documents,
 )
 from app.domain.public_api_controls import IdempotencyReplay, begin_idempotent_operation, complete_idempotent_operation, encrypt_payload, end_user_identity_hash, enforce_rate_limit, fail_idempotent_operation, keyed_fingerprint, release_idempotent_operation
 from app.domain.system_prompts import resolve_system_prompt
@@ -117,7 +116,6 @@ def create_public_response(
     payload = PublicApiChatPayload(
         question=parsed.question,
         end_user=parsed.end_user,
-        scope=PublicApiChatScope(document_ids=parsed.document_ids) if parsed.document_ids is not None else None,
         top_k=parsed.top_k,
         top_p=parsed.top_p,
     )
@@ -149,10 +147,10 @@ def create_public_response(
 
     project_id = parsed.project_id
     try:
-        prepared = _prepare_public_chat(session, request, client, project_id, payload, response_mode="sse", parsed=parsed)
+        citations, chat_model = _prepare_public_chat(session, request, client, project_id, payload, response_mode="sse", parsed=parsed)
         turn: ConversationContext = request.state.public_turn
-        system_prompt = resolve_system_prompt(session, model=prepared[4], model_type="Chat", project_id=project_id) if prepared[4] is not None else None
-        provider_stream = stream_rag_answer(question=payload.question, citations=prepared[3], model=prepared[4], settings=settings, system_prompt=system_prompt, history=turn.history)
+        system_prompt = resolve_system_prompt(session, model=chat_model, model_type="Chat", project_id=project_id) if chat_model is not None else None
+        provider_stream = stream_rag_answer(question=payload.question, citations=citations, model=chat_model, settings=settings, system_prompt=system_prompt, history=turn.history)
         log = _create_public_log(
             session,
             request,
@@ -162,10 +160,8 @@ def create_public_response(
             response_mode="sse",
             lifecycle_status="streaming",
             operation=operation,
-            manifests=prepared[0],
-            selected_version_ids=prepared[2],
-            citations=prepared[3],
-            chat_model=prepared[4],
+            citations=citations,
+            chat_model=chat_model,
             turn=turn,
         )
         log.prompt_version = provider_stream.prompt_version
@@ -180,29 +176,27 @@ def create_public_response(
         session.commit()
         raise
 
-    selected_docs = sorted({manifest.document_id for manifest in prepared[0] if manifest.document_version_id in prepared[2]}, key=str)
-    answer_status = "answered" if prepared[3] else "no_answer"
+    answer_status = "answered" if citations else "no_answer"
     created_at = log.started_at
     request_id = log.request_id
     started = perf_counter()
 
-    def extensions(token_latency: int | None) -> dict:
+    def extensions(token_latency: int | None, annotations: list[dict] | None = None) -> dict:
         return answer_extensions(
             request_id=request_id,
             answer_status=answer_status,
-            selected_document_version_ids=prepared[2],
             system_prompt_source=provider_stream.system_prompt_source,
             system_prompt_version_id=provider_stream.system_prompt_version_id,
             system_prompt_content_hash=provider_stream.system_prompt_content_hash,
-            llm_model_id=prepared[4].id if prepared[4] else None,
+            llm_model_id=chat_model.id if chat_model else None,
             latency_ms=token_latency,
-            extra={"nomosmart:selected_document_ids": [str(item) for item in selected_docs], "nomosmart:context": turn.extension()},
+            extra={"nomosmart:referenced_documents": referenced_documents(annotations or []), "nomosmart:context": turn.extension()},
         )
 
     async def events():
         answer_parts: list[str] = []
         display_parts: list[str] = []
-        stream_compactor = CitationStreamCompactor(len(prepared[3]))
+        stream_compactor = CitationStreamCompactor(len(citations))
         token_usage: dict | None = None
         events_out = ResponseEventStream(log.id)
         try:
@@ -211,7 +205,7 @@ def create_public_response(
                 yield event
             async for chunk in provider_stream.chunks:
                 if await request.is_disconnected():
-                    await _persist_stream_terminal(log.id, operation.id, client.id, settings, answer_parts, prepared[3], token_usage, "cancelled", started)
+                    await _persist_stream_terminal(log.id, operation.id, client.id, settings, answer_parts, citations, token_usage, "cancelled", started)
                     log_stream_finished(request, project_id=project_id, result="cancelled", error_code="public_stream_cancelled", started=started)
                     return
                 if chunk.text:
@@ -227,8 +221,8 @@ def create_public_response(
                 display_parts.append(trailing_text)
                 yield events_out.delta(trailing_text)
             raw_answer = "".join(answer_parts)
-            validate_citation_markers(raw_answer, len(prepared[3]))
-            compact = compact_citation_view(raw_answer, prepared[3])
+            validate_citation_markers(raw_answer, len(citations))
+            compact = compact_citation_view(raw_answer, citations)
             if compact.answer != "".join(display_parts):
                 raise AppError(
                     "provider_response_contract_invalid",
@@ -237,6 +231,7 @@ def create_public_response(
                 )
             latency_ms = max(0, int((perf_counter() - started) * 1000))
             completed_at = datetime.now(UTC)
+            annotations = citation_annotations(compact.answer or "", compact.citations, project_id=project_id, frontend_origin=settings.frontend_app_origin, channel="public")
             resource = build_response(
                 response_uuid=log.id,
                 request=parsed,
@@ -244,9 +239,9 @@ def create_public_response(
                 completed_at=completed_at,
                 status="completed",
                 answer=compact.answer or "",
-                annotations=citation_annotations(compact.answer or "", compact.citations, project_id=project_id, frontend_origin=settings.frontend_app_origin, channel="public"),
+                annotations=annotations,
                 token_usage=token_usage,
-                extensions=extensions(latency_ms),
+                extensions=extensions(latency_ms, annotations),
             )
             await _persist_stream_success(log.id, operation.id, client.id, settings, resource, answer_status=answer_status, token_usage=token_usage, latency_ms=latency_ms, raw_answer=raw_answer)
             for event in events_out.finish(resource):
@@ -255,11 +250,11 @@ def create_public_response(
         except (asyncio.CancelledError, GeneratorExit):
             # GeneratorExit: the client left while the stream waited to send an event; the generator is then closed
             # at its `yield` instead of being cancelled. Either way the request is recorded as cancelled (CHG-476).
-            await _persist_stream_terminal(log.id, operation.id, client.id, settings, answer_parts, prepared[3], token_usage, "cancelled", started)
+            await _persist_stream_terminal(log.id, operation.id, client.id, settings, answer_parts, citations, token_usage, "cancelled", started)
             log_stream_finished(request, project_id=project_id, result="cancelled", error_code="public_stream_cancelled", started=started)
             raise
         except AppError as exc:
-            await _persist_stream_terminal(log.id, operation.id, client.id, settings, answer_parts, prepared[3], token_usage, "failed", started, exc)
+            await _persist_stream_terminal(log.id, operation.id, client.id, settings, answer_parts, citations, token_usage, "failed", started, exc)
             log_stream_finished(request, project_id=project_id, result="failed", error_code=exc.code, started=started)
             failed = build_response(response_uuid=log.id, request=parsed, created_at=created_at, completed_at=datetime.now(UTC), status="failed", answer=None, annotations=None, token_usage=token_usage, extensions=extensions(None), error=exc)
             for event in events_out.fail(failed, exc, request_id):
@@ -342,7 +337,7 @@ def _run_public_chat(
     operation: IdempotencyKey,
 ) -> dict:
     project_id = parsed.project_id
-    manifests, _manifest_ids, selected_version_ids, citations, chat_model = _prepare_public_chat(session, request, client, project_id, payload, response_mode="json", parsed=parsed)
+    citations, chat_model = _prepare_public_chat(session, request, client, project_id, payload, response_mode="json", parsed=parsed)
     turn: ConversationContext = request.state.public_turn
     started = perf_counter()
     provider_result = None
@@ -368,7 +363,6 @@ def _run_public_chat(
             )
         raise
     latency_ms = max(0, int((perf_counter() - started) * 1000))
-    selected_docs = sorted({manifest.document_id for manifest in manifests if manifest.document_version_id in selected_version_ids}, key=str)
     answer_status = "answered" if citations else "no_answer"
     log = _create_public_log(
         session,
@@ -379,8 +373,6 @@ def _run_public_chat(
         response_mode="json",
         lifecycle_status=answer_status,
         operation=operation,
-        manifests=manifests,
-        selected_version_ids=selected_version_ids,
         citations=citations,
         chat_model=chat_model,
         turn=turn,
@@ -414,6 +406,7 @@ def _run_public_chat(
             correlation_id=log.request_id,
         )
     compact = compact_citation_view(provider_result.answer, citations)
+    annotations = citation_annotations(compact.answer or "", compact.citations, project_id=project_id, frontend_origin=settings.frontend_app_origin, channel="public")
     resource = build_response(
         response_uuid=log.id,
         request=parsed,
@@ -421,18 +414,17 @@ def _run_public_chat(
         completed_at=log.completed_at,
         status="completed",
         answer=compact.answer or "",
-        annotations=citation_annotations(compact.answer or "", compact.citations, project_id=project_id, frontend_origin=settings.frontend_app_origin, channel="public"),
+        annotations=annotations,
         token_usage=provider_result.token_usage,
         extensions=answer_extensions(
             request_id=log.request_id,
             answer_status=answer_status,
-            selected_document_version_ids=selected_version_ids,
             system_prompt_source=provider_result.system_prompt_source,
             system_prompt_version_id=provider_result.system_prompt_version_id,
             system_prompt_content_hash=provider_result.system_prompt_content_hash,
             llm_model_id=chat_model.id if chat_model else None,
             latency_ms=latency_ms,
-            extra={"nomosmart:selected_document_ids": [str(item) for item in selected_docs], "nomosmart:context": turn.extension()},
+            extra={"nomosmart:referenced_documents": referenced_documents(annotations), "nomosmart:context": turn.extension()},
         ),
     )
     resource = json.loads(json.dumps(resource, default=str))
@@ -496,7 +488,7 @@ async def _replay_events(request: Request, resource: dict, project_id: UUID):
 
 
 def _prepare_public_chat(session: Session, request: Request, client: IntegrationClient, project_id: UUID, payload: PublicApiChatPayload, *, response_mode: str,
-                         parsed: CreateRequest | None = None):
+                         parsed: CreateRequest | None = None) -> tuple[list[ProjectChatCitation], AIModel | None]:
     settings = request.app.state.settings
     limit = int((client.rate_limit_config or {}).get("requests_per_minute") or 60)
     enforce_rate_limit(settings, dimension=f"client:{client.id}", limit=limit)
@@ -505,17 +497,16 @@ def _prepare_public_chat(session: Session, request: Request, client: Integration
     project = session.get(Project, project_id)
     if project is None or project.status != "active":
         raise AppError("project_not_found", "Project was not found", status_code=404)
-    selected_document_ids = payload.scope.document_ids if payload.scope else None
     # MTURN435-003: who may continue is decided before scope readiness, so an unusable id is always 404.
     turn, turns = _public_history(session, request, client, project, payload, parsed)
-    manifests, manifest_ids, selected_version_ids = _resolve_public_scope(session, project.id, selected_document_ids)
+    version_ids = _whole_project_scope(session, project.id)
     _public_rewrite(session, request, client, project, payload, parsed, turn, turns)
     # Per-question K and P, else the system defaults.
     tuning = resolve_retrieval_tuning(session, project.id, top_k=payload.top_k, top_p=payload.top_p)  # CHG-486 TOPKP486-003
-    citations = _search_published_chunks(session, project.id, selected_version_ids, turn.search_question, tuning, source_channel="public_api")
+    citations = _search_published_chunks(session, project.id, version_ids, turn.search_question, tuning, source_channel="public_api")
     chat_model = _select_chat_model(session, project) if citations else None
     request.state.public_turn = turn
-    return manifests, manifest_ids, selected_version_ids, citations, chat_model
+    return citations, chat_model
 
 
 def _public_history(session: Session, request: Request, client: IntegrationClient, project: Project, payload: PublicApiChatPayload,
@@ -558,8 +549,6 @@ def _create_public_log(
     response_mode: str,
     lifecycle_status: str,
     operation: IdempotencyKey,
-    manifests: list[ActiveVersionManifest],
-    selected_version_ids: set[UUID],
     citations: list[ProjectChatCitation],
     chat_model,
     turn: ConversationContext | None = None,
@@ -567,7 +556,6 @@ def _create_public_log(
     settings = request.app.state.settings
     now = datetime.now(UTC)
     response_id = uuid4()
-    selected_docs = sorted({manifest.document_id for manifest in manifests if manifest.document_version_id in selected_version_ids}, key=str)
     log = PublicApiRequestLog(
         id=response_id,
         integration_client_id=client.id,
@@ -590,8 +578,8 @@ def _create_public_log(
         answer=None,
         citations=[],
         citations_encrypted=encrypt_payload(settings, response_id, "citations", [citation_persistence_payload(citation) for citation in citations]),
-        selected_document_ids=[str(item) for item in selected_docs],
-        selected_document_version_ids=[str(item) for item in sorted(selected_version_ids, key=str)],
+        selected_document_ids=[],  # CHG-623 PUBREC623-001: [] = the whole project
+        selected_document_version_ids=[],
         retrieval_strategy="hybrid",
         retrieval_status="answered" if citations else "no_answer",
         llm_model_id=chat_model.id if chat_model else None,
@@ -725,17 +713,12 @@ def _write_stream_terminal(
         session.commit()
 
 
-def _resolve_public_scope(session: Session, project_id: UUID, document_ids: list[UUID] | None) -> tuple[list[ActiveVersionManifest], set[UUID], set[UUID]]:
-    statement = _active_retrieval_manifest_query(project_id).where(ActiveVersionManifest.index_ready.is_(True))
-    if document_ids:
-        statement = statement.where(ActiveVersionManifest.document_id.in_(set(document_ids)))
-    manifests = list(session.scalars(statement))
-    if not manifests:
+def _whole_project_scope(session: Session, project_id: UUID) -> set[UUID]:
+    """CHG-623 PUBSCOPE623-001: every public question searches all ready live documents of the project."""
+    version_ids = set(session.scalars(_live_version_ids(project_id)))
+    if not version_ids:
         raise AppError("active_manifest_required", "Project has no ready active manifest for retrieval", status_code=409)
-    if document_ids and {manifest.document_id for manifest in manifests} != set(document_ids):
-        raise AppError("retrieval_scope_denied", "Retrieval scope must be active published documents in this project", status_code=403)
-    manifest_ids = {manifest.document_version_id for manifest in manifests}
-    return manifests, manifest_ids, manifest_ids
+    return version_ids
 
 
 def _ensure_project_scope(session: Session, client_id: UUID, project_id: UUID) -> None:
@@ -766,7 +749,7 @@ def _record_public_error(session: Session, request: Request, client: Integration
                 end_user_identity_hash=end_user_identity_hash(settings, payload.end_user.employee_id),
                 end_user_metadata_encrypted=encrypt_payload(settings, response_id, "end-user", payload.end_user.model_dump(mode="json")),
                 question_encrypted=encrypt_payload(settings, response_id, "question", payload.question),
-                selected_document_ids=[str(item) for item in (payload.scope.document_ids if payload.scope and payload.scope.document_ids else [])],
+                selected_document_ids=[],
                 selected_document_version_ids=[],
                 retrieval_strategy="hybrid",
                 retrieval_status="error",
