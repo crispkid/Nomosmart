@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.5",
-  "required_version": "093",
+  "required_version": "094",
   "targets": {
     "SQL": {
-      "file": "V093__autovacuum_large_tables.sql",
-      "checksum": -1164497295,
-      "sha256": "477e8afa13d80c30878754089aff2b76d115d52e957f6c273f661289af288663"
+      "file": "V094__clear_public_api_document_lists.sql",
+      "checksum": 62678933,
+      "sha256": "ab5b2935e7ef66fbd1ebc9ced97042413605d552787a0db10f93b3229d46ce6a"
     }
   }
 }

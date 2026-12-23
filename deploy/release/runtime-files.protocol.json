@@ -125,6 +125,7 @@
     "deploy/helm/nomosmart/files/sql/V091__residue_check_indexes.sql",
     "deploy/helm/nomosmart/files/sql/V092__document_title_sync.sql",
     "deploy/helm/nomosmart/files/sql/V093__autovacuum_large_tables.sql",
+    "deploy/helm/nomosmart/files/sql/V094__clear_public_api_document_lists.sql",
     "deploy/helm/nomosmart/templates/NOTES.txt",
     "deploy/helm/nomosmart/templates/_auth-keyring.tpl",
     "deploy/helm/nomosmart/templates/_bootstrap-init.tpl",
@@ -337,6 +338,7 @@
     "sql/migrations/V090__evidence_mentions.sql",
     "sql/migrations/V091__residue_check_indexes.sql",
     "sql/migrations/V092__document_title_sync.sql",
-    "sql/migrations/V093__autovacuum_large_tables.sql"
+    "sql/migrations/V093__autovacuum_large_tables.sql",
+    "sql/migrations/V094__clear_public_api_document_lists.sql"
   ]
 }
