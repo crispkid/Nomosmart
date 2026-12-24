@@ -69,6 +69,7 @@ missing after the rollback; publish them again.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.6 | 094 | `62678933` | V094 |
 | 0.6.5 | 093 | `-1164497295` | V077–V093 |
 | 0.6.4 | 076 | `1639485671` | V076 |
 | 0.6.3 | 075 | `-676671939` | none |
@@ -92,6 +93,47 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.6.6 (from 0.6.5)
+
+- **Integration API: change calling applications first.** `POST /api/public/v1/responses` always searches the whole
+  project. Remove `nomosmart:scope` from requests; a non-null value answers `400 unsupported_parameter`. Read
+  `nomosmart:referenced_documents` instead of `nomosmart:selected_document_ids` and
+  `nomosmart:selected_document_version_ids`, which are removed. 0.6.5 already accepts requests without
+  `nomosmart:scope`, so callers can stop sending it before the upgrade. To keep content apart, put it in different
+  projects and grant each API key only its own.
+- **One migration, V094.** Set `MIGRATION_REQUIRED_VERSION` to `094` and `MIGRATION_REQUIRED_CHECKSUM` to `62678933`
+  (the Compose template and Helm values in the package already carry them).
+  - V094 empties `selected_document_ids` and `selected_document_version_ids` of existing Integration API question
+    records (`public_api_request_logs`). Records on legal hold keep their lists. Questions, answers, citations and every
+    other field stay as they are, and questions asked in NomoSmart itself are not touched. Reports that read these two
+    columns directly from the database find empty lists afterwards.
+  - The lists cannot be rebuilt. Only the PostgreSQL backup taken before the upgrade still holds them.
+  - Writes to `public_api_request_logs` wait until the migration ends. Its time and the WAL it writes grow with the
+    size of the lists. To see the size beforehand:
+    `SELECT count(*), sum(jsonb_array_length(selected_document_ids)) FROM public_api_request_logs WHERE jsonb_typeof(selected_document_ids) = 'array'`.
+    For a very large database on Helm, raise `migration.activeDeadlineSeconds` (default 900).
+  - The audit log entry `migration.chg625.public_api_document_lists` records how many records were cleared and kept.
+- **Before upgrading, take a PostgreSQL backup and an OpenSearch snapshot** with Frontend, Backend, Worker and Beat
+  stopped, so that both hold the same moment. The snapshot steps are the same as in the
+  [0.6.5 notes](#upgrading-to-065-from-064).
+- **Helm deployments created by the protocol installer** upgrade in two steps so that V094 runs; see step 4 of
+  [General steps](#general-steps).
+- **Settings.** There are no new or removed settings, and no search index is rebuilt.
+- **Behavior after the upgrade.**
+  - Project chat no longer offers a document selection. Conversations that list two or more documents, including those
+    earlier versions started with all documents selected, can be read and exported but not continued.
+  - Batch validation files for a project chat leave the `selected_document_ids` column empty or drop it.
+  - API clients that read all documents or the serving status of a project in one call get at most 1,000 rows and
+    continue with `X-Next-Cursor` or `next_cursor`.
+  - Existing data, sessions and API keys stay usable.
+- **Rollback.** After V094 has run, going back to 0.6.5 means restoring the PostgreSQL backup taken before the upgrade,
+  together with the 0.6.5 images and configuration. If documents were published, switched to another version,
+  deactivated or deleted after the upgrade, also restore the OpenSearch snapshot, so that search matches the restored
+  database: delete the indexes the snapshot contains, then restore them as described in the 0.6.5 notes. Documents
+  published after the upgrade must be published again after the rollback (see [Rollback](#general-steps)).
+- Verify the package with `--purpose signed-release`, update the image tags to 0.6.6 and restart Frontend, Backend,
+  Worker and Beat.
 
 ### Upgrading to 0.6.5 (from 0.6.4)
 
