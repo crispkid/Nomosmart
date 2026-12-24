@@ -466,26 +466,3 @@ export function documentStatusLabel(status: string, t: Translate) {
 }
 
 /** Project import document list search and sort (OPT424-038). */
-export function filterAndSortDocuments(allDocuments: DocumentItem[], documentQuery: string, sortBy: string, sourceLabel: (document: DocumentItem) => string = (document) => document.sourceType) {
-    const query = documentQuery.trim().toLowerCase();
-    const filtered = allDocuments.filter((document) => {
-      const haystack = [
-        document.title,
-        sourceLabel(document),
-        document.owner,
-        document.documentStatus,
-        document.versionStatus,
-        document.pipeline.status,
-        document.pipeline.currentStep
-      ].join(" ").toLowerCase();
-      return !query || haystack.includes(query);
-    });
-
-    return [...filtered].sort((a, b) => {
-      if (sortBy === "name") return a.title.localeCompare(b.title, "zh-Hant");
-      if (sortBy === "status") return a.documentStatus.localeCompare(b.documentStatus, "zh-Hant");
-      if (sortBy === "progress") return b.pipeline.progress - a.pipeline.progress;
-      const newer = Date.parse(b.updatedAt), older = Date.parse(a.updatedAt);
-      return Number.isNaN(newer) || Number.isNaN(older) ? b.updatedAt.localeCompare(a.updatedAt) : newer - older;
-    });
-}

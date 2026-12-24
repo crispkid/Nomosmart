@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/AppShell";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { CreatedKnowledgeDocument } from "@/components/KnowledgeSourceModals";
 import { ReferenceVersionSelect } from "@/components/ReferenceVersionSelect";
-import { getPipelineDetail, listDataSourceSyncRuns, listProjectDocuments, listProjectReferenceSources, switchActiveDocumentVersion, updateDocumentReferenceVersion, updateProjectDocumentFile, type DataSyncRunResponse, type DocumentSummary, type ReferenceSourceVersionResponse } from "@/lib/api";
+import { getPipelineDetail, listDataSourceSyncRuns, listProjectReferenceSources, switchActiveDocumentVersion, updateDocumentReferenceVersion, updateProjectDocumentFile, type DataSyncRunResponse, type DocumentSummary, type ReferenceSourceVersionResponse } from "@/lib/api";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
 import type { useDocumentList } from "@/lib/useDocumentList";
@@ -22,7 +22,8 @@ type ProjectVersionStateDeps = Pick<ImportPageDeps, "apiFetch" | "format" | "par
   setSyncRunLoading: Dispatch<SetStateAction<Record<string, boolean>>>;
 };
 /** Page dependencies shared with the document version actions. */
-type ProjectVersionDeps = Pick<ImportPageDeps, "apiFetch" | "format" | "params" | "t"> & Pick<DocumentList, "replaceLiveDocuments" | "setCreatedImports" | "setLiveDocuments"> & {
+type ProjectVersionDeps = Pick<ImportPageDeps, "apiFetch" | "format" | "params" | "t"> & Pick<DocumentList, "setCreatedImports" | "setLiveDocuments"> & {
+  refreshDocuments: (ids: string[]) => Promise<unknown>;
   projectReady: boolean;
   canEditLifecycle: boolean;
 };
@@ -126,7 +127,7 @@ export function useProjectVersionState(deps: ProjectVersionStateDeps) {
 
 /** Document version actions, created each render once page dependencies exist. */
 export function createProjectVersionActions(state: ProjectVersionState, deps: ProjectVersionDeps) {
-  const { apiFetch, format, params, t, projectReady, canEditLifecycle, replaceLiveDocuments, setCreatedImports, setLiveDocuments } = deps;
+  const { apiFetch, format, params, t, projectReady, canEditLifecycle, refreshDocuments, setCreatedImports, setLiveDocuments } = deps;
   const { setVersionDocumentId, updateFileInputRef, versionUpdateBusy, setVersionUpdateBusy, setVersionUpdateError, setVersionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, setVersionSwitchBusy, setVersionSwitchError, referenceUpdateVersions, referenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, versionDocument, versionReferenceSource } = state;
 
   async function hydrateUpdatedDocument(document: DocumentSummary) {
@@ -139,13 +140,6 @@ export function createProjectVersionActions(state: ProjectVersionState, deps: Pr
     } catch {
       return liveDocumentFromSummary(document, t);
     }
-  }
-
-  async function reloadLiveDocuments() {
-    const documents = await listProjectDocuments(apiFetch, params.id);
-    const hydrated = await Promise.all(documents.map((document) => hydrateUpdatedDocument(document)));
-    replaceLiveDocuments(hydrated);
-    return hydrated;
   }
 
   async function applyUpdatedDocument(document: DocumentSummary) {
@@ -230,8 +224,7 @@ export function createProjectVersionActions(state: ProjectVersionState, deps: Pr
         impact_confirmed: true,
         audit_reason: reason
       });
-      const refreshed = await reloadLiveDocuments();
-      setCreatedImports((current) => current.filter((item) => !refreshed.some((document) => document.id === item.id)));
+      await refreshDocuments([target.document.id]);
       setVersionDocumentId(target.document.id);
       setVersionSwitchTarget(null);
       setVersionSwitchReason("");

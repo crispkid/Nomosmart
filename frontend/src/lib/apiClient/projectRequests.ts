@@ -3,7 +3,7 @@ import { apiBaseUrl } from "@/lib/oidc";
 import { apiBlob, apiJson, apiResponseError, type ApiFetch } from "./core";
 import type {
   DataSourceConnectionPayload, DataSourceConnectionTestResponse, DataSourceCreateResponse, DataSyncRunResponse,
-  DocumentDuplicateMatch, DocumentSummary, DocumentUpdateResponse, DocumentUploadResponse, PipelineRunDetail, PipelineSummary
+  DocumentCounts, DocumentDuplicateMatch, DocumentPage, DocumentPageFilters, DocumentSummary, DocumentUpdateResponse, DocumentUploadResponse, PipelineRunDetail, PipelineSummary
 } from "./documentTypes";
 import type { DataSourceConnectionOptions } from "./identityTypes";
 import type {
@@ -76,7 +76,22 @@ export async function replaceProjectMember(apiFetch: ApiFetch, projectId: string
 export async function removeProjectMember(apiFetch: ApiFetch, projectId: string, userId: string, lockVersion: number) {
   return apiJson<ProjectResponse>(apiFetch, `/projects/${projectId}/members/${userId}?lock_version=${lockVersion}`, { method: "DELETE" });
 }
-export async function listProjectDocuments(apiFetch: ApiFetch, projectId: string, signal?: AbortSignal) { return apiJson<DocumentSummary[]>(apiFetch, `/projects/${projectId}/documents`, { signal }); }
+export async function listProjectDocumentsPage(apiFetch: ApiFetch, projectId: string, filters: DocumentPageFilters = {}, signal?: AbortSignal) {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(filters)) if (value) params.set(name, String(value));
+  return apiJson<DocumentPage>(apiFetch, `/projects/${projectId}/documents/page?${params}`, { signal });
+}
+/** The named documents of the project; deleted ones and those of other projects are left out. */
+export async function readProjectDocuments(apiFetch: ApiFetch, projectId: string, documentIds: string[], signal?: AbortSignal) {
+  const groups: string[][] = [];
+  for (let index = 0; index < documentIds.length; index += 50) groups.push(documentIds.slice(index, index + 50));
+  const pages = await Promise.all(groups.map((ids) => apiJson<DocumentPage>(apiFetch,
+    `/projects/${projectId}/documents/page?${new URLSearchParams(ids.map((id) => ["document_id", id]))}`, { signal })));
+  return pages.flatMap((page) => page.items);
+}
+export async function getProjectDocumentCounts(apiFetch: ApiFetch, projectId: string, signal?: AbortSignal) {
+  return apiJson<DocumentCounts>(apiFetch, `/projects/${projectId}/documents/summary`, { signal });
+}
 export async function uploadProjectDocuments(apiFetch: ApiFetch, projectId: string, files: File[], options: { ocrModelId?: string | null; startExtraction?: boolean } = {}) {
   const form = new FormData();
   for (const file of files) form.append("files", file);

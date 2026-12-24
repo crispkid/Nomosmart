@@ -89,6 +89,12 @@ export type DocumentVersionSummary = {
   updated_at: string;
 };
 
+export type DocumentListState = "processing" | "failed" | "ready_for_extraction" | "inactive";
+export type DocumentListSort = "updated_at" | "title";
+export type DocumentPageFilters = { q?: string; state?: DocumentListState | ""; sort?: DocumentListSort; cursor?: string | null; limit?: number };
+export type DocumentPage = { items: DocumentSummary[]; next_cursor: string | null };
+export type DocumentCounts = { total: number; active: number; inactive: number; processing: number; failed: number; ready_for_extraction: number };
+
 export type DocumentSummary = {
   created_by_name?: string | null;
   id: string;

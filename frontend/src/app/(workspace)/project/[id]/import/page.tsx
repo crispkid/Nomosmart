@@ -3,7 +3,6 @@
 import { checkUploadDuplicates } from "@/lib/uploadDuplicates";
 import { duplicateTitleDetails, duplicateTitleMessage } from "@/lib/documentNames";
 import { DocumentRenameDialog } from "@/components/DocumentRenameDialog";
-import { DropdownSelect } from "@/components/DropdownSelect";
 import { resourcePageTitle } from "@/lib/browserTitle";
 import { UiValidationError } from "@/lib/transportError";
 import { useFeedback } from "@/components/FeedbackProvider";
@@ -11,26 +10,27 @@ import { ocrFailureKey, ocrRetryBlocked } from "@/lib/ocrPresentation";
 import Link from "next/link";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Clock3, FilePlus2, Info, MessageSquareText, Search, Upload } from "lucide-react";
+import { Clock3, Info, MessageSquareText, Upload } from "lucide-react";
 import { AppShell, ForbiddenState, StatCard } from "@/components/AppShell";
 import { DataServiceModal, UploadFilesModal, type CreatedKnowledgeDocument, type DataServicePayload } from "@/components/KnowledgeSourceModals";
 import { formatCount } from "@/lib/numberFormat";
 import { fileProcessingPollDelay } from "@/lib/fileProcessingPolling";
 import { useAuth } from "@/components/AuthProvider";
-import { createDataSource, getDataSourceConnectionOptions, getPipelineDetail, getProject, getUploadConfig, listModels, listProjectDocuments, listProjectMembers, retryPipelineStep, startDocumentExtraction, testDataSourceConnection, uploadProjectDocuments, type AIModelResponse, type ApiError, type DocumentSummary, type DocumentUploadResult, type PipelineRunDetail, type ProjectResponse, type ProjectMemberResponse } from "@/lib/api";
+import { createDataSource, getDataSourceConnectionOptions, getPipelineDetail, getProject, getUploadConfig, listModels, listProjectMembers, retryPipelineStep, startDocumentExtraction, testDataSourceConnection, uploadProjectDocuments, type AIModelResponse, type ApiError, type DocumentCounts, type DocumentSummary, type DocumentUploadResult, type PipelineRunDetail, type ProjectResponse, type ProjectMemberResponse } from "@/lib/api";
 import { t as translate } from "@/lib/i18n";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { pipelineStepLabel } from "@/lib/pipelineSteps";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
-import { pipelineIsExecuting } from "@/lib/reviewPresentation";
 import { confirmedUploadResults, UploadAttemptGuard, uploadOutcomeUnknown, type UploadBatchResult } from "@/lib/uploadProgress";
 import { useReadResource } from "@/lib/useReadResource";
 import { useDocumentList } from "@/lib/useDocumentList";
 import { useDocumentPipelinePolling } from "@/lib/useDocumentPipelinePolling";
 import { useTerminalChunkCounts } from "@/lib/useTerminalChunkCounts";
 import { extractionRunKey, FILE_EXTRACTION_OBSERVATION_LIMIT, ManualExtractionStarts, observationDelay, PipelineObservationOwnership } from "@/lib/manualExtraction";
-import { applyPipelineDetail, FILE_UPLOAD_SOURCE, joinDisplayList, needsPipelineDetailUpfront, relocalizeDocument, sourceTypeLabel, withPipelineSteps, type Translate, isReviewLockedVersionStatus, mapPipelineStatus, pipelineSteps, UPLOAD_EXTRACTION_GATE_INITIAL_DELAY_MS, UPLOAD_EXTRACTION_GATE_POLL_INTERVAL_MS, pipelineReachedExtractionGate, pipelineFailedBeforeExtractionGate, pipelineWaitingStation, liveDocumentFromSummary, serviceDocumentFromResponse, filterAndSortDocuments, getSourceState, type DocumentItem } from "@/components/projectImport/importDocumentModel";
+import { applyPipelineDetail, FILE_UPLOAD_SOURCE, joinDisplayList, relocalizeDocument, withPipelineSteps, type Translate, isReviewLockedVersionStatus, mapPipelineStatus, pipelineSteps, UPLOAD_EXTRACTION_GATE_INITIAL_DELAY_MS, UPLOAD_EXTRACTION_GATE_POLL_INTERVAL_MS, pipelineReachedExtractionGate, pipelineFailedBeforeExtractionGate, pipelineWaitingStation, liveDocumentFromSummary, serviceDocumentFromResponse, type DocumentItem } from "@/components/projectImport/importDocumentModel";
 import { DocumentPipelineCard } from "@/components/projectImport/DocumentPipelineCard";
+import { ProjectDocumentSection } from "@/components/projectImport/ProjectDocumentSection";
+import { useDocumentPages } from "@/components/projectImport/useDocumentPages";
 import { createDataSourceSyncActions, useDataSourceSyncState } from "@/components/projectImport/useDataSourceSyncSection";
 import { createReferenceSourceActions, createReferenceSourceView, useReferenceSourceState } from "@/components/projectImport/useReferenceSourceSection";
 import { KnowledgeSourceDropZone } from "@/components/projectImport/KnowledgeSourceDropZone";
@@ -90,13 +90,11 @@ function ProjectImportPage() {
   const [renameTarget, setRenameTarget] = useState<DocumentItem | null>(null);
   const [titleRead, setTitleRead] = useState<{ fetch: typeof apiFetch; route: string } | null>(null);
   const [projectAccessState, setProjectAccess] = useState<"loading" | "granted" | "denied" | "error">("loading");
-  const { allDocuments, setLiveDocuments, setCreatedImports,
-    replaceLiveDocuments, updateUploadedDocumentSnapshots, acceptExtractionReceipt, updatePipelineSnapshots, updateTerminalChunkCount } = useDocumentList();
+  const documentList = useDocumentList();
+  const { allDocuments, visibleDocuments, createdImports, setLiveDocuments, setCreatedImports, updateUploadedDocumentSnapshots, acceptExtractionReceipt, updatePipelineSnapshots, updateTerminalChunkCount } = documentList;
   const [manualStartPending, setManualStartPending] = useState<Record<string, boolean>>({});
   const [manualStartNotices, setManualStartNotices] = useState<Record<string, { versionId?: string; unknown: boolean; message: string }>>({});
   const [ocrModels, setOcrModels] = useState<AIModelResponse[]>([]);
-  const [documentQuery, setDocumentQuery] = useState("");
-  const [sortBy, setSortBy] = useState("updatedAt");
   const requestedTab = searchParams.get("tab");
   const activeTab: ProjectTab = requestedChatVersion !== undefined ? "chat" : isProjectTab(requestedTab) ? requestedTab : "documents";
   const fixedChatVersion = requestedChatVersion;
@@ -129,40 +127,20 @@ function ProjectImportPage() {
     },
   });
   const projectAccess = projectRead.status === "loading" ? "loading" : projectAccessState;
-  const readDocuments = useCallback(async (signal: AbortSignal) => {
-    const [documents, models, uploadConfig] = await Promise.all([
-      listProjectDocuments(apiFetch, params.id, signal),
-      listModels(apiFetch, "OCR", signal),
-      getUploadConfig(apiFetch, signal).catch(() => null)
-    ]);
-    // IMPORTPERF538-001 (F3): only running or failed runs are read with the list; the step list of any
-    // other run loads when the user opens it.
-    const hydrated = await Promise.all(documents.map(async (document) => {
-      const versionId = document.latest_version?.id;
-      const pipelineId = document.latest_pipeline?.id;
-      if (!versionId || !pipelineId || !needsPipelineDetailUpfront(document)) return liveDocumentFromSummary(document, tRef.current);
-      try {
-        const detail = await getPipelineDetail(apiFetch, params.id, document.id, versionId, pipelineId, signal);
-        return liveDocumentFromSummary(document, tRef.current, detail);
-      } catch {
-        return liveDocumentFromSummary(document, tRef.current);
-      }
-    }));
-    return { hydrated, models, uploadConfig };
-  }, [apiFetch, params.id]);
-  const documentsRead = useReadResource(readDocuments, params.id, projectAccessState !== "denied", {
-    onData: ({ hydrated, models, uploadConfig }) => {
-      replaceLiveDocuments(hydrated);
+  const readUploadOptions = useCallback((signal: AbortSignal) => Promise.all([
+    listModels(apiFetch, "OCR", signal), getUploadConfig(apiFetch, signal).catch(() => null),
+  ]), [apiFetch]);
+  const uploadOptionsRead = useReadResource(readUploadOptions, params.id, projectAccessState !== "denied", {
+    onData: ([models, uploadConfig]) => {
       setOcrModels(models.filter((model) => model.is_active));
       if (uploadConfig?.max_upload_size_mb) setMaxUploadSizeMb(uploadConfig.max_upload_size_mb);
     },
-    onError: () => {
-      setLiveDocuments([]);
-      setOcrModels([]);
-    },
+    onError: () => setOcrModels([]),
   });
-  const documentLoadState = documentsRead.status;
-  const documentLoadError = documentsRead.status === "error" ? t("projectImportLoadDocumentsFailed") : "";
+  const wording = useCallback(() => tRef.current, []);
+  const documentPages = useDocumentPages({ apiFetch, projectId: params.id, enabled: projectAccessState !== "denied", wording, list: documentList });
+  const { counts: documentCounts, opened: documentsOpened, refreshDocuments, refreshNewest } = documentPages;
+  const documentsReady = documentsOpened && uploadOptionsRead.status === "ready";
   const { notify } = useFeedback();
   const statusChangeState = useStatusChangeState();
   const { committedStatuses, pendingStatusChange, statusSubmitting } = statusChangeState;
@@ -194,17 +172,17 @@ function ProjectImportPage() {
   const { syncRunsByDataSource, setSyncRunsByDataSource, syncRunLoading, setSyncRunLoading } = dataSourceSyncState;
   const projectReady = projectAccess === "granted" && project?.id === params.id;
   const canEditLifecycle = projectReady && (project?.capabilities.can_manage_lifecycle ?? false);
-  const canUpload = projectAccess === "granted" && project?.id === params.id && documentLoadState === "ready" && project?.capabilities?.can_upload === true;
+  const canUpload = projectAccess === "granted" && project?.id === params.id && documentsReady && project?.capabilities?.can_upload === true;
   // CHG-497 DUP497-002: same-content versions already in this project, checked before upload.
   const checkDuplicates = useCallback((files: File[]) => checkUploadDuplicates(apiFetch, params.id, files, maxUploadSizeMb * 1024 * 1024), [apiFetch, params.id, maxUploadSizeMb]);
-  const canStartExtraction = projectAccess === "granted" && project?.id === params.id && documentLoadState === "ready" && project?.capabilities?.can_start_extraction === true;
+  const canStartExtraction = projectAccess === "granted" && project?.id === params.id && documentsReady && project?.capabilities?.can_start_extraction === true;
   const terminalCounts = useTerminalChunkCounts({ projectId: params.id, documents: allDocuments, apiFetch,
-    enabled: Boolean(currentUser && projectAccess === "granted" && project?.id === params.id && documentLoadState === "ready"),
+    enabled: Boolean(currentUser && projectAccess === "granted" && project?.id === params.id && documentsOpened),
     receive: updateTerminalChunkCount });
   useDocumentPipelinePolling({
     projectId: params.id,
     documents: allDocuments,
-    enabled: Boolean(currentUser && projectAccess === "granted" && project?.id === params.id && documentLoadState === "ready" && !uploadModalOpen),
+    enabled: Boolean(currentUser && projectAccess === "granted" && project?.id === params.id && documentsOpened && !uploadModalOpen),
     apiFetch,
     applyDetail: applyPipelineDetailToDocument,
     receive: updatePipelineSnapshots,
@@ -237,8 +215,7 @@ function ProjectImportPage() {
     projectDragDepth.current = 0;
   }, [projectAccess, project?.capabilities.can_upload, releaseModalObservation]);
 
-  const visibleDocuments = useMemo(() => filterAndSortDocuments(allDocuments, documentQuery, sortBy, (document) => sourceTypeLabel(document, t, format)), [allDocuments, documentQuery, sortBy, t, format]);
-  const elapsedEnabled = Boolean(currentUser && projectReady && documentLoadState === "ready");
+  const elapsedEnabled = Boolean(currentUser && projectReady && documentsOpened);
   const projectVersionState = useProjectVersionState({ apiFetch, format, params, t, allDocuments, syncRunsByDataSource, setSyncRunsByDataSource, setSyncRunLoading });
   const { setVersionDocumentId } = projectVersionState;
 
@@ -313,9 +290,13 @@ function ProjectImportPage() {
     const scope = processingPollScope.current;
     const attempt = uploadAttempts.current.current();
     const current = () => scope === processingPollScope.current && uploadAttempts.current.accepts(attempt);
-    void listProjectDocuments(apiFetch, params.id).then((documents) => {
-      if (current()) replaceLiveDocuments(documents.map((document) => liveDocumentFromSummary(document, t)));
-    }).catch(() => {
+    // The server's receipt of each new document replaces its upload snapshot. When the outcome of an upload is not
+    // known, its documents have no IDs here and appear among the newest ones.
+    const uploaded = createdImports.filter((document) => document.isLive).map((document) => document.id);
+    const reads: Promise<unknown>[] = [];
+    if (uploaded.length) reads.push(refreshDocuments(uploaded, current));
+    if (uploadNotice === "uploadOutcomeUnknown") reads.push(refreshNewest(current));
+    void Promise.all(reads).catch(() => {
       if (current()) setUploadNotice("uploadListRefreshFailed");
     });
   }
@@ -496,9 +477,9 @@ function ProjectImportPage() {
     }
   }
 
-  const projectVersionActions = createProjectVersionActions(projectVersionState, { apiFetch, format, params, t, projectReady, canEditLifecycle, replaceLiveDocuments, setCreatedImports, setLiveDocuments });
+  const projectVersionActions = createProjectVersionActions(projectVersionState, { apiFetch, format, params, t, projectReady, canEditLifecycle, refreshDocuments, setCreatedImports, setLiveDocuments });
 
-  const statusChangeActions = createStatusChangeActions(statusChangeState, { apiFetch, format, params, t, canEditLifecycle, notify, setCreatedImports, setLiveDocuments });
+  const statusChangeActions = createStatusChangeActions(statusChangeState, { apiFetch, format, params, t, canEditLifecycle, notify, onDeleted: () => { void documentPages.refreshCounts(); }, setCreatedImports, setLiveDocuments });
   const { requestStatusChange } = statusChangeActions;
 
 
@@ -513,7 +494,7 @@ function ProjectImportPage() {
   const projectDenied = projectAccess === "denied";
   const canChatTest = !projectDenied && project?.capabilities?.can_chat_test !== false;
   const visibleTabs = projectTabs.filter((tab) => (tab !== "members" || canManageProjectPermissions) && (tab !== "graph" || canViewGraph) && (tab !== "chat" || canChatTest));
-  const loadingCount = documentLoadState === "loading" ? "…" : null;
+  const documentCount = (name: keyof DocumentCounts) => documentCounts ? formatCount(documentCounts[name], locale) : documentPages.countsStatus === "error" ? "—" : "…";
   const ownerNames = projectReady ? (project?.owners ?? []).map((owner) => owner.display_name).filter(Boolean) : [];
   const headerSummary = projectReady && project ? [
     ownerNames.length ? format("projectDetailOwners", { names: joinDisplayList(ownerNames, locale) }) : null,
@@ -537,7 +518,7 @@ function ProjectImportPage() {
       <nav aria-label={t("projectTabsLabel")} className="ws-tabs project-tabs">
         {visibleTabs.map((tab) => <Link aria-current={activeTab === tab ? "page" : undefined} className="ws-tab" href={tabHref(tab)} key={tab} scroll={false}>
           {t(projectTabLabels[tab])}
-          {tab === "documents" && documentLoadState === "ready" ? <span className="ws-tab-count">{formatCount(allDocuments.length, locale)}</span> : null}
+          {tab === "documents" && documentCounts ? <span className="ws-tab-count">{documentCount("total")}</span> : null}
           {tab === "members" && projectMembers.length ? <span className="ws-tab-count">{formatCount(projectMembers.length, locale)}</span> : null}
         </Link>)}
       </nav>
@@ -546,10 +527,10 @@ function ProjectImportPage() {
 
       {activeTab === "documents" ? <>
       <div className="project-kpis">
-        <StatCard label={t("totalDocuments")} value={loadingCount ?? formatCount(allDocuments.length, locale)} helper={format("projectImportTotalDocumentsHelp", { active: formatCount(allDocuments.filter((item) => item.documentStatus === "active").length, locale), inactive: formatCount(allDocuments.filter((item) => item.documentStatus === "inactive").length, locale) })} />
-        <StatCard label={t("projectImportPipelineRunning")} value={loadingCount ?? formatCount(allDocuments.filter((item) => getSourceState(item) === "pipeline" && pipelineIsExecuting(item.pipeline.status)).length, locale)} helper={t("projectImportPipelineRunningHelp")} tone="sage" />
-        <StatCard label={t("projectImportFailedItems")} value={loadingCount ?? formatCount(allDocuments.filter((item) => item.pipeline.status === "failed" || getSourceState(item) === "sync_failed").length, locale)} helper={t("projectImportFailedItemsHelp")} tone="coral" />
-        <StatCard label={t("projectImportReadyForExtraction")} value={loadingCount ?? formatCount(allDocuments.filter((item) => getSourceState(item) === "ready_for_extraction").length, locale)} helper={t("projectImportReadyForExtractionHelp")} tone="gold" />
+        <StatCard label={t("totalDocuments")} value={documentCount("total")} helper={format("projectImportTotalDocumentsHelp", { active: documentCount("active"), inactive: documentCount("inactive") })} />
+        <StatCard label={t("projectImportPipelineRunning")} value={documentCount("processing")} helper={t("projectImportPipelineRunningHelp")} tone="sage" />
+        <StatCard label={t("projectImportFailedItems")} value={documentCount("failed")} helper={t("projectImportFailedItemsHelp")} tone="coral" />
+        <StatCard label={t("projectImportReadyForExtraction")} value={documentCount("ready_for_extraction")} helper={t("projectImportReadyForExtractionHelp")} tone="gold" />
       </div>
 
       {canUpload ? <KnowledgeSourceDropZone
@@ -563,71 +544,38 @@ function ProjectImportPage() {
           t={t}
         /> : null}
 
-      <section aria-labelledby="project-document-list-title" className="project-document-section">
-        <div className="project-document-header">
-          <h2 id="project-document-list-title">{t("projectImportDocumentList")}{documentLoadState === "ready" ? <span>{format("projectDocumentCount", { count: formatCount(allDocuments.length, locale) })}</span> : null}</h2>
-          <div className="document-toolbar">
-            <label className="document-search">
-              <span className="sr-only">{t("projectImportSearchLabel")}</span>
-              <Search aria-hidden="true" size={16} />
-              <input
-                aria-label={t("projectImportSearchLabel")}
-                onChange={(event) => setDocumentQuery(event.target.value)}
-                placeholder={t("projectImportSearchPlaceholder")}
-                type="search"
-                value={documentQuery}
-              />
-            </label>
-            <label className="document-sort">
-              <span className="sr-only">{t("sort")}</span>
-              <DropdownSelect aria-label={t("sort")} onChange={(event) => setSortBy(event.target.value)} value={sortBy}>
-                <option value="updatedAt">{t("projectImportSortUpdatedAt")}</option>
-                <option value="status">{t("status")}</option>
-                <option value="progress">{t("projectImportSortProgress")}</option>
-                <option value="name">{t("projectImportSortName")}</option>
-              </DropdownSelect>
-            </label>
-          </div>
-        </div>
-        {documentLoadState === "loading" ? <div className="empty-state compact" role="status"><Clock3 size={24} /><p>{t("projectImportLoadingDocuments")}</p></div> : null}
-        {documentLoadState === "error" ? <div className="empty-state compact" role="alert"><AlertTriangle size={24} /><p>{localize(documentLoadError)}</p></div> : null}
-        {documentLoadState === "ready" && allDocuments.length === 0 ? <div className="empty-state compact"><FilePlus2 size={24} /><p>{t("projectImportNoFormalDocuments")}</p></div> : null}
-        <div className="document-pipeline-list">
-          {visibleDocuments.map((document) => (
-            <DocumentPipelineCard
-              key={document.id}
-              document={document}
-              t={t}
-              format={format}
-              locale={locale}
-              localize={localize}
-              projectId={params.id}
-              projectAccess={projectAccess}
-              canStartExtraction={canStartExtraction}
-              canEditLifecycle={canEditLifecycle}
-              terminalCounts={terminalCounts}
-              elapsedEnabled={elapsedEnabled}
-              committedStatuses={committedStatuses}
-              pendingStatusChange={pendingStatusChange}
-              statusSubmitting={statusSubmitting}
-              manualStartPending={manualStartPending}
-              manualStartNotices={manualStartNotices}
-              pipelineDetailLoading={pipelineDetailLoading}
-              pipelineRetryNotices={pipelineRetryNotices}
-              pipelineStepsLoad={pipelineStepsLoad}
-              loadPipelineSteps={loadPipelineSteps}
-              startManualExtraction={startManualExtraction}
-              retryLivePipelineStep={retryLivePipelineStep}
-              requestStatusChange={requestStatusChange}
-              setVersionDocumentId={setVersionDocumentId}
-              onRequestRename={setRenameTarget}
-            />
-          ))}
-        </div>
-        {documentLoadState === "ready" && allDocuments.length > 0 && visibleDocuments.length === 0 ? (
-          <div className="empty-state">{t("projectImportNoMatchingDocuments")}</div>
-        ) : null}
-      </section>
+      <ProjectDocumentSection format={format} locale={locale} pages={documentPages} shown={visibleDocuments.length} t={t}>
+        {visibleDocuments.map((document) => (
+          <DocumentPipelineCard
+            key={document.id}
+            document={document}
+            t={t}
+            format={format}
+            locale={locale}
+            localize={localize}
+            projectId={params.id}
+            projectAccess={projectAccess}
+            canStartExtraction={canStartExtraction}
+            canEditLifecycle={canEditLifecycle}
+            terminalCounts={terminalCounts}
+            elapsedEnabled={elapsedEnabled}
+            committedStatuses={committedStatuses}
+            pendingStatusChange={pendingStatusChange}
+            statusSubmitting={statusSubmitting}
+            manualStartPending={manualStartPending}
+            manualStartNotices={manualStartNotices}
+            pipelineDetailLoading={pipelineDetailLoading}
+            pipelineRetryNotices={pipelineRetryNotices}
+            pipelineStepsLoad={pipelineStepsLoad}
+            loadPipelineSteps={loadPipelineSteps}
+            startManualExtraction={startManualExtraction}
+            retryLivePipelineStep={retryLivePipelineStep}
+            requestStatusChange={requestStatusChange}
+            setVersionDocumentId={setVersionDocumentId}
+            onRequestRename={setRenameTarget}
+          />
+        ))}
+      </ProjectDocumentSection>
       </> : null}
 
       {activeTab === "graph" ? (canViewGraph ? <ProjectGraphTab t={t} /> : <ForbiddenState description={t("projectGraphTabForbidden")} />) : null}

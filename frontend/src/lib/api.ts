@@ -17,7 +17,7 @@ export type {
 } from "./apiClient/projectTypes";
 export type {
   PipelineExecution, PipelineSummary, ChunkingIssue, PipelineStepSummary, PipelineRunDetail,
-  DocumentVersionSummary, DocumentSummary, DocumentUploadResult, DocumentUploadResponse, DocumentUpdateResponse, DataSourceConnectionPayload,
+  DocumentVersionSummary, DocumentSummary, DocumentListState, DocumentListSort, DocumentCounts, DocumentUploadResult, DocumentUploadResponse, DocumentUpdateResponse, DataSourceConnectionPayload,
   DataSourceConnectionTestResponse, DataSyncRunResponse, DataSourceCreateResponse, DocumentDuplicateMatch
 } from "./apiClient/documentTypes";
 export type {
@@ -41,7 +41,7 @@ export {
   listIntegrationClientsPage, getIntegrationClient, getDataSourceConnectionOptions, createIntegrationClient,
   updateIntegrationClient, replaceIntegrationClientProjectScopes, rotateIntegrationClientKey,
   activateIntegrationClient, deactivateIntegrationClient, revokeIntegrationClient, listProjectMembers,
-  searchProjectMemberCandidates, replaceProjectMember, removeProjectMember, listProjectDocuments,
+  searchProjectMemberCandidates, replaceProjectMember, removeProjectMember, listProjectDocumentsPage, readProjectDocuments, getProjectDocumentCounts,
   uploadProjectDocuments, updateProjectDocumentFile, testDataSourceConnection, createDataSource,
   queueDataSourceSync, listDataSourceSyncRuns, startDocumentExtraction, getPipelineDetail, getKnowledgeDetail,
   createManualChunk, deleteKnowledgeChunk, addChunkTag, deleteChunkTag, autoTagChunk, addDocumentTag,
