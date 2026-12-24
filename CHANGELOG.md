@@ -54,6 +54,11 @@ backup the migration needs and for rolling back.
 - Large projects: the project chat, the import page and reference assignment no longer read every document of the
   project when they open.
 
+### Dependencies
+
+- Backend image (amd64): Ubuntu packages come from the 2026-12-24 snapshot (`UBUNTU_SNAPSHOT=20261224T040000Z`), with
+  glibc 2.39-0ubuntu8.14.
+
 ## [0.6.5]
 
 Database migration target: **093** (new migrations V077 to V093). Read the 0.6.5 notes in
