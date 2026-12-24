@@ -1,12 +1,12 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Check, CheckCircle2, FileText, Link2, Loader2, Lock, Plus, RotateCcw, Trash2, X } from "lucide-react";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { Modal } from "@/components/Modal";
 import {
-  createChunkReference, deleteChunkReference, listChunkReferences, listProjectDocuments, updateChunkReference,
-  type ApiFetch, type ChunkReferenceItem, type DocumentSummary, type KnowledgeDetailResponse, type StationReuseSummary,
+  createChunkReference, deleteChunkReference, listChunkReferences, updateChunkReference,
+  type ApiFetch, type ChunkReferenceItem, type KnowledgeDetailResponse, type StationReuseSummary,
 } from "@/lib/api";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { formatShortDate } from "@/lib/dateFormat";
@@ -14,6 +14,7 @@ import { formatList } from "@/lib/listFormat";
 import { useI18n } from "@/lib/i18nClient";
 import type { TranslationKey } from "@/lib/i18n";
 import type { Format, Translate } from "./knowledgeDetailModel";
+import { ReferenceTargetPicker } from "./ReferenceTargetPicker";
 
 /** CHG-442 STAGE442-001: station numbers and their names. */
 const STATIONS = [1, 2, 3, 4] as const;
@@ -266,8 +267,6 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
 }) {
   // CHG-538 UIFIX538-014: the references are kept with the version they were read for; another version shows loading.
   const [loaded, setLoaded] = useState<{ key: string; items: ChunkReferenceItem[] } | null>(null);
-  // CHG-538 FEREQ538-001 (O12): the project's documents (assign targets) are read the first time a target list opens.
-  const [documents, setDocuments] = useState<{ projectId: string; status: "loading" | "ready" | "error"; items: DocumentSummary[] } | null>(null);
   const [loadErrorKey, setLoadErrorKey] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -289,24 +288,9 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
   const loading = loaded?.key !== referenceKey && !loadError;
   const items = loaded?.key === referenceKey ? loaded.items : [];
 
-  const documentRequest = useRef<AbortController | null>(null);
-  function loadTargetDocuments() {
-    if (!editable || (documents?.projectId === projectId && documents.status !== "error")) return;
-    documentRequest.current?.abort();
-    const controller = new AbortController();
-    documentRequest.current = controller;
-    setDocuments({ projectId, status: "loading", items: [] });
-    listProjectDocuments(apiFetch, projectId, controller.signal)
-      .then(items => { if (!controller.signal.aborted) setDocuments({ projectId, status: "ready", items }); })
-      .catch(() => { if (!controller.signal.aborted) setDocuments({ projectId, status: "error", items: [] }); });
-  }
-
   const live = items.filter(item => !item.is_deleted);
   const unresolved = live.filter(item => item.status === "unresolved");
   const shown = onlyUnresolved ? unresolved : live.filter(item => item.chunk_id === chunkId);
-  const targetDocuments = documents?.projectId === projectId ? documents : null;
-  const targets = (targetDocuments?.items ?? []).filter(item => item.id !== documentId && item.status !== "deleted");
-
   async function run(key: string, action: () => Promise<unknown>) {
     setBusy(key); setActionError(null);
     try { await action(); setRevision(value => value + 1); }
@@ -337,10 +321,8 @@ export function ChunkReferencePanel({ apiFetch, projectId, detail, chunkId, edit
             </div>
             {editable ? (
               <div className="chunk-reference-actions">
-                <select aria-label={t("referencesAssign")} disabled={busy !== null} onChange={event => event.target.value && void run(`${item.id}:assign`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "assign", target_document_id: event.target.value }))} onFocus={loadTargetDocuments} onPointerDown={loadTargetDocuments} value="">
-                  <option value="">{targetDocuments?.status === "loading" ? t("loadingData") : targetDocuments?.status === "error" ? t("referencesTargetsLoadFailed") : t("referencesTargetPlaceholder")}</option>
-                  {targets.map(target => <option key={target.id} value={target.id}>{target.title}</option>)}
-                </select>
+                <ReferenceTargetPicker apiFetch={apiFetch} disabled={busy !== null} documentId={documentId} projectId={projectId} t={t}
+                  onSelect={target => void run(`${item.id}:assign`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "assign", target_document_id: target.id }))} />
                 {item.status !== "external" ? <button className="action-button secondary compact" disabled={busy !== null} onClick={() => void run(`${item.id}:external`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "external" }))} type="button">{t("referencesMarkExternal")}</button> : null}
                 {item.status !== "unresolved" ? <button className="action-button secondary compact" disabled={busy !== null} onClick={() => void run(`${item.id}:unresolve`, () => updateChunkReference(apiFetch, projectId, documentId, versionId, item.id, { lock_version: item.lock_version, action: "unresolve" }))} type="button">{t("referencesUnresolve")}</button> : null}
                 <button aria-label={t("referencesDelete")} className="icon-button" disabled={busy !== null} onClick={() => void run(`${item.id}:delete`, () => deleteChunkReference(apiFetch, projectId, documentId, versionId, item.id, item.lock_version))} title={t("referencesDelete")} type="button"><Trash2 size={16} /></button>

@@ -6,13 +6,13 @@ import hashlib
 import json
 import re
 from datetime import UTC, datetime
-from typing import Any
+from typing import Annotated, Any
 from pathlib import PurePath
 from time import perf_counter
 from urllib.parse import quote
 from uuid import UUID, uuid4
 
-from fastapi import APIRouter, Depends, Header, Query, Request
+from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 from sqlalchemy import delete, desc, exists, func, select
@@ -26,9 +26,9 @@ from app.domain.document_names import ensure_title_available, validate_title
 from app.domain.tag_store import get_or_create_project_tag
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_capabilities
-from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, KnowledgeTagResponse, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
+from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentCounts, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, KnowledgeTagResponse, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
 from app.core.config import get_settings
-from app.core.cursor import decode_cursor, encode_cursor
+from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
 from app.core.errors import AppError
 from app.api.document_responses import original_file_metadata, version_summary as _version_summary
 from app.domain.queued_extraction import cancel_queued_extractions, hidden_cancelled_run
@@ -44,7 +44,8 @@ from app.api.schemas import ContentUpdatePayload, ContentRetryPayload, ContentCa
 from app.db.models import DocumentContentUpdate, User
 from app.domain.chunk_representations import build_manual_chunk_representation
 from app.domain.chunk_deletion import delete_candidate_chunk, reference_conflict
-from app.domain.document_imports import UploadedFilePayload, create_reextraction_revision, create_updated_file_version, create_uploaded_document, DocumentListPosition, latest_versions, start_document_extraction
+from app.domain.document_imports import UploadedFilePayload, create_reextraction_revision, create_updated_file_version, create_uploaded_document, start_document_extraction
+from app.domain.document_list import DocumentListPosition, DocumentSort, DocumentState, document_counts, document_rows, selected_document_rows
 from app.domain.document_layout import project_document_layout as _document_layout
 from app.domain.document_summary import document_summary_metadata
 from app.domain.document_execution import execution_projection
@@ -330,40 +331,76 @@ def _process_upload_item(
     return result
 
 
+FULL_LIST_MAX = 1000  # CHG-629 DOCCAP629-001
+SELECTED_DOCUMENTS_MAX = 200
+
+
 @router.get("", response_model=list[DocumentSummary])
-def list_project_documents(project_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> list[DocumentSummary]:
+def list_project_documents(project_id: UUID, request: Request, response: Response, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> list[DocumentSummary]:
+    """The newest FULL_LIST_MAX documents; when there are more, `X-Next-Cursor` continues at `/documents/page`."""
     project = _get_scoped_project(session, project_id, context)
-    return _document_summaries(session, project, context, latest_versions(session, project.id))
+    rows = document_rows(session, project.id, limit=FULL_LIST_MAX + 1)
+    if len(rows) > FULL_LIST_MAX:
+        rows = rows[:FULL_LIST_MAX]
+        response.headers["X-Next-Cursor"] = _document_cursor(request.app.state.settings, project.id, rows[-1][0], None, None, "updated_at")
+    return _document_summaries(session, project, context, rows)
 
 
 @router.get("/page", response_model=DocumentSummaryPage)
 def list_project_documents_page(
     project_id: UUID,
     request: Request,
-    cursor: str | None = Query(default=None, max_length=1024),
+    cursor: str | None = Query(default=None, max_length=4096),
     limit: int = Query(default=50, ge=1, le=200),
+    q: Annotated[str | None, Query(max_length=200)] = None,
+    state: DocumentState | None = None,
+    sort: DocumentSort | None = None,
+    document_id: Annotated[list[UUID] | None, Query(max_length=SELECTED_DOCUMENTS_MAX)] = None,
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> DocumentSummaryPage:
-    """Cursor-paged document list in the same order as the full list (OPT424-016, D424-10)."""
+    """Cursor-paged document list, by default in the order of the full list (OPT424-016, D424-10), with name search,
+    state filter and order (CHG-629 DOCPAGE629-001), or the named documents only (DOCPAGE629-002)."""
     project = _get_scoped_project(session, project_id, context)
+    query = (q or "").strip() or None
+    if document_id:
+        if cursor or query or state or sort:
+            raise AppError("document_list_filter_conflict", "document_id cannot be combined with cursor, q, state or sort", status_code=422)
+        return DocumentSummaryPage(items=_document_summaries(session, project, context, selected_document_rows(session, project.id, document_id)))
     settings = request.app.state.settings
+    order: DocumentSort = sort or "updated_at"
     after = None
     if cursor:
         payload = decode_cursor(settings, namespace="documents", value=cursor)
         try:
-            if payload.get("project") != str(project.id):
-                raise ValueError("cursor_project_mismatch")
+            if payload.get("project") != str(project.id) or payload.get("filter") != _document_list_filter(query, state, order):
+                raise ValueError("cursor_scope_mismatch")
             after = DocumentListPosition(datetime.fromisoformat(str(payload["updated_at"])), str(payload["title"]), UUID(str(payload["id"])))
         except (KeyError, TypeError, ValueError) as exc:
             raise AppError("cursor_invalid", "Cursor is invalid or no longer applies", status_code=422) from exc
-    rows = latest_versions(session, project.id, after=after, limit=limit + 1)
+    rows = document_rows(session, project.id, query=query, state=state, sort=order, after=after, limit=limit + 1)
     next_cursor = None
     if len(rows) > limit:
         rows = rows[:limit]
-        last = rows[-1][0]
-        next_cursor = encode_cursor(settings, namespace="documents", payload={"project": str(project.id), "updated_at": last.updated_at.isoformat(), "title": last.title, "id": str(last.id)})
+        next_cursor = _document_cursor(settings, project.id, rows[-1][0], query, state, order)
     return DocumentSummaryPage(items=_document_summaries(session, project, context, rows), next_cursor=next_cursor)
+
+
+@router.get("/summary", response_model=DocumentCounts)
+def get_project_document_counts(project_id: UUID, context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> DocumentCounts:
+    project = _get_scoped_project(session, project_id, context)
+    return DocumentCounts(**document_counts(session, project.id))
+
+
+def _document_list_filter(query: str | None, state: str | None, sort: str) -> str | None:
+    """What a cursor belongs to besides the project; the plain list keeps the cursors of earlier versions."""
+    return None if (query, state, sort) == (None, None, "updated_at") else cursor_filter_hash([query, state, sort])
+
+
+def _document_cursor(settings, project_id: UUID, last: Document, query: str | None, state: str | None, sort: str) -> str:
+    payload = {"project": str(project_id), "updated_at": last.updated_at.isoformat(), "title": last.title, "id": str(last.id)}
+    scope = _document_list_filter(query, state, sort)
+    return encode_cursor(settings, namespace="documents", payload=payload if scope is None else {**payload, "filter": scope})
 
 
 def _document_summaries(session: Session, project, context: IdentityContext, rows) -> list[DocumentSummary]:

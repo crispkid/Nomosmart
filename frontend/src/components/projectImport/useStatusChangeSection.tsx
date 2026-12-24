@@ -15,6 +15,7 @@ import type { ImportPageDeps } from "./pageDeps";
 type DocumentList = ReturnType<typeof useDocumentList>;
 /** Page dependencies shared with the document lifecycle status actions. */
 type StatusChangeDeps = Pick<ImportPageDeps, "apiFetch" | "format" | "params" | "t"> & Pick<DocumentList, "setCreatedImports" | "setLiveDocuments"> & {
+  onDeleted: () => void;
   canEditLifecycle: boolean;
   notify: ReturnType<typeof useFeedback>["notify"];
 };
@@ -39,7 +40,7 @@ export function deletionBlockedByReview(change: Pick<PendingStatusChange, "to" |
 
 /** Document lifecycle status actions, created each render once page dependencies exist. */
 export function createStatusChangeActions(state: StatusChangeState, deps: StatusChangeDeps) {
-  const { apiFetch, format, params, t, canEditLifecycle, notify, setCreatedImports, setLiveDocuments } = deps;
+  const { apiFetch, format, params, t, canEditLifecycle, notify, onDeleted, setCreatedImports, setLiveDocuments } = deps;
   const { setCommittedStatuses, pendingStatusChange, setPendingStatusChange, statusSubmitting, setStatusSubmitting, setStatusError } = state;
 
   function impactSummaryProjects(referenceCount: number, activeVersionCount: number) {
@@ -109,6 +110,7 @@ export function createStatusChangeActions(state: StatusChangeState, deps: Status
         if (change.to === "deleted" || updated.status === "deleted") {
           setLiveDocuments((current) => current.filter((item) => item.id !== change.documentId));
           setCreatedImports((current) => current.filter((item) => item.id !== change.documentId));
+          onDeleted();
         } else {
           setLiveDocuments((current) => current.map((item) => item.id === change.documentId ? liveDocumentFromSummary(updated, t) : item));
           setCreatedImports((current) => current.map((item) => item.id === change.documentId ? liveDocumentFromSummary(updated, t) : item));

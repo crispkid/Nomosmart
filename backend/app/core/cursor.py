@@ -11,7 +11,7 @@ from app.core.errors import AppError
 
 
 def encode_cursor(settings: Settings, *, namespace: str, payload: dict[str, Any]) -> str:
-    body = json.dumps({"v": 1, **payload}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    body = json.dumps({"v": 1, **payload}, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
     signature = hmac.new(settings.encryption_key_bytes, f"{namespace}:".encode("utf-8") + body, hashlib.sha256).digest()
     return base64.urlsafe_b64encode(body + signature).decode("ascii").rstrip("=")
 

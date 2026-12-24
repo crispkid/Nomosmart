@@ -96,6 +96,16 @@ export function refreshDocumentList(state: DocumentList, documents: Document[]):
   return { live, created: uniqueDocuments(state.created).filter((document) => !ids.has(document.id)) };
 }
 
+/** Adds or updates some server rows and leaves the others alone; new rows go to the given end. */
+export function receiveLiveRows(state: DocumentList, documents: Document[], place: "start" | "end"): DocumentList {
+  const previous = new Map(documentListItems(state).map((document) => [document.id, document]));
+  const received = new Map(uniqueDocuments(documents).map((document) => [document.id, reconcileDocument(document, previous.get(document.id))]));
+  const listed = new Set(state.live.map((document) => document.id));
+  const kept = state.live.map((document) => received.get(document.id) ?? document);
+  const added = [...received.values()].filter((document) => !listed.has(document.id));
+  return { live: place === "start" ? [...added, ...kept] : [...kept, ...added], created: state.created.filter((document) => !received.has(document.id)) };
+}
+
 /** A start receipt may introduce a new run, but not overwrite a superseding version/run. */
 export function receiveExtractionReceipt(state: DocumentList, expected: Document, receipt: Document): DocumentList {
   if (!receipt.isLive || receipt.id !== expected.id || receipt.latestVersionId !== expected.latestVersionId

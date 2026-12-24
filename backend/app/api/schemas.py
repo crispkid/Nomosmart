@@ -560,6 +560,17 @@ class DocumentSummaryPage(BaseModel):
     next_cursor: str | None = None
 
 
+class DocumentCounts(BaseModel):
+    """How many documents the project has and how many the list shows in each state (CHG-629 DOCSUM629-001)."""
+
+    total: int
+    active: int
+    inactive: int
+    processing: int
+    failed: int
+    ready_for_extraction: int
+
+
 class DocumentUploadResult(BaseModel):
     index: int
     filename: str
