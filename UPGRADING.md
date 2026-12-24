@@ -132,9 +132,11 @@ and the migration path; use the contract shipped in that version's package.
   - API clients that read all documents or the serving status of a project in one call get at most 1,000 rows and
     continue with `X-Next-Cursor` or `next_cursor`.
   - Existing data, sessions and API keys stay usable. A retry with an `Idempotency-Key` used before the upgrade returns
-    the stored response in the 0.6.5 format.
+    the stored response in the 0.6.5 format; a retry that carries a non-null `nomosmart:scope` answers
+    `400 unsupported_parameter`.
 - **Rollback.** After V094 has run, going back to 0.6.5 means restoring the PostgreSQL backup taken before the upgrade,
-  together with the 0.6.5 images and configuration. If documents were published, switched to another version,
+  together with the 0.6.5 images and configuration. With the application stopped, drop the application database and
+  restore the backup into a new one; do not restore over the existing database. If documents were published, switched to another version,
   deactivated or deleted after the upgrade, also restore the OpenSearch snapshot, so that search matches the restored
   database. Use the 0.6.5 configuration and the snapshot `pre-0.6.6`: its indexes all still exist
   (`GET _snapshot/pre-upgrade/pre-0.6.6` lists them), so delete each one, then restore them as described in the 0.6.5
