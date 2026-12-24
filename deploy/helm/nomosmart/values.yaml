@@ -272,7 +272,7 @@ worker:
     limits: {cpu: "1", memory: 2240Mi}
 
 migration:
-  # Migration target from deploy/migrations/release-contract.json (077 since CHG-586).
+  # Migration target from deploy/migrations/release-contract.json.
   requiredVersion: "094"
   requiredChecksum: "62678933"
   baselineChecksum: ""

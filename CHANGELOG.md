@@ -24,9 +24,9 @@ backup the migration needs and for rolling back.
   project that is ready for questions. A request with a non-null `nomosmart:scope` answers
   `400 unsupported_parameter` without calling a model. The response fields `nomosmart:selected_document_ids` and
   `nomosmart:selected_document_version_ids` are removed; the new field `nomosmart:referenced_documents` lists the
-  documents the answer cites (`document_id`, `document_version_id`, `title`), each once, and is empty when nothing is
-  cited. When streaming, it is filled in `response.completed`. To separate content, use different projects and grant
-  each API key only its own.
+  documents the answer cites (`document_id`, `document_version_id` and the document name as `title`), each once, and
+  is empty when nothing is cited. When streaming, it is filled in `response.completed`. To separate content, use
+  different projects and grant each API key only its own.
 - Project chat: a question in a project searches every active document that is ready at that moment, and the document
   selection is gone. Chat opened from one document asks only that document. Earlier conversations that list two or
   more documents can be read and exported but not continued; start a new conversation to keep asking.
@@ -51,6 +51,7 @@ backup the migration needs and for rolling back.
 
 ### Fixed
 
+- The header and the settings of a project show its number of documents instead of 0.
 - Large projects: the project chat, the import page and reference assignment no longer read every document of the
   project when they open.
 

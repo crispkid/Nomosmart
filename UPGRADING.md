@@ -53,6 +53,10 @@ package.
      Run `helm template` with the same options first to confirm that step 1 renders the
      migration and bootstrap Jobs. A version whose notes list no new migrations needs only
      one upgrade.
+
+     The new Pods report `database_migration_target_missing` only after
+     `bootstrap.waitSeconds` (600 seconds by default), so `helm upgrade --wait` can time out
+     first. If you already tried a single upgrade, continue with step 1; no rollback is needed.
 5. **Finish and check.** Complete bootstrap, normal-administrator sign-in and
    finalization, then check readiness, sign-in and that existing data can be read.
 
@@ -116,7 +120,8 @@ and the migration path; use the contract shipped in that version's package.
   - The audit log entry `migration.chg625.public_api_document_lists` records how many records were cleared and kept.
 - **Before upgrading, take a PostgreSQL backup and an OpenSearch snapshot** with Frontend, Backend, Worker and Beat
   stopped, so that both hold the same moment. The snapshot steps are the same as in the
-  [0.6.5 notes](#upgrading-to-065-from-064).
+  [0.6.5 notes](#upgrading-to-065-from-064): the bundled OpenSearch of 0.6.5 also needs the override described there.
+  Name the snapshot `pre-0.6.6`.
 - **Helm deployments created by the protocol installer** upgrade in two steps so that V094 runs; see step 4 of
   [General steps](#general-steps).
 - **Settings.** There are no new or removed settings, and no search index is rebuilt.
@@ -126,12 +131,16 @@ and the migration path; use the contract shipped in that version's package.
   - Batch validation files for a project chat leave the `selected_document_ids` column empty or drop it.
   - API clients that read all documents or the serving status of a project in one call get at most 1,000 rows and
     continue with `X-Next-Cursor` or `next_cursor`.
-  - Existing data, sessions and API keys stay usable.
+  - Existing data, sessions and API keys stay usable. A retry with an `Idempotency-Key` used before the upgrade returns
+    the stored response in the 0.6.5 format.
 - **Rollback.** After V094 has run, going back to 0.6.5 means restoring the PostgreSQL backup taken before the upgrade,
   together with the 0.6.5 images and configuration. If documents were published, switched to another version,
   deactivated or deleted after the upgrade, also restore the OpenSearch snapshot, so that search matches the restored
-  database: delete the indexes the snapshot contains, then restore them as described in the 0.6.5 notes. Documents
-  published after the upgrade must be published again after the rollback (see [Rollback](#general-steps)).
+  database. Use the 0.6.5 configuration and the snapshot `pre-0.6.6`: its indexes all still exist
+  (`GET _snapshot/pre-upgrade/pre-0.6.6` lists them), so delete each one, then restore them as described in the 0.6.5
+  notes. The graph store does not need to be restored. Documents published after the upgrade must be published again
+  after the rollback (see [Rollback](#general-steps)).
+- **Compose: if the Integration API answers `502` after only Backend was restarted**, restart `edge` as well.
 - Verify the package with `--purpose signed-release`, update the image tags to 0.6.6 and restart Frontend, Backend,
   Worker and Beat.
 

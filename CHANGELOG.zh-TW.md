@@ -17,7 +17,7 @@
 
 ### 變更
 
-- **整合 API（不相容）：**`POST /api/public/v1/responses` 一律搜尋專案當下所有可提問的生效文件。請求帶有非 null 的 `nomosmart:scope` 時回 `400 unsupported_parameter`，不會呼叫模型。移除回應欄位 `nomosmart:selected_document_ids` 與 `nomosmart:selected_document_version_ids`；新欄位 `nomosmart:referenced_documents` 列出答案引用的文件（`document_id`、`document_version_id`、`title`），每份只列一次，沒有引用時為空陣列；串流時在 `response.completed` 才有內容。需要區隔內容時，請使用不同的專案，並讓每把 API Key 只能使用自己的專案。
+- **整合 API（不相容）：**`POST /api/public/v1/responses` 一律搜尋專案當下所有可提問的生效文件。請求帶有非 null 的 `nomosmart:scope` 時回 `400 unsupported_parameter`，不會呼叫模型。移除回應欄位 `nomosmart:selected_document_ids` 與 `nomosmart:selected_document_version_ids`；新欄位 `nomosmart:referenced_documents` 列出答案引用的文件（`document_id`、`document_version_id`、`title` 為文件名稱），每份只列一次，沒有引用時為空陣列；串流時在 `response.completed` 才有內容。需要區隔內容時，請使用不同的專案，並讓每把 API Key 只能使用自己的專案。
 - 專案問答：在專案中提問時，一律搜尋當下所有可提問的生效文件，不再挑選文件。從某份文件開啟的問答只問那一份。列出 2 份以上文件的舊對話可以查看與匯出，不能繼續提問；要繼續請新增對話。
 - 批次驗證：CSV 範本不再有 `selected_document_ids` 欄。在專案問答中，這一欄有值的檔案會被拒絕並列出資料列號；整欄空白仍可使用。
 - API（提問與驗證）：`POST /api/v1/responses` 的 `nomosmart:scope.document_version_ids` 與驗證執行的 `selected_document_version_ids` 改為選填。不帶時搜尋整個專案，回應不列出版本 id；新欄位 `document_scope` 為 `all` 或 `selected`。超過 1 份文件時回 `422 retrieval_scope_too_large`；改變對話原本範圍的提問回 `409 conversation_scope_locked`。
@@ -29,6 +29,7 @@
 
 ### 修正
 
+- 專案標題與專案設定顯示實際的文件數，不再固定顯示 0。
 - 大型專案：開啟專案問答、匯入頁與指定參考文件時，不再一次讀取專案的全部文件。
 
 ### 相依套件

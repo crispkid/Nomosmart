@@ -39,6 +39,10 @@
 
      可先用 `helm template` 加同樣的參數，確認第 1 次會產生 migration 與 bootstrap Job。
      版本說明沒有列出新移轉時，升級一次即可。
+
+     新的 Pod 要等 `bootstrap.waitSeconds`（預設 600 秒）後才會回報
+     `database_migration_target_missing`，所以 `helm upgrade --wait` 可能先逾時。如果已經試過
+     只升級一次，直接從第 1 步開始即可，不需要先回復版本。
 5. **完成並確認。** 完成 bootstrap、一般管理員登入與 finalize，再確認服務就緒、可以登入、
    既有資料可以讀取。
 
@@ -84,15 +88,16 @@
   - 清單無法重建，只有升級前的 PostgreSQL 備份還保有內容。
   - 移轉結束前，對 `public_api_request_logs` 的寫入會等待。所需時間與 WAL 隨清單大小增加。可以事先查詢大小：`SELECT count(*), sum(jsonb_array_length(selected_document_ids)) FROM public_api_request_logs WHERE jsonb_typeof(selected_document_ids) = 'array'`。Helm 上的資料庫很大時，請調高 `migration.activeDeadlineSeconds`（預設 900）。
   - 稽核紀錄 `migration.chg625.public_api_document_lists` 會記下清空與保留的筆數。
-- **升級前請備份 PostgreSQL，並建立 OpenSearch snapshot。** 先停止 Frontend、Backend、Worker 與 Beat，讓兩者停在同一個時間點。snapshot 的做法與 [0.6.5 說明](#升級到-065從-064)相同。
+- **升級前請備份 PostgreSQL，並建立 OpenSearch snapshot。** 先停止 Frontend、Backend、Worker 與 Beat，讓兩者停在同一個時間點。snapshot 的做法與 [0.6.5 說明](#升級到-065從-064)相同：0.6.5 內建的 OpenSearch 同樣需要該處說明的 override；snapshot 請命名為 `pre-0.6.6`。
 - **由安裝工具建立的 Helm 部署**要分兩次升級，V094 才會執行；見[通用步驟](#通用步驟)第 4 步。
 - **設定。** 沒有新增或移除的設定，也不會重建搜尋索引。
 - **升級後的行為。**
   - 專案問答不再挑選文件。列出 2 份以上文件的對話（包含舊版預設全選文件開始的對話）可以查看與匯出，不能繼續提問。
   - 專案問答的批次驗證檔案，請把 `selected_document_ids` 欄留空或刪除。
   - 一次讀取專案全部文件或服務狀態的 API 呼叫方，最多取得 1,000 筆，再以 `X-Next-Cursor` 或 `next_cursor` 接續。
-  - 既有資料、登入工作階段與 API 金鑰都可繼續使用。
-- **版本回復。** V094 執行後，要回到 0.6.5 必須還原升級前的 PostgreSQL 備份，並搭配 0.6.5 的映像與設定。升級後如果曾發布、切換版本、停用或刪除文件，也要還原 OpenSearch snapshot，搜尋才會和還原後的資料庫一致：先刪除 snapshot 內含的索引，再照 0.6.5 說明的方式還原。升級後才發布的文件，回復後要重新發布（見[通用步驟](#通用步驟)的版本回復）。
+  - 既有資料、登入工作階段與 API 金鑰都可繼續使用。使用升級前的 `Idempotency-Key` 重試時，會回傳當時儲存的 0.6.5 格式回應。
+- **版本回復。** V094 執行後，要回到 0.6.5 必須還原升級前的 PostgreSQL 備份，並搭配 0.6.5 的映像與設定。升級後如果曾發布、切換版本、停用或刪除文件，也要還原 OpenSearch snapshot，搜尋才會和還原後的資料庫一致。請使用 0.6.5 的設定與 snapshot `pre-0.6.6`：其中的索引都還在（可用 `GET _snapshot/pre-upgrade/pre-0.6.6` 列出），請逐一刪除，再照 0.6.5 說明的方式還原。圖譜資料庫不需要還原。升級後才發布的文件，回復後要重新發布（見[通用步驟](#通用步驟)的版本回復）。
+- **Compose：只重新啟動 Backend 後，若整合 API 回 `502`**，請一併重新啟動 `edge`。
 - 以 `--purpose signed-release` 驗證安裝包，把映像標籤改為 0.6.6，重新啟動 Frontend、Backend、Worker 與 Beat。
 
 ### 升級到 0.6.5（從 0.6.4）
