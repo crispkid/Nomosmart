@@ -231,15 +231,18 @@ def citation_annotations(answer: str, citations: list[Any], *, project_id: UUID,
     return annotations
 
 
-def referenced_documents(annotations: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """CHG-623 PUBREF623-001: the documents the answer cites, each version once, in the order first cited."""
+def referenced_documents(annotations: list[dict[str, Any]], titles: dict[str, str]) -> list[dict[str, Any]]:
+    """CHG-623 PUBREF623-001: the documents the answer cites, each version once, in the order first cited.
+
+    `titles` holds the document names by document id; an annotation carries only the title of the cited chunk."""
 
     documents: dict[str, dict[str, Any]] = {}
     for annotation in annotations:
         detail = annotation["nomosmart:citation"]
         version_id = str(detail["document_version_id"])
-        documents.setdefault(version_id, {"document_id": str(detail["document_id"]), "document_version_id": version_id,
-                                          "title": annotation["title"]})
+        document_id = str(detail["document_id"])
+        documents.setdefault(version_id, {"document_id": document_id, "document_version_id": version_id,
+                                          "title": titles.get(document_id, "")})
     return list(documents.values())
 
 

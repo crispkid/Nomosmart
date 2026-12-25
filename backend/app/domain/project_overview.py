@@ -28,6 +28,15 @@ def _processing_exists():
     )
 
 
+def document_count_expression():
+    return (
+        select(func.count(Document.id))
+        .where(Document.project_id == Project.id, Document.is_deleted.is_(False))
+        .correlate(Project)
+        .scalar_subquery()
+    )
+
+
 def published_document_count_expression():
     return (
         select(func.count(Document.id))
@@ -93,9 +102,9 @@ def project_owners(session: Session, project_ids: Iterable[UUID]) -> dict[UUID, 
 
 
 def project_overview(session: Session, project_id: UUID) -> dict:
-    """Owners, published documents, chunks and derived status of one project."""
+    """Owners, documents, published documents, chunks and derived status of one project."""
     row = session.execute(
-        select(published_document_count_expression(), chunk_count_expression(), derived_status_expression())
+        select(published_document_count_expression(), chunk_count_expression(), derived_status_expression(), document_count_expression())
         .select_from(Project).where(Project.id == project_id)
     ).one()
     return {
@@ -103,6 +112,7 @@ def project_overview(session: Session, project_id: UUID) -> dict:
         "published_document_count": int(row[0] or 0),
         "chunk_count": int(row[1] or 0),
         "derived_status": row[2],
+        "document_count": int(row[3] or 0),
     }
 
 

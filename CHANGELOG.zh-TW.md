@@ -11,6 +11,31 @@
 
 ## [未發佈]
 
+## [0.6.6]
+
+資料庫移轉目標：**094**（新增移轉 V094）。整合 API 有不相容的變更：升級前，請先為呼叫它的應用程式閱讀下方第一項。移轉需要的備份與版本回復，請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.6 說明。
+
+### 變更
+
+- **整合 API（不相容）：**`POST /api/public/v1/responses` 一律搜尋專案當下所有可提問的生效文件。請求帶有非 null 的 `nomosmart:scope` 時回 `400 unsupported_parameter`，不會呼叫模型。移除回應欄位 `nomosmart:selected_document_ids` 與 `nomosmart:selected_document_version_ids`；新欄位 `nomosmart:referenced_documents` 列出答案引用的文件（`document_id`、`document_version_id`、`title` 為文件名稱），每份只列一次，沒有引用時為空陣列；串流時在 `response.completed` 才有內容。需要區隔內容時，請使用不同的專案，並讓每把 API Key 只能使用自己的專案。
+- 專案問答：在專案中提問時，一律搜尋當下所有可提問的生效文件，不再挑選文件。從某份文件開啟的問答只問那一份。列出 2 份以上文件的舊對話可以查看與匯出，不能繼續提問；要繼續請新增對話。
+- 批次驗證：CSV 範本不再有 `selected_document_ids` 欄。在專案問答中，這一欄有值的檔案會被拒絕並列出資料列號；整欄空白仍可使用。
+- API（提問與驗證）：`POST /api/v1/responses` 的 `nomosmart:scope.document_version_ids` 與驗證執行的 `selected_document_version_ids` 改為選填。不帶時搜尋整個專案，回應不列出版本 id；新欄位 `document_scope` 為 `all` 或 `selected`。超過 1 份文件時回 `422 retrieval_scope_too_large`；改變對話原本範圍的提問回 `409 conversation_scope_locked`。
+- 匯入頁：文件每次載入 50 份，按「載入更多」接續，可依名稱搜尋、依狀態篩選，統計數字涵蓋整個專案。排序保留最後更新時間與名稱；移除依狀態與依進度排序，搜尋不再比對來源與負責人。
+- 引用：指定參考文件時改為輸入名稱搜尋，也可以用鍵盤操作。
+- API（文件）：`GET /api/v1/projects/{project_id}/documents` 最多回傳最近更新的 1,000 份文件；還有更多時，以 `X-Next-Cursor` 標頭接續 `documents/page`。`documents/page` 可使用 `q`、`state`、`sort` 與可重複的 `document_id`；新增 `documents/summary` 回傳各狀態的數量。
+- API（服務狀態）：`GET /api/v1/projects/{project_id}/serving-status` 不帶 `limit` 時最多回傳 1,000 份文件，還有更多時附上 `next_cursor`。摘要仍涵蓋整個專案。
+- 資料庫：移轉 V094 清空舊的整合 API 提問紀錄中保存的文件清單。問題、答案、引用與其他欄位都不變。
+
+### 修正
+
+- 專案標題與專案設定顯示實際的文件數，不再固定顯示 0。
+- 大型專案：開啟專案問答、匯入頁與指定參考文件時，不再一次讀取專案的全部文件。
+
+### 相依套件
+
+- 後端映像（amd64）：Ubuntu 套件改用 2026-12-24 的 snapshot（`UBUNTU_SNAPSHOT=20261224T040000Z`），其中 glibc 為 2.39-0ubuntu8.14。
+
 ## [0.6.5]
 
 資料庫移轉目標：**093**（新增移轉 V077 到 V093）。移轉需要的空間與時間、搜尋索引重建、新增與移除的設定、Helm 分兩次升級與版本回復，請見 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.5 說明。

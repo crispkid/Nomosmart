@@ -12,6 +12,54 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.6.6]
+
+Database migration target: **094** (new migration V094). The Integration API has incompatible changes: read the first
+entry below before upgrading an application that calls it. Read the 0.6.6 notes in [UPGRADING.md](UPGRADING.md) for the
+backup the migration needs and for rolling back.
+
+### Changed
+
+- **Integration API (incompatible):** `POST /api/public/v1/responses` always searches every active document of the
+  project that is ready for questions. A request with a non-null `nomosmart:scope` answers
+  `400 unsupported_parameter` without calling a model. The response fields `nomosmart:selected_document_ids` and
+  `nomosmart:selected_document_version_ids` are removed; the new field `nomosmart:referenced_documents` lists the
+  documents the answer cites (`document_id`, `document_version_id` and the document name as `title`), each once, and
+  is empty when nothing is cited. When streaming, it is filled in `response.completed`. To separate content, use
+  different projects and grant each API key only its own.
+- Project chat: a question in a project searches every active document that is ready at that moment, and the document
+  selection is gone. Chat opened from one document asks only that document. Earlier conversations that list two or
+  more documents can be read and exported but not continued; start a new conversation to keep asking.
+- Batch validation: the CSV template no longer has the `selected_document_ids` column. In a project chat, a file with
+  values in that column is refused with the row numbers; an empty column still works.
+- API (questions and validation): `nomosmart:scope.document_version_ids` of `POST /api/v1/responses` and
+  `selected_document_version_ids` of a validation run are optional. Without them the whole project is searched and the
+  response lists no version ids; the new field `document_scope` says `all` or `selected`. More than one document answers
+  `422 retrieval_scope_too_large`, and a question that changes the scope of its conversation answers
+  `409 conversation_scope_locked`.
+- Import page: documents load 50 at a time with "Load more", and can be searched by name and filtered by state. The
+  counts cover the whole project. Sorting offers last updated and name; sorting by status and by progress is removed,
+  and search no longer matches the source or the owner.
+- References: the target document of a reference is found by typing its name, also with the keyboard.
+- API (documents): `GET /api/v1/projects/{project_id}/documents` returns at most the 1,000 most recently updated
+  documents; when there are more, the `X-Next-Cursor` header continues at `documents/page`. `documents/page` accepts
+  `q`, `state`, `sort` and repeated `document_id`, and the new `documents/summary` returns the counts per state.
+- API (serving status): `GET /api/v1/projects/{project_id}/serving-status` without `limit` returns at most 1,000
+  documents and adds `next_cursor` when there are more. The summary still covers the whole project.
+- Database: migration V094 clears the document lists that earlier Integration API question records stored. Questions,
+  answers, citations and every other field stay as they are.
+
+### Fixed
+
+- The header and the settings of a project show its number of documents instead of 0.
+- Large projects: the project chat, the import page and reference assignment no longer read every document of the
+  project when they open.
+
+### Dependencies
+
+- Backend image (amd64): Ubuntu packages come from the 2026-12-24 snapshot (`UBUNTU_SNAPSHOT=20261224T040000Z`), with
+  glibc 2.39-0ubuntu8.14.
+
 ## [0.6.5]
 
 Database migration target: **093** (new migrations V077 to V093). Read the 0.6.5 notes in

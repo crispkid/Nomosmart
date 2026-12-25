@@ -162,12 +162,6 @@ def list_projects(
         .correlate(Project)
         .scalar_subquery()
     )
-    document_count = (
-        select(func.count(Document.id))
-        .where(Document.project_id == Project.id, Document.is_deleted.is_(False))
-        .correlate(Project)
-        .scalar_subquery()
-    )
     published_version_count = (
         select(func.count(DocumentVersion.id))
         .join(Document, Document.id == DocumentVersion.document_id)
@@ -219,7 +213,7 @@ def list_projects(
         select(
             Project,
             current_roles.label("current_user_project_roles"),
-            document_count.label("document_count"),
+            _overview.document_count_expression().label("document_count"),
             published_version_count.label("published_version_count"),
             last_activity.label("last_activity_at"),
             archive_cleanup_status.label("archive_cleanup_status"),
