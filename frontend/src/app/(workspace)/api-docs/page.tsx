@@ -102,6 +102,7 @@ const jsonAnswerExample = `{
           "document_id": "<document_id>",
           "document_version_id": "<document_version_id>",
           "chunk_id": "<chunk_id>",
+          "title": "<beginning_of_cited_text>",
           "excerpt": "...",
           "score": 0.8123
         }

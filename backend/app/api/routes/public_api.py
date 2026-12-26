@@ -31,7 +31,6 @@ from app.core.errors import AppError
 from app.db.models import (
     AIModel,
     ChatFeedbackEvent,
-    Document,
     IdempotencyKey,
     IntegrationClient,
     IntegrationClientProjectScope,
@@ -170,7 +169,6 @@ def create_public_response(
         log.system_prompt_version_id = provider_stream.system_prompt_version_id
         log.system_prompt_content_hash = provider_stream.system_prompt_content_hash
         log.system_prompt_layers = provider_stream.system_prompt_layers
-        titles = _document_titles(session, citations)
         session.commit()
     except AppError as exc:
         _settle_failed_operation(session, request, idempotency_key, operation.id, exc)
@@ -192,7 +190,7 @@ def create_public_response(
             system_prompt_content_hash=provider_stream.system_prompt_content_hash,
             llm_model_id=chat_model.id if chat_model else None,
             latency_ms=token_latency,
-            extra={"nomosmart:referenced_documents": referenced_documents(annotations or [], titles), "nomosmart:context": turn.extension()},
+            extra={"nomosmart:referenced_documents": referenced_documents(annotations or []), "nomosmart:context": turn.extension()},
         )
 
     async def events():
@@ -330,14 +328,6 @@ def create_public_feedback(
     return result
 
 
-def _document_titles(session: Session, citations: list[ProjectChatCitation]) -> dict[str, str]:
-    """Names of the documents behind the citations, for `nomosmart:referenced_documents`."""
-    ids = {citation.document_id for citation in citations}
-    if not ids:
-        return {}
-    return {str(document_id): title for document_id, title in session.execute(select(Document.id, Document.title).where(Document.id.in_(ids)))}
-
-
 def _run_public_chat(
     session: Session,
     request: Request,
@@ -434,7 +424,7 @@ def _run_public_chat(
             system_prompt_content_hash=provider_result.system_prompt_content_hash,
             llm_model_id=chat_model.id if chat_model else None,
             latency_ms=latency_ms,
-            extra={"nomosmart:referenced_documents": referenced_documents(annotations, _document_titles(session, citations)), "nomosmart:context": turn.extension()},
+            extra={"nomosmart:referenced_documents": referenced_documents(annotations), "nomosmart:context": turn.extension()},
         ),
     )
     resource = json.loads(json.dumps(resource, default=str))
