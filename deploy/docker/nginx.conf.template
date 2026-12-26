@@ -1,14 +1,20 @@
 log_format nomosmart_safe '$remote_addr [$time_local] "$request_method $uri $server_protocol" $status $body_bytes_sent';
 access_log /var/log/nginx/access.log nomosmart_safe;
 
+# CHG-631 EDGE631-001: Backend and Frontend containers can get a new address when they are
+# replaced, so their names are looked up again every 2 seconds. Needs nginx 1.27.3 or later.
+resolver ${NGINX_LOCAL_RESOLVERS} valid=2s;
+
 # CHG-579 EDGE579-001: reused upstream connections (HTTP/1.1 keep-alive).
 upstream nomosmart_frontend {
-    server ${FRONTEND_EDGE_AUTHORITY};
+    zone nomosmart_frontend 64k;
+    server ${FRONTEND_EDGE_AUTHORITY}${FRONTEND_EDGE_RESOLVE};
     keepalive 16;
 }
 
 upstream nomosmart_backend {
-    server ${BACKEND_EDGE_AUTHORITY};
+    zone nomosmart_backend 64k;
+    server ${BACKEND_EDGE_AUTHORITY}${BACKEND_EDGE_RESOLVE};
     keepalive 16;
 }
 
@@ -37,8 +43,6 @@ server {
     ssl_certificate_key /etc/nginx/tls/tls.key;
     ssl_protocols TLSv1.2 TLSv1.3;
     server_tokens off;
-
-    resolver 127.0.0.11 valid=10s ipv6=off;
 
     location = /edge-health {
         access_log off;
