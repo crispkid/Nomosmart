@@ -212,37 +212,39 @@ def citation_payload(citation: Any, *, channel: Channel) -> dict[str, Any]:
 
 
 def citation_annotations(answer: str, citations: list[Any], *, project_id: UUID, frontend_origin: str, channel: Channel) -> list[dict[str, Any]]:
-    """One `url_citation` per marker `[n]` in the compact answer, pointing at citation n."""
+    """One `url_citation` per marker `[n]` in the compact answer, pointing at citation n.
+
+    CHG-632 CITETITLE632-001: `title` is the document's name; `nomosmart:citation` keeps the cited chunk's own title,
+    which is the beginning of its text."""
 
     annotations: list[dict[str, Any]] = []
     for match in _CITATION_MARKER.finditer(answer or ""):
         ordinal = int(match.group(1))
         if ordinal < 1 or ordinal > len(citations):
             continue
-        detail = citation_payload(citations[ordinal - 1], channel=channel)
+        citation = citations[ordinal - 1]
+        detail = citation_payload(citation, channel=channel)
+        document_title = citation.get("document_title") if isinstance(citation, dict) else citation.document_title
         annotations.append({
             "type": "url_citation",
             "url": f"{frontend_origin.rstrip('/')}/project/{project_id}/knowledge/{detail['document_id']}",
             "start_index": match.start(),
             "end_index": match.end(),
-            "title": detail.get("title") or "",
+            "title": document_title or "",
             "nomosmart:citation": detail,
         })
     return annotations
 
 
-def referenced_documents(annotations: list[dict[str, Any]], titles: dict[str, str]) -> list[dict[str, Any]]:
-    """CHG-623 PUBREF623-001: the documents the answer cites, each version once, in the order first cited.
-
-    `titles` holds the document names by document id; an annotation carries only the title of the cited chunk."""
+def referenced_documents(annotations: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """CHG-623 PUBREF623-001: the documents the answer cites, each version once, in the order first cited."""
 
     documents: dict[str, dict[str, Any]] = {}
     for annotation in annotations:
         detail = annotation["nomosmart:citation"]
         version_id = str(detail["document_version_id"])
-        document_id = str(detail["document_id"])
-        documents.setdefault(version_id, {"document_id": document_id, "document_version_id": version_id,
-                                          "title": titles.get(document_id, "")})
+        documents.setdefault(version_id, {"document_id": str(detail["document_id"]), "document_version_id": version_id,
+                                          "title": annotation["title"]})
     return list(documents.values())
 
 
