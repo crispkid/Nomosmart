@@ -22,6 +22,31 @@ package.
 3. **Stop old writers.** Pause old import and directory-sync producers and stop the old
    Workers and Beat. Update Frontend, Backend, Worker and Beat together so that two
    versions never write at the same time.
+   - **Helm:** to stop the application, for example before the backups that a version's notes
+     ask for, scale its four components to zero and wait until no application Pod is listed.
+     The databases and other bundled services keep running, and `beat.haEnabled` makes no
+     difference. Users cannot sign in until the upgrade is done.
+
+     ```sh
+     kubectl --context <context> -n <namespace> scale deployment --replicas=0 -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component in (frontend,backend,worker,beat)'
+     ```
+
+     ```sh
+     kubectl --context <context> -n <namespace> get pods --field-selector=status.phase=Running -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component in (frontend,backend,worker,beat)'
+     ```
+
+     The next `helm upgrade` starts Worker and Beat again, and also Frontend and Backend when
+     they have no autoscaler. **With `autoscaling.frontend.enabled` or
+     `autoscaling.backend.enabled`, that component stays at zero**: the autoscaler pauses at
+     zero, the chart leaves the number of Pods to it, and `helm upgrade --wait` still reports
+     success. After the last `helm upgrade` of the version, scale it to its `replicaCount`
+     yourself; the autoscaler then takes over again.
+
+     ```sh
+     kubectl --context <context> -n <namespace> scale deployment --replicas=<replicaCount> -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component=<frontend or backend>'
+     ```
+
+     In every case, check with `kubectl get deployment` that all four components are ready.
 4. **Migrate the database forward.** Use the normal migration flow to reach the target
    version. Fresh databases start from the baseline and apply every later migration.
    Never edit historical SQL or drop history fields by hand.
@@ -57,8 +82,11 @@ package.
      The new Pods report `database_migration_target_missing` only after
      `bootstrap.waitSeconds` (600 seconds by default), so `helm upgrade --wait` can time out
      first. If you already tried a single upgrade, continue with step 1; no rollback is needed.
-5. **Finish and check.** Complete bootstrap, normal-administrator sign-in and
-   finalization, then check readiness, sign-in and that existing data can be read.
+5. **Finish and check.** Check readiness, sign-in and that existing data can be read. A
+   deployment that has already been finalized (`bootstrap.deploymentPhase` for Helm,
+   `DEPLOYMENT_PHASE` for Compose, is `operational`) does not run finalization again after an
+   upgrade, unless that version's notes ask for it. If it has not been finalized yet, complete
+   bootstrap, normal-administrator sign-in and finalization first.
 
 **Rollback.** Rolling back the application and rolling back the schema are different
 operations. Do not drop new tables to downgrade, and do not let old Workers write data in
