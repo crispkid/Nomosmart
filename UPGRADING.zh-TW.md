@@ -17,6 +17,29 @@
    部署的差異。
 3. **停止舊的寫入程序。** 暫停舊的匯入與目錄同步 producer，停止舊的 Worker 與 Beat。
    Frontend、Backend、Worker 與 Beat 一起更新，避免兩個版本同時寫入。
+   - **Helm：** 需要停止應用程式時（例如版本說明要求先備份），把四個元件縮到 0，等到不再列出
+     任何應用程式的 Pod。資料庫與其他內建服務會繼續執行，`beat.haEnabled` 的設定不影響做法。
+     升級完成前，使用者無法登入。
+
+     ```sh
+     kubectl --context <context> -n <namespace> scale deployment --replicas=0 -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component in (frontend,backend,worker,beat)'
+     ```
+
+     ```sh
+     kubectl --context <context> -n <namespace> get pods --field-selector=status.phase=Running -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component in (frontend,backend,worker,beat)'
+     ```
+
+     下一次 `helm upgrade` 會重新啟動 Worker 與 Beat；Frontend 與 Backend 沒有使用自動擴展時也會
+     一起啟動。**設定 `autoscaling.frontend.enabled` 或 `autoscaling.backend.enabled` 時，該元件會
+     停在 0**：自動擴展在 0 時暫停，chart 又把 Pod 數交給它決定，而 `helm upgrade --wait` 仍會回報
+     成功。請在該版最後一次 `helm upgrade` 之後，自行調回 `replicaCount` 的數量，自動擴展就會
+     恢復運作。
+
+     ```sh
+     kubectl --context <context> -n <namespace> scale deployment --replicas=<replicaCount> -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component=<frontend 或 backend>'
+     ```
+
+     不論哪種設定，最後都用 `kubectl get deployment` 確認四個元件都已就緒。
 4. **資料庫向前移轉。** 用正常的移轉流程升到目標版本；全新資料庫從基線開始套用之後所有移轉。
    不可修改歷史 SQL，也不可手動刪除歷史欄位。
    - 目前的目標版本與 checksum 以[移轉契約](deploy/migrations/release-contract.json)為準。
@@ -43,8 +66,10 @@
      新的 Pod 要等 `bootstrap.waitSeconds`（預設 600 秒）後才會回報
      `database_migration_target_missing`，所以 `helm upgrade --wait` 可能先逾時。如果已經試過
      只升級一次，直接從第 1 步開始即可，不需要先回復版本。
-5. **完成並確認。** 完成 bootstrap、一般管理員登入與 finalize，再確認服務就緒、可以登入、
-   既有資料可以讀取。
+5. **完成並確認。** 確認服務就緒、可以登入、既有資料可以讀取。已經完成過 finalize 的部署
+   （Helm 的 `bootstrap.deploymentPhase`、Compose 的 `DEPLOYMENT_PHASE` 是 `operational`）升級後
+   不用再跑一次，除非該版說明要求。還沒完成過的部署，請先完成 bootstrap、一般管理員登入與
+   finalize。
 
 **版本回復。** 應用程式回復與資料庫結構回復是兩件不同的事。不要用刪表的方式降版，也不要讓
 舊的 Worker 寫入新格式的資料。請用保留的快照與相容的版本復原。
