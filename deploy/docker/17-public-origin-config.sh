@@ -23,6 +23,29 @@ FRONTEND_EDGE_AUTHORITY=${FRONTEND_EDGE_UPSTREAM#http://}
 BACKEND_EDGE_AUTHORITY=${BACKEND_EDGE_UPSTREAM#http://}
 export FRONTEND_EDGE_AUTHORITY BACKEND_EDGE_AUTHORITY
 
+# CHG-631 EDGE631-003: nginx looks names up in DNS only. IP addresses and names from /etc/hosts
+# (Compose extra_hosts) keep the lookup at start, which reads both.
+edge_resolve_option() {
+  case "$1" in '['*) return 0 ;; esac
+  edge_host=${1%:*}
+  case "$edge_host" in *[!0-9.]*) ;; *) return 0 ;; esac
+  if awk -v name="$edge_host" '{ sub(/#.*/, ""); for (i = 2; i <= NF; i++) if (tolower($i) == tolower(name)) found = 1 } END { exit !found }' /etc/hosts; then
+    return 0
+  fi
+  printf ' resolve'
+}
+FRONTEND_EDGE_RESOLVE=$(edge_resolve_option "$FRONTEND_EDGE_AUTHORITY")
+BACKEND_EDGE_RESOLVE=$(edge_resolve_option "$BACKEND_EDGE_AUTHORITY")
+# Set by the official image from /etc/resolv.conf (NGINX_ENTRYPOINT_LOCAL_RESOLVERS in docker-compose.yml).
+if [ -z "${NGINX_LOCAL_RESOLVERS:-}" ]; then
+  if [ -n "$FRONTEND_EDGE_RESOLVE$BACKEND_EDGE_RESOLVE" ]; then
+    echo 'No DNS server is available to look up Backend and Frontend; check /etc/resolv.conf and the edge image' >&2
+    exit 2
+  fi
+  NGINX_LOCAL_RESOLVERS=127.0.0.11
+fi
+export FRONTEND_EDGE_RESOLVE BACKEND_EDGE_RESOLVE NGINX_LOCAL_RESOLVERS
+
 # Initial normal-admin sign-in is reachable only from the deployment allowlist.
 NOMOSMART_ONBOARDING_ACCESS_RULES=''
 if [ "${DEPLOYMENT_PHASE:-operational}" = onboarding ]; then

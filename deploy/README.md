@@ -260,6 +260,18 @@ validates settings before nginx template expansion. Keep this script executable.
 sets the public proxy's idle-read timeout, not a Provider timeout. Existing edge
 TLS, host bindings, body limits and onboarding source restrictions are unchanged.
 
+The edge looks up the Backend and Frontend names again every 2 seconds, so it follows a
+replaced container to its new address without a restart, and it starts even while one of
+them is stopped. The DNS servers come from the edge container's own `/etc/resolv.conf`.
+If you change `BACKEND_EDGE_UPSTREAM` or `FRONTEND_EDGE_UPSTREAM`:
+
+- Use a Compose service name or a full DNS name. A short name that only works through a
+  DNS search domain is not found.
+- An IP address, or a name you add to the edge with `extra_hosts`, is read once when the
+  edge starts. Recreate the edge after changing it.
+
+A custom `EDGE_IMAGE` must be based on the official nginx image, version 1.27.3 or later.
+
 Helm creates a separate `*-public-api` Ingress by default, sharing the main
 Ingress hosts, TLS, class and effective source/security annotations (including
 the onboarding allowlist). Public-only buffering and upstream retry are disabled.
