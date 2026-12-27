@@ -23,6 +23,9 @@ TOKEN_PATTERNS = (
     re.compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"),
 )
 
+TRACEBACK_HEADER = "Traceback (most recent call last):"
+URL_CREDENTIALS = re.compile(r"://[^\s/@]*:[^\s/]*@")
+
 
 class InstallerError(RuntimeError):
     exit_code = 30
@@ -45,6 +48,23 @@ class CommandResult:
     returncode: int
     stdout: str
     stderr: str
+
+
+def failure_cause(output: str) -> str | None:
+    """CHG-634 INSTERR634-001/002: the one line of a failed command's output that says why it failed.
+
+    Output of a failed Python check: the exception line of the last traceback. The lines after it (SQL,
+    parameters, setting values, kubectl's own "command terminated") are never used. Any other output: its first line.
+    """
+    lines = [line.rstrip() for line in output.splitlines() if line.strip()]
+    if not lines:
+        return None
+    cause = lines[0]
+    if TRACEBACK_HEADER in lines:
+        last = len(lines) - 1 - lines[::-1].index(TRACEBACK_HEADER)
+        # Stack frames are indented; the exception line is the first one that is not.
+        cause = next((line for line in lines[last + 1:] if not line[0].isspace()), cause)
+    return URL_CREDENTIALS.sub("://[REDACTED]@", cause.strip())
 
 
 class Redactor:
@@ -171,10 +191,7 @@ class Runner:
             detail = (
                 f"{command[0]} returned protected error output"
                 if sensitive_output
-                else next(
-                    (line.strip() for line in (stderr or stdout).splitlines() if line.strip()),
-                    f"{command[0]} exited {returncode}",
-                )
+                else failure_cause(stderr or stdout) or f"{command[0]} exited {returncode}"
             )
             raise InstallerError(f"{command[0]} failed: {detail[:500]}")
         return result
