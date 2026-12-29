@@ -480,6 +480,12 @@ class PipelineRunDetail(PipelineSummary):
     steps: list[PipelineStepSummary] = Field(default_factory=list)
 
 
+class PipelineRunDetailList(BaseModel):
+    """The requested runs that are visible in the project, in the order asked for (CHG-635)."""
+
+    items: list[PipelineRunDetail]
+
+
 class RetryPipelineStepPayload(BaseModel):
     step_name: str = Field(min_length=1, max_length=100)
 

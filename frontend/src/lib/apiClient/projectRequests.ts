@@ -127,6 +127,15 @@ export async function startDocumentExtraction(apiFetch: ApiFetch, projectId: str
 export async function getPipelineDetail(apiFetch: ApiFetch, projectId: string, documentId: string, versionId: string, pipelineId: string, signal?: AbortSignal) {
   return apiJson<PipelineRunDetail>(apiFetch, `/projects/${projectId}/documents/${documentId}/versions/${versionId}/pipelines/${pipelineId}`, { signal });
 }
+/** The named runs in one request; runs of deleted documents and of other projects are left out. More than 100 are read
+ * in groups, so the address stays within the 8 KB a proxy accepts. */
+export async function getPipelineDetails(apiFetch: ApiFetch, projectId: string, pipelineIds: string[], signal?: AbortSignal) {
+  const groups: string[][] = [];
+  for (let index = 0; index < pipelineIds.length; index += 100) groups.push(pipelineIds.slice(index, index + 100));
+  const lists = await Promise.all(groups.map((ids) => apiJson<{ items: PipelineRunDetail[] }>(apiFetch,
+    `/projects/${projectId}/documents/pipelines?${new URLSearchParams(ids.map((id) => ["pipeline_id", id]))}`, { signal })));
+  return lists.flatMap((list) => list.items);
+}
 export async function getKnowledgeDetail(apiFetch: ApiFetch, projectId: string, documentId: string, signal?: AbortSignal) {
   return apiJson<KnowledgeDetailResponse>(apiFetch, `/projects/${projectId}/documents/${documentId}/knowledge`, { signal });
 }

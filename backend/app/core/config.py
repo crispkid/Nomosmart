@@ -580,18 +580,28 @@ _SHARED_NEO4J_DRIVERS: dict[tuple, Any] = {}
 _SHARED_NEO4J_LOCK = threading.Lock()
 
 
+# GRAPHDOWN635-002: an API request gives up on an unavailable Neo4j after at most about 11 seconds (one retry window
+# plus one last connection attempt). An idle connection is checked before use, because a server that stopped answering
+# would otherwise hold the request until the operating system gives up. A query that is running is not cut off.
+API_NEO4J_LIMITS = {"max_transaction_retry_time": 5, "connection_timeout": 2, "connection_acquisition_timeout": 5, "liveness_check_timeout": 0}
+
+
 def shared_neo4j_driver(settings: Settings):
     """Process-wide application driver; a driver owns a connection pool.
 
     Keyed by process id so forked workers never reuse a parent's sockets, and by
-    the credential digest so a settings change gets a new driver.
+    the credential digest so a settings change gets a new driver. API requests use
+    a driver with short limits; background jobs keep the driver's own retry time.
     """
+    from app.core.middleware import REQUEST_METHOD
+
+    in_request = REQUEST_METHOD.get() is not None
     credential = hashlib.sha256(settings.neo4j_password.get_secret_value().encode("utf-8")).hexdigest()
-    key = (os.getpid(), settings.neo4j_uri, settings.neo4j_username.get_secret_value(), credential, settings.neo4j_ca_cert_path)
+    key = (os.getpid(), settings.neo4j_uri, settings.neo4j_username.get_secret_value(), credential, settings.neo4j_ca_cert_path, in_request)
     with _SHARED_NEO4J_LOCK:
         driver = _SHARED_NEO4J_DRIVERS.get(key)
         if driver is None:
-            driver = create_neo4j_driver(settings)
+            driver = create_neo4j_driver(settings, **(API_NEO4J_LIMITS if in_request else {}))
             _SHARED_NEO4J_DRIVERS[key] = driver
         return driver
 
