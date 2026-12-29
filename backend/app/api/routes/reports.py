@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, case, func, or_, select
+from sqlalchemy import and_, case, func, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -35,7 +35,7 @@ from app.db.models import AIModel, AIModelUsageEvent, ApprovalRequest, ChatFeedb
 from app.db.session import get_db
 from app.domain.report_policy import ReportScopePolicy
 from app.domain import report_summary_cache
-from app.domain.system_prompts import NO_ANSWER_PREFIXES
+from app.domain.answer_gaps import UNANSWERED_QUESTIONS_TOPIC, no_answer, unanswered_questions
 from app.domain import approval_insights as _insights
 from app.security.context import IdentityContext, get_identity_context
 from app.services.audit import add_audit
@@ -57,6 +57,7 @@ REPORT_TOPICS = {
     "validation_run_metrics",
     "model_usage_metrics",
     "alert_metrics",
+    UNANSWERED_QUESTIONS_TOPIC,
 }
 
 TOPIC_COLUMNS: dict[str, list[str]] = {
@@ -70,6 +71,7 @@ TOPIC_COLUMNS: dict[str, list[str]] = {
     "validation_run_metrics": ["project_id", "project_name", "validation_runs", "completed_runs", "failed_runs", "pass_rate", "failed_questions", "manual_review_count"],
     "model_usage_metrics": ["model_type", "ai_model_name", "provider", "project_name", "usage_purpose", "source_channel", "call_count", "success_count", "failure_count", "input_tokens", "output_tokens", "total_tokens", "embedding_tokens", "token_count_status", "native_pdf_documents", "ocr_pages", "page_count_status", "ocr_images", "image_count_status", "vector_count", "chunk_count", "avg_latency_ms", "p95_latency_ms", "provider_reported_cost", "estimated_cost", "currency", "cost_source", "error_rate"],
     "alert_metrics": ["level", "alert_type", "project_id", "project_name", "count", "oldest_at"],
+    UNANSWERED_QUESTIONS_TOPIC: ["question", "gap_reason", "ask_count", "last_asked_at", "project_id", "project_name"],
 }
 
 HEADER_LABELS: dict[str, dict[str, dict[str, str]]] = {
@@ -110,6 +112,10 @@ HEADER_LABELS: dict[str, dict[str, dict[str, str]]] = {
         "inbound_references": "被引用數",
         "outbound_references": "引用外部數",
         "no_answer_rate": "無答案率",
+        "question": "問題",
+        "gap_reason": "原因",
+        "ask_count": "被問次數",
+        "last_asked_at": "最近提問時間",
         "validation_pass_rate": "驗證通過率",
         "open_alerts": "未處理告警",
         "completed_runs": "完成次數",
@@ -193,6 +199,10 @@ HEADER_LABELS: dict[str, dict[str, dict[str, str]]] = {
         "inbound_references": "Inbound References",
         "outbound_references": "Outbound References",
         "no_answer_rate": "No-answer Rate",
+        "question": "Question",
+        "gap_reason": "Reason",
+        "ask_count": "Times Asked",
+        "last_asked_at": "Last Asked At",
         "validation_pass_rate": "Validation Pass Rate",
         "open_alerts": "Open Alerts",
         "completed_runs": "Completed Runs",
@@ -901,6 +911,9 @@ def _grouped_topic(
     if topic == "alert_metrics":
         statement = _alert_group_statement(project_ids, date_from, date_to)
         return statement, lambda rows, _first_rank: _alert_mappings(session, rows)
+    if topic == UNANSWERED_QUESTIONS_TOPIC:
+        statement = unanswered_questions(project_ids, date_from, date_to)
+        return statement, lambda rows, _first_rank: [{**row._mapping, "last_asked_at": _iso(row.last_asked_at)} for row in rows]
     raise AppError(
         "report_topic_unsupported",
         unsupported_message,
@@ -1360,11 +1373,6 @@ def _chat_filters(query, project_ids: set[UUID] | None, date_from: datetime | No
     return query
 
 
-def _no_answer():
-    """The question got no answer. An answer marked as needing revision is counted by needs_revision_rate only."""
-    return or_(*(ChatRecord.answer.startswith(prefix, autoescape=True) for prefix in NO_ANSWER_PREFIXES))
-
-
 def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None, _limit: int) -> list[dict]:
     # CHG-524 QBATCH524-006: validation runs and documents are each counted in one query.
     validation_query = select(func.count(ValidationRun.id), func.count(ValidationRun.id).filter(ValidationRun.status == "completed")).where(
@@ -1384,7 +1392,7 @@ def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_
         select(
             func.count(ChatRecord.id).label("chat_count"),
             func.sum(
-                case((_no_answer(), 1), else_=0)
+                case((no_answer(), 1), else_=0)
             ).label("no_answer_count"),
             func.sum(
                 case(
@@ -1399,14 +1407,14 @@ def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_
     )
     chat_row = session.execute(chat_aggregates).one()
     chat_count = int(chat_row.chat_count or 0)
-    no_answer = int(chat_row.no_answer_count or 0)
+    unanswered_count = int(chat_row.no_answer_count or 0)
     cited = int(chat_row.cited_count or 0)
     values = {
         "document_count": document_count,
         "active_documents": active_documents,
         "deleted_documents": deleted_documents,
         "chat_count": chat_count,
-        "no_answer_rate": _rate(no_answer, chat_count),
+        "no_answer_rate": _rate(unanswered_count, chat_count),
         "cited_answer_rate": _rate(cited, chat_count),
         "validation_run_count": validation_total,
         "validation_pass_rate": _rate(validation_completed, validation_total),
@@ -1501,7 +1509,7 @@ def _owner_project_rows(session: Session, project_ids: set[UUID] | None, date_fr
     chat_dates = _date_conditions(ChatRecord.created_at, date_from, date_to)
     chats = _grouped_values(session, ChatRecord.project_id, ids, *chat_dates)
     no_answers = _grouped_values(session, ChatRecord.project_id, ids, *chat_dates,
-        value=func.sum(case((_no_answer(), 1), else_=0)))
+        value=func.sum(case((no_answer(), 1), else_=0)))
     validation_dates = _date_conditions(ValidationRun.created_at, date_from, date_to)
     validations = _grouped_values(session, ValidationRun.project_id, ids, *validation_dates)
     validations_completed = _grouped_values(session, ValidationRun.project_id, ids, ValidationRun.status == "completed", *validation_dates)
@@ -1602,7 +1610,7 @@ def _rag_quality_rows(session: Session, project_ids: set[UUID] | None, date_from
             ChatRecord.project_id,
             func.count(ChatRecord.id).label("qa_count"),
             func.sum(
-                case((_no_answer(), 1), else_=0)
+                case((no_answer(), 1), else_=0)
             ).label("no_answer_count"),
             func.sum(
                 case(

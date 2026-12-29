@@ -7,6 +7,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
+from app.domain.answer_gaps import UNANSWERED_QUESTIONS_TOPIC
 from app.db.models import ApprovalTask, ProjectMember, ProjectOwner
 from app.security.context import IdentityContext
 from app.security.permissions import (
@@ -78,6 +79,9 @@ class ReportScopePolicy:
                 "Report.ModelReport permission is required for model invocation and cost detail",
                 status_code=403,
             )
+        if topic == UNANSWERED_QUESTIONS_TOPIC and "system" not in self.scopes:
+            # CHG-638 GAPSCOPE638-001: what people asked is shown to the owners of the project, not to every report reader.
+            project_ids = (project_ids or set()) & (self.scopes["owner_projects"] or set())
         return ReportPolicyDecision(
             scope=resolved,
             project_ids=project_ids,

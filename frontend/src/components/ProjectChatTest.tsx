@@ -17,6 +17,7 @@ import { ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
 import type { ConversationMode } from "@/lib/api";
 import { useI18n } from "@/lib/i18nClient";
+import { useChatHistorySearch } from "@/lib/useChatHistorySearch";
 import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate } from "@/lib/validationRunPolling";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
@@ -206,6 +207,17 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     return () => controller.abort();
   }, [apiFetch, authReady, projectId, unknownScopeId]);
 
+  // CHG-638 HISTQUI638-001: search results stay apart from the conversations of this page until one is opened or deleted.
+  const search = useChatHistorySearch({ apiFetch, projectId: projectId ?? "", enabled: Boolean(authReady && projectId) && historyStatus === "ready", scopeMode: "published", onError: discardRevokedScope });
+  const listedConversations = search.active
+    ? search.items.filter((item) => fixedVersionId === undefined || sameScopeIds(item.selected_document_version_ids, [fixedVersionId]))
+      .map((item) => conversations.find((conversation) => conversation.id === item.id) ?? conversationFromHistory(item))
+    : orderedConversations;
+  function keepSearched(id: string | null) {
+    const found = search.active ? listedConversations.find((conversation) => conversation.id === id) : undefined;
+    if (found) setConversations((current) => current.some((conversation) => conversation.id === found.id) ? current : [...current, found]);
+  }
+
   async function loadMoreHistory() {
     if (!params?.id || !historyCursor || historyBusy) return;
     const scope = scopeEpoch.current.capture();
@@ -286,6 +298,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
 
   function startScopedConversation() {
     if (!draftUsable || historyStatus !== "ready" || !fixedScopeReady) return;
+    search.clear();
     const existingDraft = conversations.find((conversation) => !conversation.persisted && !conversation.entries.length && sameScopeIds(conversation.scopeIds, draftScopeIds));
     if (existingDraft) {
       activateConversation(existingDraft);
@@ -326,6 +339,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         await deleteProjectChatConversation(apiFetch, params.id, target.id);
       }
       if (!scopeEpoch.current.isCurrent(scope)) return;
+      search.remove(target.id);
       const remaining = conversations.filter((conversation) => conversation.id !== target.id);
       setConversations((current) => current.filter((conversation) => conversation.id !== target.id));
       if (selectionEpoch.current.isCurrent(selection) && target.id === activeConversationId) {
@@ -557,7 +571,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         <ProjectChatDocumentScope readyCount={readyCount} scopeDocument={scopeIds.length === 1 ? knownDocuments[scopeIds[0]] : undefined} scopeIds={scopeIds} sourceLabel={documentSourceLabel} statusRead={servingStatus !== null} />
         <ProjectChatServingStatus servingExpanded={servingExpanded} servingReadinessLabel={servingReadinessLabel} servingStatus={servingStatus} setServingExpanded={setServingExpanded} />
         <div aria-hidden="true" className="project-sidebar-divider" role="separator" />
-        <ProjectChatHistoryList activateConversation={activateConversation} activeConversationId={activeConversationId} currentUser={currentUser} historyBusy={historyBusy} historyCursor={historyCursor} historyError={historyError} historyStatus={historyStatus} loadMoreHistory={loadMoreHistory} orderedConversations={orderedConversations} persistedConversationCount={persistedConversationCount} setDeleteError={setDeleteError} setDeleteTargetId={setDeleteTargetId} />
+        <ProjectChatHistoryList activateConversation={(conversation) => { keepSearched(conversation.id); activateConversation(conversation); }} activeConversationId={activeConversationId} currentUser={currentUser} historyBusy={historyBusy} historyCursor={historyCursor} historyError={historyError} historyStatus={historyStatus} loadMoreHistory={loadMoreHistory} orderedConversations={listedConversations} persistedConversationCount={persistedConversationCount} search={search} setDeleteError={setDeleteError} setDeleteTargetId={(id) => { keepSearched(id); setDeleteTargetId(id); }} />
         <dl className="project-chat-models"><div><dt>LLM</dt><dd>{t("projectChatModelConfigured")}</dd></div><div><dt>Embedding</dt><dd>{t("projectChatModelConfigured")}</dd></div><div><dt>{t("labelIndex")}</dt><dd>{t("projectChatProductionActiveOnly")}</dd></div></dl>
       </aside>
 
