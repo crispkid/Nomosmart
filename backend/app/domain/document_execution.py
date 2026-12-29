@@ -8,6 +8,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 import re
+from typing import Sequence
 from uuid import UUID, uuid4
 
 from sqlalchemy import func, select
@@ -198,13 +199,22 @@ def release_execution(session: Session, *, execution_id: UUID, generation: UUID,
 
 def execution_projection(session: Session, run_id: UUID) -> dict | None:
     """Call only after the existing route's project/version authorization succeeds."""
-    row = session.scalar(select(Execution).where(Execution.run_id == run_id)
-        .order_by(Execution.created_at.desc(), Execution.id.desc()).limit(1))
-    if row is None:
-        return None
-    document = session.get(Execution, row.parent_id) if row.parent_id else row
-    if row.released_at is not None:
-        row = document  # Parser completion is not document completion.
+    return execution_projections(session, [run_id]).get(run_id)
+
+
+def execution_projections(session: Session, run_ids: Sequence[UUID]) -> dict[UUID, dict]:
+    """The newest execution of each run, in at most two queries (CHG-635 PIPEBATCH635-001)."""
+    if not run_ids:
+        return {}
+    newest = list(session.scalars(select(Execution).distinct(Execution.run_id).where(Execution.run_id.in_(run_ids))
+        .order_by(Execution.run_id, Execution.created_at.desc(), Execution.id.desc())))
+    parent_ids = [row.parent_id for row in newest if row.parent_id and row.released_at is not None]
+    parents = {row.id: row for row in session.scalars(select(Execution).where(Execution.id.in_(parent_ids)))} if parent_ids else {}
+    # Parser completion is not document completion.
+    return {row.run_id: _projection(parents.get(row.parent_id, row)) for row in newest}
+
+
+def _projection(row: Execution) -> dict:
     return {"phase": row.phase, "attempt": row.attempt, "progress_revision": row.progress_revision,
             "updated_at": row.updated_at, "heartbeat_at": row.heartbeat_at,
             "completed_units": row.completed_units, "total_units": row.total_units, "unit": row.unit,

@@ -54,8 +54,8 @@ spec:
             {{- include "nomosmart.runtimeSecretVolumeMount" . | nindent 12 }}
             {{- include "nomosmart.internalCaVolumeMount" . | nindent 12 }}
           readinessProbe:
-            # READY544-003: serving readiness leaves out the Worker heartbeat, so a stuck Worker
-            # does not take every backend Pod out of the Service. /api/v1/ready keeps the full check.
+            # READY544-003, GRAPHDOWN635-001: serving readiness leaves out the Worker heartbeat and Neo4j, so
+            # neither takes every backend Pod out of the Service. /api/v1/ready keeps the full check.
             httpGet:
               path: /api/v1/ready/serving
               port: http

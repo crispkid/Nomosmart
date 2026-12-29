@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { getPipelineDetail, getProjectDocumentCounts, listProjectDocumentsPage, readProjectDocuments, type ApiFetch, type DocumentListSort, type DocumentListState, type DocumentSummary } from "@/lib/api";
+import { getPipelineDetails, getProjectDocumentCounts, listProjectDocumentsPage, readProjectDocuments, type ApiFetch, type DocumentListSort, type DocumentListState, type DocumentSummary } from "@/lib/api";
 import { ReadResource } from "@/lib/readResource";
 import type { useDocumentList } from "@/lib/useDocumentList";
 import { useReadResource } from "@/lib/useReadResource";
@@ -42,18 +42,18 @@ export function useDocumentPages({ apiFetch, projectId, enabled, wording, list }
     return () => reads.invalidate();
   }, []);
 
-  // IMPORTPERF538-001 (F3): only running or failed runs are read with the list; the step list of any
-  // other run loads when the user opens it.
-  const hydrate = useCallback((summaries: DocumentSummary[], signal?: AbortSignal) => Promise.all(summaries.map(async (summary) => {
-    const versionId = summary.latest_version?.id, pipelineId = summary.latest_pipeline?.id;
-    if (!versionId || !pipelineId || !needsPipelineDetailUpfront(summary)) return liveDocumentFromSummary(summary, wording());
-    try {
-      const detail = await getPipelineDetail(apiFetch, projectId, summary.id, versionId, pipelineId, signal);
-      return liveDocumentFromSummary(summary, wording(), detail);
-    } catch {
-      return liveDocumentFromSummary(summary, wording());
-    }
-  })), [apiFetch, projectId, wording]);
+  // IMPORTPERF538-001 (F3): only running or failed runs are read with the list, in one request (CHG-635
+  // PIPEBATCH635-002); the step list of any other run loads when the user opens it.
+  const hydrate = useCallback(async (summaries: DocumentSummary[], signal?: AbortSignal) => {
+    const upfront = summaries.flatMap((summary) => summary.latest_version && summary.latest_pipeline?.id && needsPipelineDetailUpfront(summary)
+      ? [summary.latest_pipeline.id] : []);
+    const details = upfront.length ? await getPipelineDetails(apiFetch, projectId, upfront, signal).catch(() => []) : [];
+    const byRun = new Map(details.map((detail) => [detail.id ?? "", detail]));
+    return summaries.map((summary) => {
+      const detail = byRun.get(summary.latest_pipeline?.id ?? "");
+      return liveDocumentFromSummary(summary, wording(), detail?.document_version_id === summary.latest_version?.id ? detail : undefined);
+    });
+  }, [apiFetch, projectId, wording]);
 
   const readPage = useCallback(async (cursor: string | null, signal?: AbortSignal): Promise<Page> => {
     const page = await listProjectDocumentsPage(apiFetch, projectId, { q: query, state, sort, cursor, limit: PAGE_SIZE }, signal);

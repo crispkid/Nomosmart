@@ -334,6 +334,12 @@ This only tolerates occasional readiness latency; it does not speed up requests,
 change health results, or extend liveness (5 seconds), dependency or Ingress
 timeouts. Explicit null, zero, wrong types and out-of-range values are rejected.
 
+The probe calls `/api/v1/ready/serving`, which leaves out the Worker heartbeat and
+Neo4j: without them sign-in, questions and imports still work, so the Pods stay in
+service. While Neo4j is unavailable, graph views and publishing answer 503 within 15
+seconds and work again once it is back. Monitor `/api/v1/ready` to notice a stopped
+Worker or Neo4j; it keeps the full check.
+
 Bundled OpenSearch probes have explicit, bounded budgets: Kubernetes timeout
 10 seconds, curl connection timeout 2 seconds, total curl timeout 8 seconds and
 readiness server wait 5 seconds. Configure `opensearch.probes.timeoutSeconds`

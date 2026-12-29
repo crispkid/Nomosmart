@@ -146,8 +146,13 @@ def _postgresql_status(settings: Settings) -> DependencyStatus:
         return DependencyStatus("postgresql", False, "unreachable")
 
 
-def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | None = None, include_worker: bool = True) -> list[DependencyStatus]:
-    """READY544-001: `include_worker=False` is the serving readiness the Kubernetes probe uses."""
+# READY544-001, GRAPHDOWN635-001: a backend without a Worker or without Neo4j still serves everything else, so the
+# Kubernetes probe leaves both out; the full readiness reports them.
+NOT_NEEDED_TO_SERVE = frozenset({"celery_worker", "neo4j"})
+
+
+def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | None = None, serving: bool = False) -> list[DependencyStatus]:
+    """`serving=True` is the readiness the Kubernetes probe uses."""
     checks = (
         ("postgresql", lambda: _postgresql_status(settings)),
         ("redis", lambda: _redis_status("redis", settings, settings.redis_url.get_secret_value())),
@@ -158,4 +163,4 @@ def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | N
         ("authentication", lambda: _authentication_status(settings)),
         ("celery_worker", lambda: _worker_status(settings)),
     )
-    return [run_check(recorder, name, callback) for name, callback in checks if include_worker or name != "celery_worker"]
+    return [run_check(recorder, name, callback) for name, callback in checks if not serving or name not in NOT_NEEDED_TO_SERVE]

@@ -43,7 +43,7 @@ export {
   activateIntegrationClient, deactivateIntegrationClient, revokeIntegrationClient, listProjectMembers,
   searchProjectMemberCandidates, replaceProjectMember, removeProjectMember, listProjectDocumentsPage, readProjectDocuments, getProjectDocumentCounts,
   uploadProjectDocuments, updateProjectDocumentFile, testDataSourceConnection, createDataSource,
-  queueDataSourceSync, listDataSourceSyncRuns, startDocumentExtraction, getPipelineDetail, getKnowledgeDetail,
+  queueDataSourceSync, listDataSourceSyncRuns, startDocumentExtraction, getPipelineDetail, getPipelineDetails, getKnowledgeDetail,
   createManualChunk, deleteKnowledgeChunk, addChunkTag, deleteChunkTag, autoTagChunk, addDocumentTag,
   deleteDocumentTag, autoTagDocument, getKnowledgeArtifactBlob, retryPipelineStep,
   getDocumentVersionSubmissionEvidence, submitDocumentVersionReview, getApprovalSummary

@@ -26,7 +26,7 @@ from app.domain.document_names import ensure_title_available, validate_title
 from app.domain.tag_store import get_or_create_project_tag
 
 from app.domain.project_access import get_scoped_project as _get_scoped_project, project_capabilities
-from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentCounts, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, KnowledgeTagResponse, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
+from app.api.schemas import ApprovalChatEvidence, ApprovalChunkEvidence, ApprovalRequestResponse, ChunkEditPayload, DocumentReferenceSourceSummary, DocumentReextractPayload, DocumentReextractResponse, DocumentServiceSourceSummary, DocumentCounts, DocumentSummary, DocumentSummaryPage, DocumentDuplicateCheckPayload, DocumentDuplicateCheckResponse, DocumentDuplicateMatch, DocumentUpdateResponse, DocumentUploadResponse, DocumentUploadResult, KnowledgeAutoTagPayload, KnowledgeDetailResponse, KnowledgeTagCreatePayload, KnowledgeTagResponse, DocumentRenamePayload, ExtractionStationState, LifecycleImpactResponse, LifecycleUpdatePayload, ManualChunkCreatePayload, OriginalFileViewerMetadata, PipelineRunDetail, PipelineRunDetailList, PipelineStepSummary, PipelineSummary, ProcessingDebugChunk, ProcessingDebugNode, ProcessingDebugResponse, RetryPipelineStepPayload, StartExtractionPayload, StartExtractionResponse, StationConfirmPayload, SubmissionEvidenceResponse, SubmitReviewPayload, ReviewRoutePerson, ReviewRouteResponse
 from app.core.config import get_settings
 from app.core.cursor import cursor_filter_hash, decode_cursor, encode_cursor
 from app.core.errors import AppError
@@ -48,7 +48,8 @@ from app.domain.document_imports import UploadedFilePayload, create_reextraction
 from app.domain.document_list import DocumentListPosition, DocumentSort, DocumentState, document_counts, document_rows, selected_document_rows
 from app.domain.document_layout import project_document_layout as _document_layout
 from app.domain.document_summary import document_summary_metadata
-from app.domain.document_execution import execution_projection
+from app.domain.document_execution import execution_projections
+from app.domain.pipeline_progress import StepFacts, project_pipeline_runs, read_step_facts, steps_with_summary_payloads
 from app.domain.extraction_pipeline import retry_failed_step
 from app.domain.markdown_artifacts import normalize_source_mappings, resolve_manual_source_mapping, resolve_markdown_artifact
 from app.domain.markdown_structure import MarkdownStructureParser
@@ -406,7 +407,7 @@ def _document_cursor(settings, project_id: UUID, last: Document, query: str | No
 def _document_summaries(session: Session, project, context: IdentityContext, rows) -> list[DocumentSummary]:
     capabilities = project_capabilities(session, project, user_id=context.user_id, visible_project_ids=set(context.visible_project_ids))
     document_ids = [document.id for document, _version, _pipeline in rows]
-    prefetched = _prefetch_document_list(session, project.id, document_ids)
+    prefetched = _prefetch_document_list(session, project.id, document_ids, [pipeline.id for _document, _version, pipeline in rows if pipeline])
     # CHG-524 QBATCH524-002: the summary metadata reuses the versions and documents already read for the list.
     metadata = document_summary_metadata(session, project.id, document_ids,
                                          versions=[version for versions in prefetched.versions.values() for version in versions],
@@ -462,9 +463,10 @@ class _DocumentListPrefetch:
     references: dict[UUID, DocumentReference]
     superseded: dict[UUID, list[tuple[UUID, str]]] | None = None
     sources: _ReferenceSources | None = None
+    executions: dict[UUID, dict] | None = None
 
 
-def _prefetch_document_list(session: Session, project_id: UUID, document_ids: list[UUID]) -> _DocumentListPrefetch:
+def _prefetch_document_list(session: Session, project_id: UUID, document_ids: list[UUID], pipeline_ids: list[UUID] | None = None) -> _DocumentListPrefetch:
     """Load per-document relations once for the whole list (OPT424-016)."""
     versions: dict[UUID, list[DocumentVersion]] = {}
     references: dict[UUID, DocumentReference] = {}
@@ -486,7 +488,8 @@ def _prefetch_document_list(session: Session, project_id: UUID, document_ids: li
     from app.domain.chunk_references import superseded_by_map
     return _DocumentListPrefetch(versions=versions, connections=connections, references=references,
                                  superseded=superseded_by_map(session, document_ids),
-                                 sources=_ReferenceSources(session, references, versions))
+                                 sources=_ReferenceSources(session, references, versions),
+                                 executions=None if pipeline_ids is None else execution_projections(session, pipeline_ids))
 
 
 @router.post("/duplicate-check", response_model=DocumentDuplicateCheckResponse)
@@ -1144,6 +1147,18 @@ def rename_document(
     version = session.scalar(select(DocumentVersion).where(DocumentVersion.document_id == document.id, DocumentVersion.content_update_cancelled.is_(False)).order_by(DocumentVersion.created_at.desc()).limit(1))
     pipeline = session.scalar(select(PipelineRun).where(PipelineRun.document_id == document.id, ~hidden_cancelled_run()).order_by(PipelineRun.created_at.desc()).limit(1))
     return _project_document(session, document, version, pipeline, visible_project_ids=visible, capabilities=project_capabilities(session, project, user_id=context.user_id, visible_project_ids=visible))
+
+
+@router.get("/pipelines", response_model=PipelineRunDetailList)
+def list_pipeline_details(
+    project_id: UUID,
+    pipeline_id: Annotated[list[UUID], Query(min_length=1, max_length=SELECTED_DOCUMENTS_MAX)],
+    context: IdentityContext = Depends(get_identity_context),
+    session: Session = Depends(get_db),
+) -> PipelineRunDetailList:
+    """The named runs, each like the single read below; IDs without a live document in this project are left out (PIPEBATCH635-001)."""
+    project = _get_scoped_project(session, project_id, context)
+    return PipelineRunDetailList(items=_pipeline_details(session, project_pipeline_runs(session, project.id, pipeline_id)))
 
 
 @router.get("/{document_id}/versions/{version_id}/pipelines/{pipeline_id}", response_model=PipelineRunDetail)
@@ -2281,7 +2296,7 @@ def _project_document(
         updated_at=document.updated_at,
         latest_version=_version_summary(version, metadata=metadata["versions"].get(version.id)) if version else None,
         versions=[_version_summary(row, metadata=metadata["versions"].get(row.id)) for row in versions],
-        latest_pipeline=_pipeline_summary(pipeline) if pipeline else None,
+        latest_pipeline=_pipeline_summary(pipeline, prefetched.executions if prefetched is not None else None) if pipeline else None,
         service_source=_service_source_summary(session, document, prefetched.connections if prefetched is not None else None),
         reference_source=_reference_source_summary(session, document, version, visible_project_ids,
             prefetched.references if prefetched is not None else None, prefetched.sources if prefetched is not None else None),
@@ -2386,87 +2401,58 @@ def _lifecycle_impact(session: Session, document: Document, requested_status: st
     return LifecycleImpactResponse(document_id=document.id, requested_status=requested_status, impacted_reference_count=reference_count, impacted_active_version_count=active_version_count, requires_confirmation=requires_confirmation, pending_review_count=pending_review_count)
 
 
-def _pipeline_summary(pipeline: PipelineRun) -> PipelineSummary:
+def _pipeline_summary(pipeline: PipelineRun, executions: dict[UUID, dict] | None = None) -> PipelineSummary:
     session = Session.object_session(pipeline)
+    if executions is None:
+        executions = execution_projections(session, [pipeline.id]) if session else {}
     return PipelineSummary(id=pipeline.id, status=pipeline.status, progress_percent=float(pipeline.progress_percent), current_step_name=pipeline.current_step_name, error_message=pipeline.error_message, started_at=pipeline.started_at, completed_at=pipeline.completed_at,
-        execution=execution_projection(session, pipeline.id) if session else None)
+        execution=executions.get(pipeline.id))
 
 
 def _pipeline_detail(pipeline: PipelineRun) -> PipelineRunDetail:
-    steps, payloads = _pipeline_steps_with_summary_payloads(pipeline)
-    steps = sorted(steps, key=lambda step: _step_order(step.step_name))
-    return PipelineRunDetail(
-        id=pipeline.id,
+    return _pipeline_details(Session.object_session(pipeline), [pipeline])[0]
+
+
+def _pipeline_details(session: Session | None, pipelines: list[PipelineRun]) -> list[PipelineRunDetail]:
+    """PIPEBATCH635-001: one run and many runs are read by the same queries, whose number does not follow the number of runs."""
+    steps, payloads, facts, executions = [], {}, StepFacts(), {}
+    if session is not None and pipelines:
+        run_ids = [pipeline.id for pipeline in pipelines]
+        steps, payloads = steps_with_summary_payloads(session, run_ids)
+        facts, executions = read_step_facts(session, pipelines, steps), execution_projections(session, run_ids)
+    steps_of: dict[UUID, list[PipelineRunStep]] = {}
+    for step in sorted(steps, key=lambda step: _step_order(step.step_name)):
+        steps_of.setdefault(step.run_id, []).append(step)
+    return [PipelineRunDetail(
+        **_pipeline_summary(pipeline, executions).model_dump(),
         project_id=pipeline.project_id,
         document_id=pipeline.document_id,
         document_version_id=pipeline.document_version_id,
         run_type=pipeline.run_type,
-        status=pipeline.status,
-        progress_percent=float(pipeline.progress_percent),
-        current_step_name=pipeline.current_step_name,
-        error_message=pipeline.error_message,
-        started_at=pipeline.started_at,
-        completed_at=pipeline.completed_at,
-        steps=[_step_summary(step, payloads.get(step.id)) for step in steps],
-        execution=_pipeline_summary(pipeline).execution,
-    )
+        steps=[_step_summary(step, payloads[step.id], facts) for step in steps_of.get(pipeline.id, [])],
+    ) for pipeline in pipelines]
 
 
-def _pipeline_steps_with_summary_payloads(pipeline: PipelineRun) -> tuple[list[PipelineRunStep], dict]:
-    """CHG-575 PERF575-002: progress polling reads only the payload keys the step summary uses.
-
-    A step's artifact payload can hold whole document texts; the summary needs the OCR image
-    checkpoint, the error code and the chunking issue. Steps already loaded in the session keep
-    their full payload; the summary reads the same keys either way.
-    """
-    from app.domain.ocr_image_receipts import KEY
-    session = Session.object_session(pipeline)
-    if session is None:
-        return [], {}
-    payload = PipelineRunStep.artifact_payload
-    rows = session.execute(
-        select(PipelineRunStep, payload[KEY], payload["execution_snapshot"][KEY], payload["error_code"], payload["chunking_issue"])
-        .options(defer(PipelineRunStep.artifact_payload))
-        .where(PipelineRunStep.run_id == pipeline.id))
-    steps, payloads = [], {}
-    for step, checkpoint_value, snapshot_checkpoint, error_code, chunking_issue in rows:
-        small = {key: value for key, value in ((KEY, checkpoint_value), ("error_code", error_code),
-                                               ("chunking_issue", chunking_issue)) if value is not None}
-        if snapshot_checkpoint is not None:
-            small["execution_snapshot"] = {KEY: snapshot_checkpoint}
-        steps.append(step)
-        payloads[step.id] = small
-    return steps, payloads
-
-
-def _step_summary(step: PipelineRunStep, payload: dict | None = None) -> PipelineStepSummary:
+def _step_summary(step: PipelineRunStep, payload: dict | None = None, facts: StepFacts | None = None) -> PipelineStepSummary:
     from app.domain.ocr_image_receipts import checkpoint
     from app.domain.ocr_token_settings import from_snapshot
-    from app.db.models import AIModelUsageEvent
     from app.domain.ocr_presentation import ocr_call_state
     if payload is None:
         payload = step.artifact_payload or {}
     receipt = checkpoint(payload)
     session = Session.object_session(step)
-    configured = {}
-    paid = False
-    run = None
-    if step.step_name == "ocr_extract" and session is not None:
-        run = session.get(PipelineRun, step.run_id)
-        # PERF575-002: only the OCR snapshot, not the whole layout and text in chunk_strategy.
-        configured = (session.scalar(select(DocumentVersion.chunk_strategy["ocr_snapshot"])
-                                     .where(DocumentVersion.id == run.document_version_id)) or {}) if run else {}
-        paid = session.scalar(select(AIModelUsageEvent.id).where(
-            AIModelUsageEvent.pipeline_step_id == step.id, AIModelUsageEvent.attempted.is_(True),
-            AIModelUsageEvent.metadata_["physical_page"].astext.is_not(None)).limit(1)) is not None
+    if facts is None:
+        run = session.get(PipelineRun, step.run_id) if session else None
+        facts = read_step_facts(session, [run], [step]) if run else StepFacts()
+    run = facts.runs.get(step.run_id) if step.step_name == "ocr_extract" else None
+    configured = facts.ocr_snapshots.get(run.document_version_id, {}) if run else {}
+    paid = step.id in facts.paid_pages
     if step.step_name == "ocr_extract" and configured.get("pdf_input_mode") == "native_pdf":
-        return _native_step_summary(step, configured, run, session, payload)
+        return _native_step_summary(step, configured, run, facts, payload)
     mode = bool(receipt) or configured.get("pdf_input_mode") == "page_images"
     error_code = receipt.get("error_code") or (payload.get("error_code") if step.status == "failed" else None)
-    if not error_code and step.status == "failed" and session is not None:
-        error_code = session.scalar(select(AIModelUsageEvent.error_code).where(
-            AIModelUsageEvent.pipeline_step_id == step.id, AIModelUsageEvent.status == "failed")
-            .order_by(AIModelUsageEvent.created_at.desc()).limit(1))
+    if not error_code and step.status == "failed":
+        error_code = facts.failure_codes.get(step.id)
     call_state = ocr_call_state(has_intent=bool(receipt.get("intent")),
         step_status=step.status, pipeline_status=run.status if run else None,
         claim_token=step.claim_token, lease_expires_at=step.lease_expires_at) if mode else None
@@ -2514,17 +2500,14 @@ def _step_summary(step: PipelineRunStep, payload: dict | None = None) -> Pipelin
     )
 
 
-def _native_step_summary(step, configured, run, session, payload=None) -> PipelineStepSummary:
+def _native_step_summary(step, configured, run, facts: StepFacts, payload: dict) -> PipelineStepSummary:
     """Project durable native receipts without inventing page counts or known usage."""
-    from app.db.models import AIModelUsageEvent, OCRDocumentReceipt
     from app.domain.ocr_token_settings import native_from_snapshot
     from app.domain.ocr_presentation import ocr_call_state
 
-    receipt = session.scalar(select(OCRDocumentReceipt).where(OCRDocumentReceipt.step_id == step.id)
-        .order_by(OCRDocumentReceipt.created_at.desc()).limit(1)) if session else None
-    error_code = ((step.artifact_payload or {}) if payload is None else payload).get("error_code") if step.status == "failed" else None
-    paid = bool(session and session.scalar(select(AIModelUsageEvent.id).where(
-        AIModelUsageEvent.pipeline_step_id == step.id, AIModelUsageEvent.attempted.is_(True)).limit(1)))
+    receipt = facts.receipts.get(step.id)
+    error_code = payload.get("error_code") if step.status == "failed" else None
+    paid = step.id in facts.paid
     bound = not receipt or bool(run and receipt.run_id == run.id and receipt.document_version_id == run.document_version_id)
     if not bound:
         error_code = "ocr_document_receipt_conflict"
