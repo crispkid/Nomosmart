@@ -9,7 +9,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import case, func, or_, select, tuple_, update
+from sqlalchemy import case, func, or_, select, true, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.domain.embedding_rebuild import mark_question_request
@@ -196,10 +196,10 @@ def get_project_serving_status(
 ) -> ProjectServingStatusResponse:
     """Serving readiness; optional cursor/limit page the document list only (OPT424-015, D424-15).
 
-    CHG-612 (B-233): the summary and the unpaged list come from one SQL pass over stored records: the manifest's
-    graph visibility (CHG-607) and each version's latest graph sync job (SRVSUM612-001, SRVROW612-001). Only the rows
-    of a requested page are checked against Neo4j (SRVPAGE612-001). Without cursor and limit the response carries no
-    next_cursor; CHG-621 SRVCAP621-001 caps it at 1000 rows and then gives the cursor of the next page.
+    CHG-612 (B-233): the summary and the rows come from stored records: the manifest's graph visibility (CHG-607) and
+    each version's latest graph sync job (SRVSUM612-001, SRVROW612-001). Since CHG-627 SRVPAGE627-001 the rows of a
+    page do too, so nothing here reads Neo4j; the graph views compare with it. Without cursor and limit the response
+    carries no next_cursor; CHG-621 SRVCAP621-001 caps it at 1000 rows and then gives the cursor of the next page.
     """
     project = _get_scoped_project(session, project_id, context)
     paged = cursor is not None or limit is not None
@@ -225,19 +225,31 @@ def get_project_serving_status(
     # CHG-615 FIXPERF615-001: rows read the latest graph sync job of their own version only (one indexed lookup per
     # row) instead of joining the latest job of every version of the project; the statuses are the same. Since
     # CHG-621 the unpaged list is at most 1000 rows too, so it reads its rows the same way.
-    row_status = (select(GraphSyncJob.status)
-                  .where(GraphSyncJob.project_id == project.id,
-                         GraphSyncJob.document_version_id == ActiveVersionManifest.document_version_id)
-                  .order_by(GraphSyncJob.created_at.desc()).limit(1)
-                  .correlate(ActiveVersionManifest).scalar_subquery())
-    row_source = _active_retrieval_manifest_query(project.id)
-    row_ready = ActiveVersionManifest.graph_visible.is_(True) & (row_status == "completed")
-    rows_query = (row_source.with_only_columns(
-        ActiveVersionManifest.id, ActiveVersionManifest.created_at, ActiveVersionManifest.document_id, Document.title,
-        ActiveVersionManifest.document_version_id, DocumentVersion.version_label, ActiveVersionManifest.publication_generation,
+    job = (select(GraphSyncJob.status, GraphSyncJob.node_count, GraphSyncJob.edge_count)
+           .where(GraphSyncJob.project_id == project.id,
+                  GraphSyncJob.document_version_id == ActiveVersionManifest.document_version_id)
+           .order_by(GraphSyncJob.created_at.desc()).limit(1)
+           .correlate(ActiveVersionManifest).lateral("latest_job"))
+    # CHG-627 SRVSORT627-001: PostgreSQL underestimates the joined rows and would join every manifest of the project
+    # before sorting. The lateral part is checked per manifest (OFFSET 0 keeps it one), so the page follows the
+    # (project_id, created_at, id) index (V095) and stops when it is full. Same scope as _active_retrieval_manifest_query.
+    live = (select(Document.title, DocumentVersion.version_label)
+            .join(DocumentVersion, DocumentVersion.document_id == Document.id)
+            .where(Document.id == ActiveVersionManifest.document_id, DocumentVersion.id == ActiveVersionManifest.document_version_id,
+                   Document.project_id == ActiveVersionManifest.project_id, DocumentVersion.project_id == ActiveVersionManifest.project_id,
+                   Document.is_deleted.is_(False), Document.status == "active", DocumentVersion.status == "active")
+            .offset(0).correlate(ActiveVersionManifest).lateral("live"))
+    row_ready = ActiveVersionManifest.graph_visible.is_(True) & (job.c.status == "completed")
+    rows_query = (select(
+        ActiveVersionManifest.id, ActiveVersionManifest.created_at, ActiveVersionManifest.document_id, live.c.title,
+        ActiveVersionManifest.document_version_id, live.c.version_label, ActiveVersionManifest.publication_generation,
         chunk_count.label("chunk_count"), ActiveVersionManifest.index_ready, row_ready.label("graph_ready"),
-        row_status.label("job_status"), maintain_column_froms=True)
+        job.c.status.label("job_status"), job.c.node_count, job.c.edge_count)
+        .select_from(ActiveVersionManifest)
+        .join(live, true())
+        .outerjoin(job, true())
         .outerjoin(EmbeddingBuild, EmbeddingBuild.id == ActiveVersionManifest.embedding_build_id)
+        .where(ActiveVersionManifest.project_id == project.id)
         .order_by(ActiveVersionManifest.created_at.desc(), ActiveVersionManifest.id.desc()))
 
     def status_of(row) -> str:
@@ -245,11 +257,13 @@ def get_project_serving_status(
             return "completed"
         return row.job_status if row.job_status in {"queued", "running", "failed", "cancelled"} else "failed"
 
-    def item(row, **graph) -> ProjectServingDocumentStatus:
+    def item(row) -> ProjectServingDocumentStatus:
+        completed = row.job_status == "completed"
         return ProjectServingDocumentStatus(
             document_id=row.document_id, document_title=row.title, document_version_id=row.document_version_id,
             version_label=row.version_label, publication_generation=row.publication_generation, chunk_count=int(row.chunk_count or 0),
-            index_ready=row.index_ready, **{"graph_sync_status": status_of(row), "graph_node_count": None, "graph_edge_count": None, **graph})
+            index_ready=row.index_ready, graph_sync_status=status_of(row),
+            graph_node_count=row.node_count if completed else None, graph_edge_count=row.edge_count if completed else None)
 
     def cursor_after(last) -> str:
         return encode_cursor(request.app.state.settings, namespace="serving-status",
@@ -270,27 +284,7 @@ def get_project_serving_status(
     if len(page) > page_size:
         page = page[:page_size]
         next_cursor = cursor_after(page[-1])
-    # A completed historical job is not proof that the current graph still matches the canonical source: the rows
-    # of this page are verified against Neo4j without mutating or querying LLMs.
-    from app.domain.graph_projection import build_graph_projection
-    from app.domain.graph_reconciliation import Neo4jProjectionStore
-    documents = []
-    for row in page:
-        actual = None
-        try:
-            projection = build_graph_projection(session, project, session.get(Document, row.document_id), session.get(DocumentVersion, row.document_version_id))
-            actual = Neo4jProjectionStore(get_settings()).read(projection, source_session=session)  # CHG-525: no second connection
-            verified = actual.matches(projection)
-        except AppError:
-            verified = False
-        graph = {"graph_node_count": len(actual.graph["nodes"]) if actual else None,
-                 "graph_edge_count": len(actual.graph["edges"]) if actual else None}
-        if verified:
-            graph["graph_sync_status"] = "completed"
-        elif row.graph_ready:
-            graph["graph_sync_status"] = "failed"
-        documents.append(item(row, **graph))
-    return ProjectServingStatusResponse(**summary, documents=documents, next_cursor=next_cursor)
+    return ProjectServingStatusResponse(**summary, documents=[item(row) for row in page], next_cursor=next_cursor)
 
 
 def _manifest_chunk_count():

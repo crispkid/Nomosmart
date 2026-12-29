@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "release_version": "0.6.6",
-  "required_version": "094",
+  "required_version": "095",
   "targets": {
     "SQL": {
-      "file": "V094__clear_public_api_document_lists.sql",
-      "checksum": 62678933,
-      "sha256": "ab5b2935e7ef66fbd1ebc9ced97042413605d552787a0db10f93b3229d46ce6a"
+      "file": "V095__serving_status_order_index.sql",
+      "checksum": 651259154,
+      "sha256": "5492051e081bd1e124b8d24dc724540ce2a373d828cb01d675b6cec35eacdef3"
     }
   }
 }

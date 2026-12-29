@@ -828,7 +828,9 @@ class ActiveVersionManifest(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     __table_args__ = (UniqueConstraint("document_id"), Index("ix_active_version_manifests_project", "project_id"),  # CHG-602 V081
                       # CHG-607 GRAPHDATA607-001 (V084): layer order of the visible documents of a project.
                       Index("ix_active_version_manifests_graph_order", "project_id", "published_at", "document_id",
-                            postgresql_where=text("index_ready AND graph_visible")))
+                            postgresql_where=text("index_ready AND graph_visible")),
+                      # CHG-627 SRVSORT627-001 (V095): newest-first pages of the serving status.
+                      Index("ix_active_version_manifests_serving_order", "project_id", text("created_at DESC"), text("id DESC")))
     project_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("projects.id"), nullable=False)
     document_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("documents.id"), nullable=False)
     document_version_id: Mapped[UUID] = mapped_column(PGUUID(as_uuid=True), ForeignKey("document_versions.id"), nullable=False)

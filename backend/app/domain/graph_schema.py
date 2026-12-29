@@ -16,7 +16,9 @@ DUPLICATE_SAMPLE = 20
 # Lookup properties beyond `id`: which labels carry them (graph_projection.build_projection).
 LOOKUPS: dict[str, tuple[str, ...]] = {
     "project_id": ("Document", "DocumentVersion", "Chunk", "Tag"),
-    "document_version_id": ("Chunk",),
+    # Only chunks carry it; the other labels are indexed (empty) so a node wrongly carrying it is found without a scan
+    # (CHG-627 GRAPHCONF627-001).
+    "document_version_id": tuple(sorted(LABELS)),
 }
 
 
