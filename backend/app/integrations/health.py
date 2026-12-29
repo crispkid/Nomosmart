@@ -55,7 +55,7 @@ def probe_neo4j_driver(settings: Settings):
         driver = _PROBE_DRIVERS.get(key)
         if driver is None:
             driver = create_neo4j_driver(settings, connection_timeout=PROBE_TIMEOUT_SECONDS, connection_acquisition_timeout=PROBE_TIMEOUT_SECONDS,
-                                         max_connection_pool_size=1)
+                                         max_connection_pool_size=1, liveness_check_timeout=0)  # a connection from before a Neo4j restart is not used
             _PROBE_DRIVERS[key] = driver
         return driver
 
