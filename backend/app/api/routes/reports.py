@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import and_, case, func, select
+from sqlalchemy import and_, case, func, or_, select
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session
 
@@ -35,6 +35,7 @@ from app.db.models import AIModel, AIModelUsageEvent, ApprovalRequest, ChatFeedb
 from app.db.session import get_db
 from app.domain.report_policy import ReportScopePolicy
 from app.domain import report_summary_cache
+from app.domain.system_prompts import NO_ANSWER_PREFIXES
 from app.domain import approval_insights as _insights
 from app.security.context import IdentityContext, get_identity_context
 from app.services.audit import add_audit
@@ -1359,6 +1360,11 @@ def _chat_filters(query, project_ids: set[UUID] | None, date_from: datetime | No
     return query
 
 
+def _no_answer():
+    """The question got no answer. An answer marked as needing revision is counted by needs_revision_rate only."""
+    return or_(*(ChatRecord.answer.startswith(prefix, autoescape=True) for prefix in NO_ANSWER_PREFIXES))
+
+
 def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_from: datetime | None, date_to: datetime | None, _limit: int) -> list[dict]:
     # CHG-524 QBATCH524-006: validation runs and documents are each counted in one query.
     validation_query = select(func.count(ValidationRun.id), func.count(ValidationRun.id).filter(ValidationRun.status == "completed")).where(
@@ -1378,14 +1384,7 @@ def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_
         select(
             func.count(ChatRecord.id).label("chat_count"),
             func.sum(
-                case(
-                    (
-                        (ChatRecord.answer.like("無法確認%"))
-                        | (ChatRecord.evaluation == "needs_revision"),
-                        1,
-                    ),
-                    else_=0,
-                )
+                case((_no_answer(), 1), else_=0)
             ).label("no_answer_count"),
             func.sum(
                 case(
@@ -1502,7 +1501,7 @@ def _owner_project_rows(session: Session, project_ids: set[UUID] | None, date_fr
     chat_dates = _date_conditions(ChatRecord.created_at, date_from, date_to)
     chats = _grouped_values(session, ChatRecord.project_id, ids, *chat_dates)
     no_answers = _grouped_values(session, ChatRecord.project_id, ids, *chat_dates,
-        value=func.sum(case((ChatRecord.answer.like("無法確認%"), 1), else_=0)))
+        value=func.sum(case((_no_answer(), 1), else_=0)))
     validation_dates = _date_conditions(ValidationRun.created_at, date_from, date_to)
     validations = _grouped_values(session, ValidationRun.project_id, ids, *validation_dates)
     validations_completed = _grouped_values(session, ValidationRun.project_id, ids, ValidationRun.status == "completed", *validation_dates)
@@ -1603,7 +1602,7 @@ def _rag_quality_rows(session: Session, project_ids: set[UUID] | None, date_from
             ChatRecord.project_id,
             func.count(ChatRecord.id).label("qa_count"),
             func.sum(
-                case((ChatRecord.answer.like("無法確認%"), 1), else_=0)
+                case((_no_answer(), 1), else_=0)
             ).label("no_answer_count"),
             func.sum(
                 case(
