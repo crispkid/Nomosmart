@@ -8,9 +8,16 @@ from sqlalchemy import select
 from app.core.errors import AppError
 from app.db.models import Chunk, ChunkTag, DocumentVersionTag, Tag
 from app.domain import evidence_mentions
+from app.domain.graph_lookup import REPEATED_IDS_QUERY, VERSION_NODES
 from app.domain.graph_projection import PROJECTION_VERSION
 
 BATCH_SIZE = 200
+# GRAPHREAD627-001: the nodes of the version and the project's tags without any relationship, minus the expected ids.
+INVENTORY_QUERY = (
+    "CALL { " + VERSION_NODES
+    + " UNION MATCH (n:Tag) USING INDEX SEEK n:Tag(project_id) WHERE n.project_id = $pid AND NOT (n)--() RETURN n }"
+    " WITH n WHERE (n.id IS NULL OR NOT n.id IN $expected) AND elementId(n) > $cursor"
+    " RETURN elementId(n) AS key, labels(n) AS labels, properties(n) AS props ORDER BY key LIMIT $batch")
 
 
 def _conflict():
@@ -55,15 +62,7 @@ def inventory(tx, projection, session) -> tuple[dict, ...]:
     cursor = ""
     result = []
     while True:
-        rows = list(tx.run("""
-            MATCH (n)
-            WHERE ((n.document_version_id=$vid OR EXISTS {
-                MATCH (:DocumentVersion {id:$vid})-[:VERSION_HAS_CHUNK]->(n) })
-                OR (n:Tag AND n.project_id=$pid AND NOT (n)--()))
-              AND (n.id IS NULL OR NOT n.id IN $expected) AND elementId(n)>$cursor
-            RETURN elementId(n) AS key, labels(n) AS labels, properties(n) AS props
-            ORDER BY key LIMIT $batch
-            """, vid=str(projection.version_id), pid=str(projection.project_id),
+        rows = list(tx.run(INVENTORY_QUERY, vid=str(projection.version_id), pid=str(projection.project_id),
             expected=expected, cursor=cursor, batch=BATCH_SIZE))
         if not rows:
             break
@@ -82,7 +81,7 @@ def inventory(tx, projection, session) -> tuple[dict, ...]:
     # Scope-property queries must also detect duplicate IDs with a foreign node.
     for offset in range(0, len(result), BATCH_SIZE):
         ids = [row["id"] for row in result[offset:offset+BATCH_SIZE]]
-        duplicates = tx.run("MATCH(n) WHERE n.id IN $ids WITH n.id AS id,count(n) AS c WHERE c<>1 RETURN id LIMIT 1", ids=ids).single()
+        duplicates = tx.run(REPEATED_IDS_QUERY, ids=ids).single()
         if len(ids) != len(set(ids)) or duplicates:
             raise _conflict()
     return tuple(result)
@@ -102,7 +101,8 @@ def prune(tx, projection, session, residues, *, tags_only=False) -> dict:
         if protection_reason(session, residue["type"], residue["id"], str(projection.project_id), str(projection.version_id)):
             raise AppError("graph_target_changed", "Graph residue acquired a protected reference", status_code=409)
         edges = list(tx.run("""
-            MATCH(s)-[r]->(t) WHERE elementId(s)=$key OR elementId(t)=$key
+            MATCH (n)-[r]-() WHERE elementId(n)=$key
+            WITH DISTINCT r, startNode(r) AS s, endNode(r) AS t
             RETURN elementId(r) AS key,type(r) AS kind,properties(r) AS props,
                    s.id AS source,t.id AS target,labels(t) AS labels,t.project_id AS project
             """, key=residue["key"]))

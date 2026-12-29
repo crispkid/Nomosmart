@@ -16,6 +16,7 @@ from app.core.errors import AppError
 from app.db.models import ActiveVersionManifest, ApprovalRequest, Chunk, Document, DocumentVersion, Project
 from app.domain.graph_projection import (GraphProjection, LABELS, PROJECTION_VERSION, RELATIONS, TAG_RELATIONS,
     build_graph_projection, canonical_graph, digest, edge_key, graph_difference)
+from app.domain.graph_lookup import VERSION_NODES, per_label
 
 NODE_PROPERTIES = {
     "Project": ("name",), "Document": ("title", "project_id", "source_type"),
@@ -94,14 +95,28 @@ class VerifiedGraphs:
 VERIFIED_GRAPHS = VerifiedGraphs()
 
 
-# GRAPHQ538-001: one branch per node label so each branch can use the label's id constraint or index
-# (NodeUniqueIndexSeek / NodeIndexSeek) instead of scanning every node. UNION drops only identical rows, so a node
-# carrying two graph labels is returned once (and still fails the single-label check below), while two distinct nodes
-# with the same id stay separate because elementId differs.
-NODES_BY_ID_QUERY = " UNION ".join(
-    f"MATCH (n:{label}) WHERE n.id IN $ids RETURN elementId(n) AS node, labels(n) AS labels, properties(n) AS props"
-    for label in sorted(LABELS)
-)
+# GRAPHQ538-001, GRAPHREAD627-001: one branch per node label (graph_lookup.per_label), so each branch seeks the
+# label's index. UNION drops only identical rows: a node carrying two graph labels is returned once (and still fails
+# the single-label check below), while two distinct nodes with the same id stay separate because elementId differs.
+NODES_BY_ID_QUERY = per_label("MATCH (n:{label}) USING INDEX SEEK n:{label}(id) WHERE n.id IN $ids "
+                              "RETURN elementId(n) AS node, labels(n) AS labels, properties(n) AS props")
+
+# GRAPHREAD627-001: the relationships of one version, found from its document and version nodes. `key` keeps two
+# parallel relationships apart, so a duplicate still fails below. The second branch finds a version node that lost its
+# graph label; other ends may carry any label and are checked where the rows are read.
+_EDGE_COLUMNS = (" RETURN elementId(r) AS key, s.id AS source, t.id AS target, type(r) AS kind, properties(r) AS props,"
+                 " labels(s) AS source_labels, labels(t) AS target_labels")
+EDGES_QUERY = " UNION ".join((
+    per_label("MATCH (t:{label} {{id: $did}}) USING INDEX SEEK t:{label}(id) MATCH (s)-[r:PROJECT_HAS_DOCUMENT]->(t)" + _EDGE_COLUMNS),
+    "MATCH (s:Document {id: $did}) USING INDEX SEEK s:Document(id) MATCH (s)-[r:DOCUMENT_HAS_VERSION]->(t) WHERE t.id = $vid" + _EDGE_COLUMNS,
+    per_label("MATCH (t:{label} {{id: $vid}}) USING INDEX SEEK t:{label}(id) MATCH (s)-[r:DOCUMENT_HAS_VERSION]->(t)" + _EDGE_COLUMNS),
+    per_label("MATCH (s:{label} {{id: $vid}}) USING INDEX SEEK s:{label}(id) MATCH (s)-[r:VERSION_HAS_CHUNK|VERSION_HAS_TAG]->(t)" + _EDGE_COLUMNS),
+    "MATCH (v:DocumentVersion {id: $vid}) USING INDEX SEEK v:DocumentVersion(id) "
+    "MATCH (v)-[:VERSION_HAS_CHUNK]->(s)-[r:CHUNK_HAS_TAG]->(t)" + _EDGE_COLUMNS,
+))
+# The chunks were read by id with exactly one graph label, so the Chunk label is enough here.
+FOREIGN_PARENT_QUERY = ("MATCH (c:Chunk) USING INDEX SEEK c:Chunk(id) WHERE c.id IN $ids MATCH (v)-[:VERSION_HAS_CHUNK]->(c) "
+                        "WHERE v.id IS NULL OR v.id <> $vid RETURN c.id LIMIT 1")
 
 
 def conflict() -> AppError:
@@ -153,16 +168,7 @@ class Neo4jProjectionStore:
     @staticmethod
     def _read(tx, projection: GraphProjection, source_session) -> GraphComparison:
         vid, did = str(projection.version_id), str(projection.document_id)
-        rows = list(tx.run("""
-            MATCH (s)-[r:PROJECT_HAS_DOCUMENT|DOCUMENT_HAS_VERSION|VERSION_HAS_CHUNK|VERSION_HAS_TAG|CHUNK_HAS_TAG]->(t)
-            WHERE (type(r) = 'PROJECT_HAS_DOCUMENT' AND t.id = $did)
-               OR (type(r) = 'DOCUMENT_HAS_VERSION' AND t.id = $vid)
-               OR (type(r) IN ['VERSION_HAS_CHUNK', 'VERSION_HAS_TAG'] AND s.id = $vid)
-               OR (type(r) = 'CHUNK_HAS_TAG' AND EXISTS {
-                   MATCH (:DocumentVersion {id: $vid})-[:VERSION_HAS_CHUNK]->(s) })
-            RETURN s.id AS source, t.id AS target, type(r) AS kind, properties(r) AS props,
-                   labels(s) AS source_labels, labels(t) AS target_labels
-            """, vid=vid, did=did))
+        rows = list(tx.run(EDGES_QUERY, vid=vid, did=did))
         edges: list[dict] = []
         seen_edges = set()
         for row in rows:
@@ -212,11 +218,7 @@ class Neo4jProjectionStore:
                 receipt = props.get("graph_source_digest")
         # Legacy nodes may lack scope properties. Their existing structural
         # parent must still agree; never adopt a node owned by another version.
-        for _row in tx.run("""
-            MATCH (v)-[:VERSION_HAS_CHUNK]->(c)
-            WHERE c.id IN $ids AND (v.id IS NULL OR v.id <> $vid)
-            RETURN c.id LIMIT 1
-            """, ids=[n["id"] for n in nodes if n["type"] == "Chunk"], vid=vid):
+        for _row in tx.run(FOREIGN_PARENT_QUERY, ids=[n["id"] for n in nodes if n["type"] == "Chunk"], vid=vid):
             raise conflict()
         # Expected tags may already exist through another version. They are
         # included in the comparison but their assignments remain version-scoped.
@@ -265,8 +267,10 @@ class Neo4jProjectionStore:
         obsolete = [edge for edge in before.graph["edges"] if edge_key(edge) not in expected_edges]
         if any(edge["type"] not in TAG_RELATIONS for edge in obsolete):
             raise conflict()
-        for relation, rows in _grouped(obsolete, lambda edge: edge["type"]).items():
-            tx.run(f"UNWIND $rows AS row MATCH (s {{id: row.source}})-[r:{relation}]->(t {{id: row.target}}) DELETE r",
+        found_types = {node["id"]: node["type"] for node in before.graph["nodes"]}  # one node and one label per id, checked by _read
+        for (relation, source_label, target_label), rows in _grouped(
+                obsolete, lambda edge: (edge["type"], found_types[edge["source"]], found_types[edge["target"]])).items():
+            tx.run(f"UNWIND $rows AS row MATCH (s:{source_label} {{id: row.source}})-[r:{relation}]->(t:{target_label} {{id: row.target}}) DELETE r",
                    rows=[{"source": edge["source"], "target": edge["target"]} for edge in rows]).consume()
         if any(edge["type"] not in RELATIONS for edge in projection.graph["edges"]):
             raise conflict()
@@ -373,19 +377,16 @@ def clear_zero_candidate_chunks(session: Session, settings: Settings, version: D
 
 
 def _clear_zero_candidate_chunks(tx, project_id: str, document_id: str, version_id: str) -> None:
-    versions = list(tx.run("MATCH (v {id:$vid}) RETURN labels(v) AS labels, properties(v) AS props", vid=version_id))
+    versions = list(tx.run(NODES_BY_ID_QUERY, ids=[version_id]))
     if len(versions) > 1 or any(set(row["labels"]) != {"DocumentVersion"}
         or row["props"].get("project_id") not in (None, project_id)
         or row["props"].get("document_id") not in (None, document_id) for row in versions):
         raise conflict()
-    if tx.run("MATCH (d)-[:DOCUMENT_HAS_VERSION]->(v {id:$vid}) "
+    if tx.run("MATCH (d)-[:DOCUMENT_HAS_VERSION]->(v:DocumentVersion {id:$vid}) "
               "WHERE d.id IS NULL OR d.id <> $did RETURN d LIMIT 1", vid=version_id, did=document_id).single():
         raise conflict()
-    rows = list(tx.run("""
-        MATCH (c) WHERE c.document_version_id=$vid OR EXISTS {
-            MATCH (:DocumentVersion {id:$vid})-[:VERSION_HAS_CHUNK]->(c) }
-        RETURN elementId(c) AS key, labels(c) AS labels, properties(c) AS props
-        """, vid=version_id))
+    rows = list(tx.run(f"CALL {{ {VERSION_NODES} }} RETURN elementId(n) AS key, labels(n) AS labels, properties(n) AS props",
+                       vid=version_id))
     if not rows:
         return
     ids = [row["props"].get("id") for row in rows]
@@ -395,14 +396,17 @@ def _clear_zero_candidate_chunks(tx, project_id: str, document_id: str, version_
         raise conflict()
     keys = [row["key"] for row in rows]
     edges = list(tx.run("""
-        MATCH (s)-[r]->(t) WHERE elementId(s) IN $keys OR elementId(t) IN $keys
+        MATCH (c)-[r]-() WHERE elementId(c) IN $keys
+        WITH DISTINCT r, startNode(r) AS s, endNode(r) AS t
         RETURN elementId(r) AS key, type(r) AS kind, properties(r) AS props,
-               s.id AS source, t.id AS target, labels(t) AS target_labels,
+               s.id AS source, t.id AS target, labels(s) AS source_labels, labels(t) AS target_labels,
                t.project_id AS target_project
         """, keys=keys))
     parents = set()
     for edge in edges:
-        structural = edge["kind"] == "VERSION_HAS_CHUNK" and edge["source"] == version_id and edge["target"] in ids
+        # The version read above finds labelled nodes only, so a parent that lost its label is refused here.
+        structural = (edge["kind"] == "VERSION_HAS_CHUNK" and edge["source"] == version_id and edge["target"] in ids
+                      and set(edge["source_labels"]) == {"DocumentVersion"})
         tag = (edge["kind"] == "CHUNK_HAS_TAG" and edge["source"] in ids
                and set(edge["target_labels"]) == {"Tag"} and edge["target_project"] == project_id)
         if not (structural or tag) or edge["props"].get("projection_owner") not in (None, PROJECTION_VERSION):
