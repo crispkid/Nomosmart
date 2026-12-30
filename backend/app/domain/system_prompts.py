@@ -52,6 +52,10 @@ _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-
 NO_ANSWER_PREFIXES = ("無法確認", "This cannot be confirmed")
 
 
+def is_no_answer(answer: str | None) -> bool:
+    return bool(answer) and answer.startswith(NO_ANSWER_PREFIXES)
+
+
 def no_answer_message(question: str | None) -> str:
     return NO_ANSWER_ZH if question is None or _CJK.search(question) else NO_ANSWER_EN
 

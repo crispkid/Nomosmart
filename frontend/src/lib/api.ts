@@ -58,7 +58,7 @@ export {
   getProjectChatConversation, downloadProjectChatConversationCsv, deleteProjectChatConversation,
   updateProjectChatFeedback, createProjectChatValidationRun, getProjectChatValidationRun,
   getProjectChatValidationRunProgress, getProjectChatValidationRunItems,
-  retryFailedProjectChatValidationItems, getReportFilterOptions, getReportSummary, getReportApprovalStats, downloadReportCsv,
+  retryFailedProjectChatValidationItems, listProjectChatValidationRuns, downloadProjectChatValidationRunCsv, getReportFilterOptions, getReportSummary, getReportApprovalStats, downloadReportCsv,
   listNotificationPage, getNotificationUnreadCount, markNotificationRead, markAllNotificationsRead,
   resolveNotification
 } from "./apiClient/reviewRequests";

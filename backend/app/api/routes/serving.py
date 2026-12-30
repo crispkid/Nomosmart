@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from datetime import UTC, datetime
 from time import perf_counter
 from typing import Any, Literal
@@ -68,7 +69,7 @@ from app.domain.retrieval_tuning import resolve_retrieval_tuning
 from app.domain.conversation_history import chat_test_context
 from app.domain.validation_scenarios import normalized_key, scenario_summary, validate_scenarios
 from app.domain.chunk_artifacts import chunk_artifact_state
-from app.domain.system_prompts import resolve_system_prompt
+from app.domain.system_prompts import is_no_answer, resolve_system_prompt
 from app.security.context import IdentityContext, get_identity_context
 from app.services.audit import add_audit
 from app.db.models import User
@@ -928,9 +929,9 @@ def list_project_chat_validation_runs(
         mismatch_message='Cursor does not match the current validation scope',
         id_key='run_id',
     )
-    # CHG-535 PERMAPI535-005 (Q5 A): the list carries run state and the scenario summary only; items come from /items.
-    summaries = _validation_scenario_summaries(session, [run.id for run in runs])
-    return ValidationRunPage(items=[_validation_run_metadata(run, scenario_summary=summaries.get(run.id)) for run in runs],
+    # CHG-535 PERMAPI535-005 (Q5 A): the list carries run state and summaries only; items come from /items.
+    figures = _validation_run_figures(session, [run.id for run in runs])
+    return ValidationRunPage(items=[_validation_run_metadata(run, **figures[run.id]) for run in runs],
                              next_cursor=next_cursor, has_more=has_more)
 
 
@@ -1285,7 +1286,9 @@ def list_validation_runs(
         filter_hash=filter_hash,
         mismatch_message='Cursor does not match the current validation filters',
     )
-    return ValidationRunPage(items=[_validation_run_metadata(run) for run in rows], next_cursor=next_cursor, has_more=has_more)
+    figures = _validation_run_figures(session, [run.id for run in rows])
+    return ValidationRunPage(items=[_validation_run_metadata(run, status_counts=figures[run.id]["status_counts"]) for run in rows],
+                             next_cursor=next_cursor, has_more=has_more)
 
 
 @router.get("/validation-runs/{run_id}/items", response_model=ValidationRunItemPage)
@@ -1359,7 +1362,8 @@ def get_validation_run(
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> ValidationRunResponse:
-    return _validation_run_metadata(_authorized_validation_run(session, run_id, context))
+    run = _authorized_validation_run(session, run_id, context)
+    return _validation_run_metadata(run, status_counts=_validation_run_figures(session, [run.id])[run.id]["status_counts"])
 
 
 @router.get("/validation-runs/{run_id}/export.csv", response_model=None)
@@ -1894,15 +1898,20 @@ def _validation_item_responses(session: Session, run: ValidationRun, items: list
     ]
 
 
-def _validation_scenario_summaries(session: Session, run_ids: list[UUID]) -> dict[UUID, dict[str, Any] | None]:
-    """Scenario summaries of several runs from one read of their current items' keys and statuses."""
+def _validation_figures(items: list[Any]) -> dict[str, Any]:
+    """What a run response says about its current items as a whole (CHG-639 VALHIST639-001)."""
+    return {"status_counts": dict(Counter(item.status for item in items)), "scenario_summary": scenario_summary(items)}
+
+
+def _validation_run_figures(session: Session, run_ids: list[UUID]) -> dict[UUID, dict[str, Any]]:
+    """The figures of several runs from one read of their current items' keys and statuses."""
     if not run_ids:
         return {}
     grouped: dict[UUID, list[Any]] = {run_id: [] for run_id in run_ids}
     for row in session.execute(select(ValidationRunItem.run_id, ValidationRunItem.status, ValidationRunItem.conversation_key)
                                .where(ValidationRunItem.run_id.in_(run_ids), ValidationRunItem.is_current.is_(True))):
         grouped[row.run_id].append(row)
-    return {run_id: scenario_summary(rows) for run_id, rows in grouped.items()}
+    return {run_id: _validation_figures(rows) for run_id, rows in grouped.items()}
 
 
 def _validation_run_progress(session: Session, run: ValidationRun) -> ValidationRunResponse:
@@ -1910,13 +1919,12 @@ def _validation_run_progress(session: Session, run: ValidationRun) -> Validation
     rows = session.execute(select(ValidationRunItem.id, ValidationRunItem.status, ValidationRunItem.conversation_key)
                            .where(ValidationRunItem.run_id == run.id, ValidationRunItem.is_current.is_(True))
                            .order_by(ValidationRunItem.input_ordinal, ValidationRunItem.id)).all()
-    return _validation_run_metadata(run, item_states=[{"id": row.id, "status": row.status} for row in rows],
-                                    scenario_summary=scenario_summary(rows))
+    return _validation_run_metadata(run, item_states=[{"id": row.id, "status": row.status} for row in rows], **_validation_figures(rows))
 
 
 def _validation_run_response(session: Session, run: ValidationRun) -> ValidationRunResponse:
     items = list(session.scalars(select(ValidationRunItem).where(ValidationRunItem.run_id == run.id, ValidationRunItem.is_current.is_(True)).order_by(ValidationRunItem.input_ordinal, ValidationRunItem.id)))
-    return _validation_run_metadata(run, items=_validation_item_responses(session, run, items), scenario_summary=scenario_summary(items))
+    return _validation_run_metadata(run, items=_validation_item_responses(session, run, items), **_validation_figures(items))
 
 
 def _validation_run_metadata(run: ValidationRun, *, items: list[ValidationRunItemResponse] | None = None, **extra: Any) -> ValidationRunResponse:
@@ -1967,6 +1975,7 @@ def _validation_item_response(item: ValidationRunItem, *, citations: list | None
         category=item.category,
         priority=item.priority,
         answer=compact.answer,
+        no_answer=is_no_answer(item.answer),
         citations=[ProjectChatCitation(**citation) if isinstance(citation, dict) else citation for citation in compact.citations],
         chat_record_id=item.chat_record_id,
         status=item.status,

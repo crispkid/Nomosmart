@@ -8,7 +8,7 @@ import { Modal } from "@/components/Modal";
 import { UiValidationError } from "@/lib/transportError";
 import { FeedbackMessage, FeedbackField } from "@/components/FeedbackMessage";
 import { ChangeEvent, DragEvent, FormEvent, KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Bot, Download, MessageSquarePlus, Send, Trash2, Upload, X } from "lucide-react";
+import { Bot, Download, ListChecks, MessageSquarePlus, Send, Trash2, Upload, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { createProjectChatValidationRun, deleteProjectChatConversation, downloadProjectChatConversationCsv, getChatDocument, getProjectChatConversation, getProjectServingStatus, listProjectChatConversationPage, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type ChatDocumentItem, type DocumentScope, type ProjectServingStatusResponse, type ValidationRunResponse } from "@/lib/api";
@@ -17,6 +17,8 @@ import { ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
 import type { ConversationMode } from "@/lib/api";
 import { useI18n } from "@/lib/i18nClient";
+import { askDraftFor, clearAskDraft } from "@/lib/askDraft";
+import { ValidationHistoryDialog } from "@/components/validationHistory/ValidationHistoryDialog";
 import { useChatHistorySearch } from "@/lib/useChatHistorySearch";
 import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate } from "@/lib/validationRunPolling";
@@ -65,6 +67,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   const [activeValidationRun, setActiveValidationRun] = useState<ValidationRunResponse | null>(null);
   const [validationConversationId, setValidationConversationId] = useState<string | null>(null);
   const [servingExpanded, setServingExpanded] = useState(false);
+  const [validationHistoryOpen, setValidationHistoryOpen] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
   const [deleteError, setDeleteError] = useState("");
@@ -111,6 +114,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     setServingStatus(null);
     setQuestion("");
     setUploadOpen(false);
+    setValidationHistoryOpen(false);
     setRevisionEntryId(null);
     setHistoryStatus("error");
     setHistoryError(operationalErrorMessage(error, t, format));
@@ -136,8 +140,10 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
       setValidationConversationId(null);
       setHistoryCursor(null);
       setHistoryBusy(false);
-      setQuestion("");
+      // CHG-639 REASK639-001: a question brought from the report waits in a new conversation until the person sends it.
+      setQuestion(askDraftFor(projectId));
       setUploadOpen(false);
+      setValidationHistoryOpen(false);
       setRevisionEntryId(null);
       setDeleteTargetId(null);
       historyScope.current = scopeEpoch.current.capture();
@@ -154,11 +160,12 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         const restored = history.map(conversationFromHistory);
         setConversations(restored);
         // A version-pinned entry starts a fresh own conversation, never a shared one.
-        setActiveConversationId(fixedVersionId === undefined ? restored[0].id : null);
+        setActiveConversationId(fixedVersionId === undefined && !askDraftFor(projectId) ? restored[0].id : null);
       } else {
         setConversations([]);
         setActiveConversationId(null);
       }
+      clearAskDraft();
     },
     onError: (error) => {
       if (!scopeEpoch.current.isCurrent(historyScope.current) || discardRevokedScope(error)) return;
@@ -580,6 +587,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
           <div><strong>{t("projectChatKnowledgeValidation")}</strong><small>{scopeIds.length ? format("projectChatCurrentScopeSummary", { count: scopeIds.length }) : t("projectChatCurrentScopeAll")}</small></div>
           <div className="chat-conversation-header-actions">
             <button className="action-button secondary" disabled={!allScopeIdsEligible || queryBusy || !canContinue} onClick={openUploadModal} type="button"><Upload size={16} /> {t("uploadTestConversations")}</button>
+            <button className="action-button secondary" disabled={!authReady || !projectId} onClick={() => setValidationHistoryOpen(true)} type="button"><ListChecks size={16} /> {t("validationHistory")}</button>
             <button className="action-button secondary" disabled={!entries.length || !access.canExport} onClick={() => void downloadConversation()} type="button"><Download size={16} /> {t("downloadConversation")}</button>
             <button className="action-button secondary" disabled={!draftUsable || historyStatus !== "ready"} onClick={startScopedConversation} type="button"><MessageSquarePlus size={16} /> {t("chatNewOwnConversation")}</button>
           </div>
@@ -599,6 +607,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
       </div>
     </section>
     {uploadOpen ? <ProjectChatBatchUploadDialog activeValidationRun={activeValidationRun} batchCompletedCount={batchCompletedCount} canRetryFailedValidation={canRetryFailedValidation} confirmBatchUpload={confirmBatchUpload} downloadQuestionTemplate={downloadQuestionTemplate} dropUploadFile={dropUploadFile} retrievalInvalid={retrievalValues.invalid} retryFailedValidationItems={retryFailedValidationItems} scopeIds={scopeIds} selectUploadFile={selectUploadFile} setUploadDragging={setUploadDragging} setUploadOpen={setUploadOpen} uploadDragging={uploadDragging} uploadError={uploadError} uploadFileName={uploadFileName} uploadQuestions={uploadQuestions} validationFinished={validationFinished} /> : null}
+    {validationHistoryOpen && projectId ? <ValidationHistoryDialog apiFetch={apiFetch} canRun={draftUsable && fixedScopeReady} onClose={() => setValidationHistoryOpen(false)} onError={discardRevokedScope} projectId={projectId} /> : null}
     {revisionEntryId !== null ? <Modal onEscape={() => setRevisionEntryId(null)} aria-labelledby="project-chat-revision-title" className="modal-panel chat-small-modal"><div className="modal-header"><div><p className="eyebrow">{t("answerNeedsRevision")}</p><h2 id="project-chat-revision-title">{t("revisionSuggestion")}</h2></div><button aria-label={t("close")} className="icon-button" onClick={() => setRevisionEntryId(null)} type="button"><X size={18} /></button></div><form className="revision-suggestion-form" onSubmit={(event) => { event.preventDefault(); if (!revisionText.trim() || !access.canEvaluate) return; const target = entries.find((entry) => entry.id === revisionEntryId); if (target) void persistFeedback(target, "revision"); }}><textarea aria-label={t("revisionSuggestion")} onChange={(event) => setRevisionText(event.target.value)} placeholder={t("revisionPlaceholder")} required value={revisionText} /><div className="modal-actions"><button className="action-button secondary" onClick={() => setRevisionEntryId(null)} type="button">{t("cancel")}</button><button className="action-button" disabled={!revisionText.trim()} type="submit">{t("saveSuggestion")}</button></div></form></Modal> : null}
     {deleteTargetId ? <Modal onEscape={() => { if (!deleteBusy) setDeleteTargetId(null); }} aria-labelledby="project-chat-delete-title" className="modal-panel chat-small-modal"><div className="modal-header"><div><p className="eyebrow">{t("projectChatDeleteConversationEyebrow")}</p><h2 id="project-chat-delete-title">{t("projectChatDeleteConversationTitle")}</h2></div><button aria-label={t("close")} className="icon-button" disabled={deleteBusy} onClick={() => setDeleteTargetId(null)} type="button"><X size={18} /></button></div><div className="delete-confirmation-body"><Trash2 size={20} /><p>{t("projectChatDeleteConversationHelp")}</p>{deleteError ? <FeedbackField>{localize(deleteError)}</FeedbackField> : null}</div><div className="modal-actions"><button className="action-button secondary" disabled={deleteBusy} onClick={() => setDeleteTargetId(null)} type="button">{t("cancel")}</button><button className="action-button danger" disabled={deleteBusy} onClick={() => { void confirmDeleteConversation(); }} type="button"><Trash2 size={16} /> {deleteBusy ? t("projectChatDeletingConversation") : t("projectChatConfirmDeleteConversation")}</button></div></Modal> : null}
     </>
