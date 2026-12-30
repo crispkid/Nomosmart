@@ -155,6 +155,7 @@
     "deploy/helm/nomosmart/templates/opensearch-plugin-configmap.yaml",
     "deploy/helm/nomosmart/templates/opensearch.yaml",
     "deploy/helm/nomosmart/templates/postgresql-backup-bucket-job.yaml",
+    "deploy/helm/nomosmart/templates/postgresql-pooler.yaml",
     "deploy/helm/nomosmart/templates/postgresql-standalone.yaml",
     "deploy/helm/nomosmart/templates/postgresql.yaml",
     "deploy/helm/nomosmart/templates/profile-policy.yaml",

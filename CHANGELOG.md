@@ -54,6 +54,8 @@ call NomoSmart: the titles of Integration API citations and what `/api/v1/ready/
 
 ### Fixed
 
+- Release package: the Helm chart now contains the template of the CloudNativePG connection pooler, so
+  `postgresql.pooler.enabled=true` creates it. The 0.6.5 and 0.6.6 packages lack this template.
 - Installer: when a check fails, `detail` names the cause instead of only `Traceback`.
 - Upgrade notes: how to stop and start the application under Helm.
 

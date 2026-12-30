@@ -137,8 +137,10 @@ and the migration path; use the contract shipped in that version's package.
   so that Kubernetes keeps the Backend Pods in service without it.
 - **One migration, V095.** Set `MIGRATION_REQUIRED_VERSION` to `095` and `MIGRATION_REQUIRED_CHECKSUM` to `651259154`
   (the Compose template and Helm values in the package already carry them). V095 adds one index to
-  `active_version_manifests`. It is built without blocking writes, and no data is changed. If the build is
-  interrupted, run the migration again; it replaces the unfinished index.
+  `active_version_manifests`. It is built without blocking writes, and no data is changed. If the
+  migration is stopped halfway, run it again; it replaces the unfinished index. If it reports a failed migration to
+  version 095, delete that entry in the application database first, then run the migration again:
+  `DELETE FROM public.flyway_schema_history WHERE version = '095' AND NOT success`.
 - **Before upgrading, take a PostgreSQL backup and an OpenSearch snapshot** with Frontend, Backend, Worker and Beat
   stopped, so that both hold the same moment. The snapshot steps are the same as in the
   [0.6.5 notes](#upgrading-to-065-from-064): the bundled OpenSearch of 0.6.6 also needs the override described there.
@@ -150,6 +152,9 @@ and the migration path; use the contract shipped in that version's package.
   `FRONTEND_EDGE_UPSTREAM`, use a Compose service name or a full DNS name; see
   [the deployment guide](deploy/README.md). If you use your own `nginx.conf.template` or `17-public-origin-config.sh`,
   take the 0.6.7 files and apply your changes again.
+- **Helm with the CloudNativePG connection pooler.** The packages of 0.6.5 and 0.6.6 lack the template that creates the
+  pooler, so with `postgresql.pooler.enabled=true` the application had no pooler to connect to. The 0.6.7 package
+  contains it. If you turned the setting off or added the pooler yourself, review your values before upgrading.
 - **Settings.** There are no new or removed settings, and no search index is rebuilt. Four indexes are added to Neo4j
   during deployment.
 - **Behavior after the upgrade.**

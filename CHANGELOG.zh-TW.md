@@ -35,6 +35,7 @@
 
 ### 修正
 
+- 安裝包：Helm chart 補上 CloudNativePG 連線池的範本，`postgresql.pooler.enabled=true` 會建立連線池。0.6.5 與 0.6.6 的安裝包缺少這個範本。
 - 安裝工具：檢查失敗時，`detail` 顯示真正的原因，不再只有 `Traceback`。
 - 升級說明：補上 Helm 部署停止與啟動應用程式的方法。
 
