@@ -3274,5 +3274,20 @@
   "projectChatScopeAllShort": "全部文件",
   "projectChatScopeDocumentCount": "{count} 份文件",
   "projectChatCsvScopeNotSupported": "第 {rows} 列指定了文件。專案問答一律搜尋整個專案，請清空 selected_document_ids 欄後重新上傳。",
-  "projectChatOldScopeReadOnly": "此對話使用舊的文件範圍，只能查看。要繼續提問，請新增對話。"
+  "projectChatOldScopeReadOnly": "此對話使用舊的文件範圍，只能查看。要繼續提問，請新增對話。",
+  "reportUnansweredQuestions": "待補知識的問題",
+  "reportUnansweredQuestionsHelp": "列出期間內沒有答案，或回答標為需修正的站內提問。沒有答案的問題，再問一次並得到答案後會從清單消失；需修正的問題，要把回答標為正確才會消失。只有專案負責人與可看全系統報表的人看得到。",
+  "reportColQuestion": "問題",
+  "reportColGapReason": "原因",
+  "reportColAskCount": "被問次數",
+  "reportColLastAskedAt": "最近提問時間",
+  "reportGapNoAnswer": "沒有答案",
+  "reportGapNeedsRevision": "回答需修正",
+  "reportUnknownGapReason": "未知原因",
+  "chatHistorySearchLabel": "搜尋對話紀錄",
+  "chatHistorySearchPlaceholder": "搜尋標題或問題",
+  "chatHistorySearching": "正在搜尋對話紀錄",
+  "chatHistorySearchEmpty": "找不到標題或問題含有「{query}」的對話。",
+  "chatHistorySearchFailed": "無法搜尋對話紀錄",
+  "chatHistorySearchMatch": "符合的問題：{question}"
 }

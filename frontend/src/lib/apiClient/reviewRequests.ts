@@ -216,10 +216,11 @@ function chatQueryResult(resource: OpenResponsesResource): ProjectChatQueryRespo
     context: resource["nomosmart:context"],
   };
 }
-export async function listProjectChatConversationPage(apiFetch: ApiFetch, projectId: string, options?: { scope_mode?: "published" | "document_staging"; document_version_id?: string; cursor?: string; signal?: AbortSignal }) {
+export async function listProjectChatConversationPage(apiFetch: ApiFetch, projectId: string, options?: { scope_mode?: "published" | "document_staging"; document_version_id?: string; q?: string; cursor?: string; signal?: AbortSignal }) {
   const params = new URLSearchParams();
   params.set("scope_mode", options?.scope_mode ?? "published");
   if (options?.document_version_id) params.set("document_version_id", options.document_version_id);
+  if (options?.q) params.set("q", options.q);
   if (options?.cursor) params.set("cursor", options.cursor);
   const query = params.toString();
   const page = await apiJson<ProjectChatConversationPage>(apiFetch, `/projects/${projectId}/chat/conversations${query ? `?${query}` : ""}`, { signal: options?.signal });

@@ -56,7 +56,7 @@ const tabTopics: Record<ReportTab, ReportTopic[]> = {
   projects: ["project_ranking", "owner_project_summary"],
   references: ["project_reference_ranking", "document_reference_ranking"],
   documents: ["document_pipeline_metrics"],
-  quality: ["rag_quality_metrics", "validation_run_metrics"],
+  quality: ["rag_quality_metrics", "validation_run_metrics", "unanswered_questions"],
   models: ["model_usage_metrics"],
   alerts: ["alert_metrics"]
 };
@@ -298,7 +298,7 @@ export default function ReportsPage() {
         {activeTab === "projects" ? <ProjectRankingPanel ranking={tableProps("project_ranking")} owner={tableProps("owner_project_summary")} /> : null}
         {activeTab === "references" ? <ReferencePanel projects={tableProps("project_reference_ranking")} documents={tableProps("document_reference_ranking")} /> : null}
         {activeTab === "documents" ? <DocumentPanel table={tableProps("document_pipeline_metrics")} /> : null}
-        {activeTab === "quality" ? <QualityPanel rag={tableProps("rag_quality_metrics")} validation={tableProps("validation_run_metrics")} /> : null}
+        {activeTab === "quality" ? <QualityPanel questions={tableProps("unanswered_questions")} rag={tableProps("rag_quality_metrics")} validation={tableProps("validation_run_metrics")} /> : null}
         {activeTab === "models" ? <ModelPanel table={tableProps("model_usage_metrics")} /> : null}
         {activeTab === "alerts" ? <AlertPanel table={tableProps("alert_metrics")} /> : null}
       </section>
@@ -428,9 +428,10 @@ function DocumentPanel({ table }: { table: TableState }) {
   return <div className="content-grid"><ReportPanel title={t("reportDocumentPipelineMetrics")} table={table} columns={[["project_name", t("reportColProject")], ["pipeline_runs", t("reportColPipelineRuns")], ["completed_runs", t("reportColCompleted")], ["failed_runs", t("reportColFailed")], ["retry_count", t("reportColRetry")], ["avg_pipeline_seconds", t("reportColAverageSeconds")], ["p95_pipeline_seconds", t("reportColP95Seconds")]]} /></div>;
 }
 
-function QualityPanel({ rag, validation }: { rag: TableState; validation: TableState }) {
+function QualityPanel({ questions, rag, validation }: { questions: TableState; rag: TableState; validation: TableState }) {
   const { t } = useI18n();
-  return <div className="content-grid two"><ReportPanel title={t("reportRagQuality")} table={rag} columns={[["project_name", t("reportColProject")], ["qa_count", t("reportColQaCount")], ["no_answer_rate", t("reportColNoAnswerRate")], ["cited_answer_rate", t("reportColCitedAnswerRate")], ["human_correct_rate", t("reportColHumanCorrectRate")]]} /><ReportPanel title={t("reportCsvBatchValidation")} table={validation} columns={[["project_name", t("reportColProject")], ["validation_runs", t("reportColBatchCount")], ["pass_rate", t("reportColPassRate")], ["failed_questions", t("reportColFailedQuestions")], ["manual_review_count", t("reportColManualReview")]]} /></div>;
+  return <><div className="content-grid two"><ReportPanel title={t("reportRagQuality")} table={rag} columns={[["project_name", t("reportColProject")], ["qa_count", t("reportColQaCount")], ["no_answer_rate", t("reportColNoAnswerRate")], ["cited_answer_rate", t("reportColCitedAnswerRate")], ["human_correct_rate", t("reportColHumanCorrectRate")]]} /><ReportPanel title={t("reportCsvBatchValidation")} table={validation} columns={[["project_name", t("reportColProject")], ["validation_runs", t("reportColBatchCount")], ["pass_rate", t("reportColPassRate")], ["failed_questions", t("reportColFailedQuestions")], ["manual_review_count", t("reportColManualReview")]]} /></div>
+    <ReportPanel help={t("reportUnansweredQuestionsHelp")} title={t("reportUnansweredQuestions")} table={questions} columns={[["question", t("reportColQuestion")], ["gap_reason", t("reportColGapReason")], ["ask_count", t("reportColAskCount")], ["last_asked_at", t("reportColLastAskedAt")], ["project_name", t("reportColProject")]]} /></>;
 }
 
 function ModelPanel({ table }: { table: TableState }) {
@@ -443,10 +444,11 @@ function AlertPanel({ table }: { table: TableState }) {
   return <ReportPanel title={t("reportAlertsPanel")} table={table} columns={[["level", t("reportColLevel")], ["alert_type", t("reportColType")], ["project_name", t("reportColProject")], ["count", t("reportColCount")], ["oldest_at", t("reportColOldestAt")]]} />;
 }
 
-function ReportPanel({ title, table, columns, badge }: { title: string; table: TableState; columns: Array<[string, string]>; badge?: string }) {
+function ReportPanel({ title, table, columns, badge, help }: { title: string; table: TableState; columns: Array<[string, string]>; badge?: string; help?: string }) {
   const { localize, t } = useI18n();
   const response = table.response;
   return <Panel title={title} action={<div className="report-panel-actions">{badge ? <span className="report-scope-pill">{badge}</span> : null}<button aria-busy={table.exporting} className="action-button secondary report-export-button" disabled={table.exporting || table.loading} onClick={table.onExport} type="button">{table.exporting ? <LoaderCircle aria-hidden="true" className="spin" size={16} /> : <Download aria-hidden="true" size={16} />}<span>{table.exporting ? t("reportDownloading") : t("reportDownloadCsv")}</span></button></div>}>
+    {help ? <p className="feature-summary">{help}</p> : null}
     {table.error ? <FeedbackMessage tone="error">{t("reportTableLoadFailed")}{t("labelColon")}{localize(table.error)}</FeedbackMessage> : null}
     {table.loading ? <div className="report-table-loading" role="status"><LoaderCircle className="spin" size={20} /><span>{t("reportTableLoading")}</span></div> : null}
     {!table.loading && response?.rows.length ? <ReportTable rows={response.rows as CsvRow[]} columns={columns} /> : null}

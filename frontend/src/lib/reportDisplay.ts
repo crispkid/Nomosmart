@@ -34,6 +34,10 @@ const labelGroups = {
     query_embedding: "reportPurposeQueryEmbedding",
     connection_test: "reportPurposeConnectionTest"
   },
+  gap_reason: {
+    no_answer: "reportGapNoAnswer",
+    needs_revision: "reportGapNeedsRevision"
+  },
   alert_type: Object.fromEntries(Object.entries(notificationCopies).map(([type, [title]]) => [type, title])) as Record<string, TranslationKey>,
   source_channel: {
     chat_test: "reportSourceChatTest",
@@ -51,7 +55,8 @@ const unknownLabels: Record<LabelField, TranslationKey> = {
   metric_key: "reportUnknownMetric",
   usage_purpose: "reportUnknownPurpose",
   source_channel: "reportUnknownSource",
-  alert_type: "reportUnknownAlertType"
+  alert_type: "reportUnknownAlertType",
+  gap_reason: "reportUnknownGapReason"
 };
 
 export const reportUsagePurposes = Object.keys(labelGroups.usage_purpose);

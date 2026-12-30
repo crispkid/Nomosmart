@@ -8,7 +8,8 @@ export type ReportTopic =
   | "rag_quality_metrics"
   | "validation_run_metrics"
   | "model_usage_metrics"
-  | "alert_metrics";
+  | "alert_metrics"
+  | "unanswered_questions";
 
 type CsvCell = string | number | boolean | null | undefined;
 export type CsvRow = Record<string, CsvCell>;
@@ -70,7 +71,8 @@ const reportColumnHeaders: Record<ReportTopic, string[]> = {
   rag_quality_metrics: ["project_name", "qa_count", "no_answer_rate", "cited_answer_rate", "human_correct_rate"],
   validation_run_metrics: ["project_name", "validation_runs", "pass_rate", "failed_questions", "manual_review_count"],
   model_usage_metrics: ["model_type", "ai_model_name", "provider", "project_name", "usage_purpose", "source_channel", "call_count", "success_count", "failure_count", "input_tokens", "output_tokens", "total_tokens", "embedding_tokens", "token_count_status", "native_pdf_documents", "ocr_pages", "page_count_status", "ocr_images", "image_count_status", "vector_count", "chunk_count", "avg_latency_ms", "p95_latency_ms", "provider_reported_cost", "estimated_cost", "currency", "cost_source", "error_rate"],
-  alert_metrics: ["level", "alert_type", "project_name", "count", "oldest_at"]
+  alert_metrics: ["level", "alert_type", "project_name", "count", "oldest_at"],
+  unanswered_questions: ["question", "gap_reason", "ask_count", "last_asked_at", "project_name"]
 };
 
 

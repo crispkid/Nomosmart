@@ -464,6 +464,7 @@ def list_project_chat_conversations(
     document_version_id: UUID | None = Query(default=None),
     cursor: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
+    q: str | None = Query(default=None, max_length=200),
     context: IdentityContext = Depends(get_identity_context),
     session: Session = Depends(get_db),
 ) -> ProjectChatConversationPage:
@@ -481,12 +482,14 @@ def list_project_chat_conversations(
     ]
     if scope_mode == "document_staging":
         filters.append(ChatRecord.document_version_id == document_version_id)
+    search = (q or "").strip()
     filter_hash = cursor_filter_hash(
         {
             "project_id": project.id,
             "user_id": context.user_id,
             "scope_mode": scope_mode,
             "document_version_id": document_version_id,
+            **({"q": search} if search else {}),  # the plain list keeps the cursors of earlier versions
         }
     )
     latest = (
@@ -499,6 +502,9 @@ def list_project_chat_conversations(
         .subquery()
     )
     page_query = select(latest.c.conversation_id, latest.c.updated_at)
+    if search:  # CHG-638 HISTQ638-001: the title or any question of the conversation contains the text
+        matches = or_(ChatRecord.question.icontains(search, autoescape=True), ChatRecord.conversation_title.icontains(search, autoescape=True))
+        page_query = page_query.where(latest.c.conversation_id.in_(select(ChatRecord.conversation_id).where(*filters, matches)))
     if cursor:
         cursor_payload = decode_cursor(request.app.state.settings, namespace="chat-conversations", value=cursor)
         if cursor_payload.get("filter") != filter_hash:

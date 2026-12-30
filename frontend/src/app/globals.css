@@ -4635,6 +4635,10 @@ small {
   overflow: hidden;
 }
 
+.project-conversation-history:has(> .chat-history-search) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+
 .project-history-title {
   display: flex;
   align-items: center;
@@ -4822,6 +4826,10 @@ small {
     border-right: 0;
     border-bottom: 1px solid var(--border);
     overflow: visible;
+  }
+
+  .project-conversation-history:has(> .chat-history-search) {
+    min-height: 260px;
   }
 
   /* D424-22: the file list scrolls on its own; capping the region clipped the warning below it. */

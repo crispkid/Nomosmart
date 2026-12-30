@@ -3274,5 +3274,20 @@
   "projectChatScopeAllShort": "All documents",
   "projectChatScopeDocumentCount": "{count} documents",
   "projectChatCsvScopeNotSupported": "Row {rows} names documents. A project chat always searches the whole project; clear the selected_document_ids column and upload again.",
-  "projectChatOldScopeReadOnly": "This conversation uses an older document scope and can only be read. Start a new conversation to keep asking."
+  "projectChatOldScopeReadOnly": "This conversation uses an older document scope and can only be read. Start a new conversation to keep asking.",
+  "reportUnansweredQuestions": "Questions that need knowledge",
+  "reportUnansweredQuestionsHelp": "Questions asked in NomoSmart during the period that got no answer or whose answer was marked for revision. A question without an answer leaves the list once it is asked again and answered; one that needs revision leaves once its answer is marked correct. Only project owners and people who can view system-wide reports see it.",
+  "reportColQuestion": "Question",
+  "reportColGapReason": "Reason",
+  "reportColAskCount": "Times asked",
+  "reportColLastAskedAt": "Last asked",
+  "reportGapNoAnswer": "No answer",
+  "reportGapNeedsRevision": "Answer needs revision",
+  "reportUnknownGapReason": "Unknown reason",
+  "chatHistorySearchLabel": "Search conversations",
+  "chatHistorySearchPlaceholder": "Title or question",
+  "chatHistorySearching": "Searching conversations",
+  "chatHistorySearchEmpty": "No conversation has “{query}” in its title or questions.",
+  "chatHistorySearchFailed": "Unable to search conversations",
+  "chatHistorySearchMatch": "Matching question: {question}"
 }

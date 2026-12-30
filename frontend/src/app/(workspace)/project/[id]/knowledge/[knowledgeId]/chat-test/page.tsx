@@ -20,6 +20,8 @@ import { ChatHistoryAuthor } from "@/components/ChatHistoryAuthor";
 import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked, mergeChatHistory } from "@/lib/chatConversationAccess";
 import { t as translate } from "@/lib/i18n";
 import { formatShortDateTime as formatDateTime } from "@/lib/dateFormat";
+import { ChatHistorySearchField, ChatHistorySearchMore, ChatHistorySearchState } from "@/components/ChatHistorySearch";
+import { matchingQuestion, useChatHistorySearch } from "@/lib/useChatHistorySearch";
 import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate, VALIDATION_SCOPE_MISMATCH, validationPollDelay } from "@/lib/validationRunPolling";
 import { useI18n } from "@/lib/i18nClient";
@@ -171,6 +173,10 @@ export default function ChatTestPage() {
     return true;
   }, [format, selectConversation, t]);
 
+  // CHG-638 HISTQUI638-001: search results stay apart from this page's history until one is opened.
+  const search = useChatHistorySearch({ apiFetch, projectId: params.id, enabled: historyReady && Boolean(versionId), scopeMode: "document_staging", documentVersionId: versionId, onError: discardRevokedScope });
+  const listedHistories = search.active ? search.items.map((item) => histories.find((history) => history.id === item.id) ?? item) : histories;
+
   useEffect(() => {
     if (!chatThreadRef.current || !conversationEntries.length) return;
     scrollChatToEnd(chatThreadRef.current);
@@ -268,6 +274,7 @@ export default function ChatTestPage() {
   }
 
   function startNewConversation() {
+    search.clear();
     selectConversation(null);
   }
 
@@ -417,15 +424,19 @@ export default function ChatTestPage() {
 
           <div className="chat-sidebar-section chat-history-section">
             <h2 className="chat-sidebar-title"><History aria-hidden="true" size={16} /> {t("conversationHistory")}</h2>
+            {histories.length || search.text ? <ChatHistorySearchField search={search} /> : null}
             <div aria-label={t("conversationHistory")} className="chat-document-history-list" role="region" tabIndex={0}>
-            {histories.map((item) => {
+            <ChatHistorySearchState search={search} shown={listedHistories.length} />
+            {listedHistories.map((item) => {
+              const matched = search.active ? matchingQuestion(item.title, item.records.map((record) => record.question), search.query) : null;
               const itemAccess = chatConversationAccess(item, currentUser?.user_id);
-              return <button aria-pressed={item.id === activeConversationId} className={`chat-history-item${item.id === activeConversationId ? " active" : ""}`} onClick={() => selectConversation(item)} key={item.id} type="button">
-                <span><strong>{item.title}</strong><ChatHistoryAuthor name={item.created_by_display_name} isMine={itemAccess.isMine} readOnly={!itemAccess.canContinue} />
+              return <button aria-pressed={item.id === activeConversationId} className={`chat-history-item${item.id === activeConversationId ? " active" : ""}`} onClick={() => { setHistories((current) => current.some((history) => history.id === item.id) ? current : mergeChatHistory(current, [item])); selectConversation(item); }} key={item.id} type="button">
+                <span><strong>{item.title}</strong>{matched ? <small title={matched}>{format("chatHistorySearchMatch", { question: matched })}</small> : null}<ChatHistoryAuthor name={item.created_by_display_name} isMine={itemAccess.isMine} readOnly={!itemAccess.canContinue} />
                   <small>{format(item.message_count === 1 ? "documentChatTurnCountOne" : "documentChatTurnCountMany", { count: item.message_count })} · {formatDateTime(item.updated_at, locale)}</small></span>
               </button>;
             })}
-            {historyCursor ? <button className="action-button secondary" disabled={historyBusy} onClick={() => void loadMoreHistory()} type="button">{t("chatHistoryLoadMore")}</button> : null}
+            <ChatHistorySearchMore search={search} />
+            {historyCursor && !search.active ? <button className="action-button secondary" disabled={historyBusy} onClick={() => void loadMoreHistory()} type="button">{t("chatHistoryLoadMore")}</button> : null}
             </div>
           </div>
         </aside>
