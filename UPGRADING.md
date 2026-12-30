@@ -99,7 +99,9 @@ a newer format. Recover with retained snapshots and compatible versions.
 Restoring only the database copy leaves the search index, object storage and graph with
 what was written after the upgrade. The older version does not use that content, because
 the restored database does not refer to it. Documents published after the upgrade are
-missing after the rollback; publish them again.
+missing after the rollback; publish them again. Documents that were switched to another version
+or deactivated after the upgrade cannot be found in search until the OpenSearch snapshot is
+restored too.
 
 ## Migration targets
 
@@ -165,9 +167,11 @@ and the migration path; use the contract shipped in that version's package.
 - **Behavior after the upgrade.**
   - The no-answer rate in reports can change, also for past periods, because unanswered questions in English now count
     and answers marked as needing revision no longer do in the overview.
-  - When the documents do not answer a question, the reply now starts with "無法確認" for a question in Chinese, or with
-    "This cannot be confirmed" for any other language. The no-answer rate, "Questions that need knowledge" and batch
-    validation recognize unanswered questions by this opening. Replies stored before the upgrade keep their text, so
+  - When the documents do not answer a question, the reply now normally starts with "無法確認" for a question in Chinese,
+    or with "This cannot be confirmed" for any other language, in the integration API as well
+    (`nomosmart:answer_status` is unchanged). The no-answer rate, "Questions that need knowledge" and batch validation
+    recognize unanswered questions by this opening. The model writes these replies, so a few may be worded differently
+    and are then not counted. Replies stored before the upgrade keep their text, so
     earlier questions whose reply was worded differently are not listed until they are asked again.
   - Batches validated before the upgrade appear in the batch validation history. Running one again calls the models and
     can incur charges. A batch that named several documents asks the whole project when it is run again.

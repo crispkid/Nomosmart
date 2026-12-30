@@ -564,9 +564,34 @@ def neo4j_driver_options(settings: Settings) -> dict[str, object]:
     return options
 
 
+def _limit_every_neo4j_connect() -> None:
+    """Refuse a connection attempt that has no time left (GRAPHDOWN640-001).
+
+    When a slow name lookup or the check of a dead idle connection has used up the acquisition time, the driver (5.28)
+    passes a limit of 0 and then treats 0 as "no limit": the attempt lasts until the operating system gives up, more
+    than two minutes later. There is no driver option for this.
+    """
+    from neo4j._async_compat.network._bolt_socket import BoltSocketBase
+    from neo4j.exceptions import ServiceUnavailable
+
+    connect = BoltSocketBase._connect_secure.__func__
+    if getattr(connect, "refuses_no_time_left", False):
+        return
+
+    def _connect_secure(cls, resolved_address, timeout, *args, **kwargs):
+        if timeout == 0:
+            raise ServiceUnavailable(f"No time left to connect to {resolved_address!r}")
+        return connect(cls, resolved_address, timeout, *args, **kwargs)
+
+    _connect_secure.refuses_no_time_left = True
+    BoltSocketBase._connect_secure = classmethod(_connect_secure)
+
+
 def create_neo4j_driver(settings: Settings, *, auth=None, **options):
     """One transport policy for health, bootstrap, publication and graph reads."""
     from neo4j import GraphDatabase
+
+    _limit_every_neo4j_connect()
 
     if set(options) & {"encrypted", "trusted_certificates", "ssl_context", "trust"}:
         raise ValueError("Neo4j transport overrides are not allowed")
