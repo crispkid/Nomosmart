@@ -43,6 +43,9 @@ call NomoSmart: the titles of Integration API citations and what `/api/v1/ready/
   seconds until Neo4j is back. `/api/v1/ready` keeps the full check.
 - Reports: the no-answer rate counts unanswered questions in Traditional Chinese and in English, and every report uses
   the same definition. Answers marked as needing revision no longer count as unanswered in the overview.
+- Answers: when the documents do not answer a question, the reply starts with "無法確認" for a question in Chinese, or
+  with "This cannot be confirmed" for any other language, so that reports and batch validation recognize it. Replies
+  follow the language of the question more closely when the documents are in another language.
 - Serving status: pages of the serving status show the state recorded at the last graph synchronization instead of
   comparing with Neo4j on every read. Graph views still compare.
 - Compose: the edge looks up Backend and Frontend again every 2 seconds and follows a replaced container without a

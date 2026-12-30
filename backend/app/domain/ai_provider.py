@@ -416,7 +416,9 @@ def _build_citation_bound_prompt(question: str, citations: list[ProjectChatCitat
         sources.append(f"[{index}] {title}\nversion={citation.document_version_id}\nchunk={citation.chunk_id}{heading_line}\ncontent={context}")
     if not sources:
         raise AppError("retrieval_excerpt_required", "Retrieved citations do not contain answerable excerpts", status_code=409)
-    user = "Question:\n" + question.strip() + "\n\nPublished sources:\n" + "\n\n".join(sources)
+    # The reminder comes after the sources: smaller models otherwise answer in the language of the sources.
+    user = ("Question:\n" + question.strip() + "\n\nPublished sources:\n" + "\n\n".join(sources)
+            + "\n\nReply in the language of the question, not of the sources.")
     earlier: list[dict[str, str]] = []
     for previous_question, previous_answer in history or []:
         earlier += [{"role": "user", "content": previous_question}, {"role": "assistant", "content": previous_answer}]

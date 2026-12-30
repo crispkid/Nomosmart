@@ -38,9 +38,13 @@ package.
      The next `helm upgrade` starts Worker and Beat again, and also Frontend and Backend when
      they have no autoscaler. **With `autoscaling.frontend.enabled` or
      `autoscaling.backend.enabled`, that component stays at zero**: the autoscaler pauses at
-     zero, the chart leaves the number of Pods to it, and `helm upgrade --wait` still reports
-     success. After the last `helm upgrade` of the version, scale it to its `replicaCount`
+     zero, and the chart leaves the number of Pods to it. Scale it to its `replicaCount`
      yourself; the autoscaler then takes over again.
+
+     - Frontend has an autoscaler: `helm upgrade --wait` reports success with that component
+       still at zero. Scale after the last `helm upgrade` of the version.
+     - Only Backend has an autoscaler: the new Frontend waits for a Backend, and
+       `helm upgrade --wait` would time out. Scale Backend while the command is running.
 
      ```sh
      kubectl --context <context> -n <namespace> scale deployment --replicas=<replicaCount> -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component=<frontend or backend>'
@@ -147,8 +151,9 @@ and the migration path; use the contract shipped in that version's package.
   Name the snapshot `pre-0.6.7`.
 - **Helm deployments created by the protocol installer** upgrade in two steps so that V095 runs; see step 4 of
   [General steps](#general-steps).
-- **Compose edge.** `up -d` recreates `edge`, so the site is unreachable for a few seconds. A custom `EDGE_IMAGE` must
-  be based on the official nginx image, version 1.27.3 or later. If you changed `BACKEND_EDGE_UPSTREAM` or
+- **Compose edge.** `up -d` recreates `edge`, which starts once Backend and Frontend are healthy, so the site is
+  unreachable for about as long as those two take to start (around half a minute). A custom `EDGE_IMAGE` must be based
+  on the official nginx image, version 1.27.3 or later. If you changed `BACKEND_EDGE_UPSTREAM` or
   `FRONTEND_EDGE_UPSTREAM`, use a Compose service name or a full DNS name; see
   [the deployment guide](deploy/README.md). If you use your own `nginx.conf.template` or `17-public-origin-config.sh`,
   take the 0.6.7 files and apply your changes again.
@@ -160,6 +165,10 @@ and the migration path; use the contract shipped in that version's package.
 - **Behavior after the upgrade.**
   - The no-answer rate in reports can change, also for past periods, because unanswered questions in English now count
     and answers marked as needing revision no longer do in the overview.
+  - When the documents do not answer a question, the reply now starts with "無法確認" for a question in Chinese, or with
+    "This cannot be confirmed" for any other language. The no-answer rate, "Questions that need knowledge" and batch
+    validation recognize unanswered questions by this opening. Replies stored before the upgrade keep their text, so
+    earlier questions whose reply was worded differently are not listed until they are asked again.
   - Batches validated before the upgrade appear in the batch validation history. Running one again calls the models and
     can incur charges. A batch that named several documents asks the whole project when it is run again.
   - Existing data, sessions and API keys stay usable.
