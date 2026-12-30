@@ -14,9 +14,9 @@ image digests and known limitations.
 
 ## [0.6.7]
 
-Database migration target: **095** (new migration V095, which only adds an index). Two answers change for programs that
-call NomoSmart: the titles of Integration API citations and what `/api/v1/ready/serving` checks. Read the 0.6.7 notes in
-[UPGRADING.md](UPGRADING.md) before upgrading.
+Database migration target: **095** (new migration V095, which only adds an index). Three answers change for programs
+that call NomoSmart: the titles of Integration API citations, how a reply without an answer starts, and what
+`/api/v1/ready/serving` checks. Read the 0.6.7 notes in [UPGRADING.md](UPGRADING.md) before upgrading.
 
 ### Added
 
@@ -45,7 +45,7 @@ call NomoSmart: the titles of Integration API citations and what `/api/v1/ready/
   the same definition. Answers marked as needing revision no longer count as unanswered in the overview.
 - Answers: when the documents do not answer a question, the reply normally starts with "無法確認" for a question in
   Chinese, or with "This cannot be confirmed" for any other language, so that reports and batch validation recognize
-  it. This includes replies of the integration API; `nomosmart:answer_status` is unchanged. Replies follow the
+  it. This includes replies of the Integration API; `nomosmart:answer_status` is unchanged. Replies follow the
   language of the question more closely when the documents are in another language.
 - Serving status: pages of the serving status show the state recorded at the last graph synchronization instead of
   comparing with Neo4j on every read. Graph views still compare.

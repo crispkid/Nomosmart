@@ -13,7 +13,7 @@
 
 ## [0.6.7]
 
-資料庫移轉目標：**095**（新增移轉 V095，只新增一個索引）。對呼叫 NomoSmart 的程式，有兩個回應改變：整合 API 引用的標題，以及 `/api/v1/ready/serving` 檢查的項目。升級前請閱讀 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.7 說明。
+資料庫移轉目標：**095**（新增移轉 V095，只新增一個索引）。對呼叫 NomoSmart 的程式，有三個回應改變：整合 API 引用的標題、沒有答案時回覆的開頭，以及 `/api/v1/ready/serving` 檢查的項目。升級前請閱讀 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.7 說明。
 
 ### 新增
 

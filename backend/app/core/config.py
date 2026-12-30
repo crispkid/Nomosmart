@@ -564,18 +564,21 @@ def neo4j_driver_options(settings: Settings) -> dict[str, object]:
     return options
 
 
-def _limit_every_neo4j_connect() -> None:
-    """Refuse a connection attempt that has no time left (GRAPHDOWN640-001).
+def _report_unreachable_neo4j_in_time() -> None:
+    """Make the driver (5.28) report an unreachable Neo4j as unavailable, and within its limits. It has no option for either.
 
-    When a slow name lookup or the check of a dead idle connection has used up the acquisition time, the driver (5.28)
-    passes a limit of 0 and then treats 0 as "no limit": the attempt lasts until the operating system gives up, more
-    than two minutes later. There is no driver option for this.
+    A connection attempt with no time left (GRAPHDOWN640-001): when a slow name lookup or the check of a dead idle
+    connection has used up the acquisition time, the driver passes a limit of 0 and then treats 0 as "no limit", so the
+    attempt lasts until the operating system gives up, more than two minutes later.
+    A name that cannot be looked up (GRAPHDOWN640-002): the driver raises ValueError. The name of a stopped Compose
+    container disappears, so callers took a stopped Neo4j for an unexpected error, and nothing was tried again.
     """
+    from neo4j._async_compat.network import NetworkUtil
     from neo4j._async_compat.network._bolt_socket import BoltSocketBase
     from neo4j.exceptions import ServiceUnavailable
 
-    connect = BoltSocketBase._connect_secure.__func__
-    if getattr(connect, "refuses_no_time_left", False):
+    connect, look_up = BoltSocketBase._connect_secure.__func__, NetworkUtil._dns_resolver
+    if getattr(connect, "reports_in_time", False):
         return
 
     def _connect_secure(cls, resolved_address, timeout, *args, **kwargs):
@@ -583,7 +586,14 @@ def _limit_every_neo4j_connect() -> None:
             raise ServiceUnavailable(f"No time left to connect to {resolved_address!r}")
         return connect(cls, resolved_address, timeout, *args, **kwargs)
 
-    _connect_secure.refuses_no_time_left = True
+    def _dns_resolver(address, family=0):
+        try:
+            return look_up(address, family=family)
+        except ValueError as error:
+            raise ServiceUnavailable(str(error)) from error
+
+    _connect_secure.reports_in_time = True
+    NetworkUtil._dns_resolver = staticmethod(_dns_resolver)
     BoltSocketBase._connect_secure = classmethod(_connect_secure)
 
 
@@ -591,7 +601,7 @@ def create_neo4j_driver(settings: Settings, *, auth=None, **options):
     """One transport policy for health, bootstrap, publication and graph reads."""
     from neo4j import GraphDatabase
 
-    _limit_every_neo4j_connect()
+    _report_unreachable_neo4j_in_time()
 
     if set(options) & {"encrypted", "trusted_certificates", "ssl_context", "trust"}:
         raise ValueError("Neo4j transport overrides are not allowed")
