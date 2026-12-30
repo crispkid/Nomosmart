@@ -48,6 +48,10 @@ NO_ANSWER_EN = "This cannot be confirmed: no sufficient sources were found."
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
 
 
+# How a reply without an answer starts, in either language; the model may word the rest itself. Reports count these.
+NO_ANSWER_PREFIXES = ("無法確認", "This cannot be confirmed")
+
+
 def no_answer_message(question: str | None) -> str:
     return NO_ANSWER_ZH if question is None or _CJK.search(question) else NO_ANSWER_EN
 
