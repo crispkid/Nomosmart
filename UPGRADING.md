@@ -101,6 +101,7 @@ missing after the rollback; publish them again.
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.7 | 095 | `651259154` | V095 |
 | 0.6.6 | 094 | `62678933` | V094 |
 | 0.6.5 | 093 | `-1164497295` | V077–V093 |
 | 0.6.4 | 076 | `1639485671` | V076 |
@@ -125,6 +126,48 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.6.7 (from 0.6.6)
+
+- **Integration API: check applications that read citation titles.** The `title` of a `url_citation` is now the name of
+  the cited document. An application that needs the beginning of the cited text reads `title` in `nomosmart:citation`.
+  Use `nomosmart:referenced_documents` to list each document once. A retry with an `Idempotency-Key` used before the
+  upgrade returns the stored response with the earlier titles.
+- **Monitoring: use `/api/v1/ready` to notice a stopped Neo4j.** `/api/v1/ready/serving` no longer includes `neo4j`,
+  so that Kubernetes keeps the Backend Pods in service without it.
+- **One migration, V095.** Set `MIGRATION_REQUIRED_VERSION` to `095` and `MIGRATION_REQUIRED_CHECKSUM` to `651259154`
+  (the Compose template and Helm values in the package already carry them). V095 adds one index to
+  `active_version_manifests`. It is built without blocking writes, and no data is changed. If the build is
+  interrupted, run the migration again; it replaces the unfinished index.
+- **Before upgrading, take a PostgreSQL backup and an OpenSearch snapshot** with Frontend, Backend, Worker and Beat
+  stopped, so that both hold the same moment. The snapshot steps are the same as in the
+  [0.6.5 notes](#upgrading-to-065-from-064): the bundled OpenSearch of 0.6.6 also needs the override described there.
+  Name the snapshot `pre-0.6.7`.
+- **Helm deployments created by the protocol installer** upgrade in two steps so that V095 runs; see step 4 of
+  [General steps](#general-steps).
+- **Compose edge.** `up -d` recreates `edge`, so the site is unreachable for a few seconds. A custom `EDGE_IMAGE` must
+  be based on the official nginx image, version 1.27.3 or later. If you changed `BACKEND_EDGE_UPSTREAM` or
+  `FRONTEND_EDGE_UPSTREAM`, use a Compose service name or a full DNS name; see
+  [the deployment guide](deploy/README.md). If you use your own `nginx.conf.template` or `17-public-origin-config.sh`,
+  take the 0.6.7 files and apply your changes again.
+- **Settings.** There are no new or removed settings, and no search index is rebuilt. Four indexes are added to Neo4j
+  during deployment.
+- **Behavior after the upgrade.**
+  - The no-answer rate in reports can change, also for past periods, because unanswered questions in English now count
+    and answers marked as needing revision no longer do in the overview.
+  - Batches validated before the upgrade appear in the batch validation history. Running one again calls the models and
+    can incur charges. A batch that named several documents asks the whole project when it is run again.
+  - Existing data, sessions and API keys stay usable.
+- **Rollback.** 0.6.6 does not start on a database that has V095. Going back means restoring the PostgreSQL backup taken
+  before the upgrade, together with the 0.6.6 images and configuration, including the 0.6.6 edge files for Compose. With
+  the application stopped, drop the application database and restore the backup into a new one; do not restore over the
+  existing database. If documents were published, switched to another version, deactivated or deleted after the upgrade,
+  also restore the OpenSearch snapshot, so that search matches the restored database. Use the 0.6.6 configuration and
+  the snapshot `pre-0.6.7`: its indexes all still exist (`GET _snapshot/pre-upgrade/pre-0.6.7` lists them), so delete
+  each one, then restore them as described in the 0.6.5 notes. The graph store does not need to be restored. Documents
+  published after the upgrade must be published again after the rollback (see [Rollback](#general-steps)).
+- Verify the package with `--purpose signed-release`, update the image tags to 0.6.7 and restart Frontend, Backend,
+  Worker and Beat.
 
 ### Upgrading to 0.6.6 (from 0.6.5)
 

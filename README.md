@@ -20,10 +20,10 @@ It is built for teams that need control over what becomes official knowledge: ed
 - **References between documents**: citations and "this rule replaces X" statements are detected, can be corrected, and appear in the knowledge graph.
 - **Review and publishing**: submit, return and publish under project permissions. Approvals are due 48 hours after submission and can be compared with the previously published version; the full review history is kept.
 - **Search and answers**: keyword, vector and hybrid search, knowledge graphs, and answers with source citations. Retrieval depth (Top K / Top P) and an optional reranker model are configurable.
-- **Answer testing**: single- or multi-turn chat tests and CSV batch validation with Judge scoring.
+- **Answer testing**: single- or multi-turn chat tests with searchable history, and CSV batch validation with Judge scoring. Earlier batches can be run again and compared.
 - **Integration API**: an Open Responses compatible API with API keys scoped to projects.
 - **Permissions**: system roles are granted by settings area (people, identity, AI, documents, question answering, project settings, approvals, API keys, general, status, project roles); only system-admin changes permissions. Project members get role templates that switch ten project operations on or off.
-- **Administration**: directories, roles, each user's last sign-in, models, usage, API clients, reports (including the positive share of Public API feedback), audit records and per-project settings.
+- **Administration**: directories, roles, each user's last sign-in, models, usage, API clients, reports (including the questions that need knowledge and the positive share of Public API feedback), audit records and per-project settings.
 
 ## Screenshots
 

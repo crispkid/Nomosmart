@@ -12,6 +12,55 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.6.7]
+
+Database migration target: **095** (new migration V095, which only adds an index). Two answers change for programs that
+call NomoSmart: the titles of Integration API citations and what `/api/v1/ready/serving` checks. Read the 0.6.7 notes in
+[UPGRADING.md](UPGRADING.md) before upgrading.
+
+### Added
+
+- Batch validation history: project chat and document chat list your own earlier batches with their totals. Each one can
+  be opened, downloaded and run again with the same questions after a confirmation; the earlier results are kept. Two
+  batches can be compared, with the questions that got better or worse listed separately.
+- Reports: "Questions that need knowledge" lists questions without an answer or whose answer was marked as needing
+  revision, with how often they were asked. Project owners see their projects, and people who may read system-wide
+  reports see all of them. "Ask again" opens the project's chat with the question filled in.
+- Project chat and document chat: search earlier conversations by title or question.
+- Knowledge extraction: search the chunks of a document by number, title, text or tag.
+- API: the report topic `unanswered_questions` with `askable_project_ids`; the optional `q` of
+  `GET /api/v1/projects/{project_id}/chat/conversations`; `status_counts` on validation runs and `no_answer` on their
+  items; and `GET /api/v1/projects/{project_id}/documents/pipelines`, which reads the progress of up to 200 pipelines at
+  once.
+
+### Changed
+
+- **Integration API:** the `title` of a `url_citation` is now the name of the cited document. Before, it was the first
+  24 characters of the cited text, which is still the `title` in `nomosmart:citation`. Several citations of one document
+  have the same title.
+- **Readiness:** `/api/v1/ready/serving` no longer includes `neo4j`. When Neo4j stops, sign-in, questions and imports
+  keep working, and Kubernetes keeps the Backend Pods in service. Graph views and publishing answer 503 within 15
+  seconds until Neo4j is back. `/api/v1/ready` keeps the full check.
+- Reports: the no-answer rate counts unanswered questions in Traditional Chinese and in English, and every report uses
+  the same definition. Answers marked as needing revision no longer count as unanswered in the overview.
+- Serving status: pages of the serving status show the state recorded at the last graph synchronization instead of
+  comparing with Neo4j on every read. Graph views still compare.
+- Compose: the edge looks up Backend and Frontend again every 2 seconds and follows a replaced container without a
+  restart. A custom `EDGE_IMAGE` must be based on the official nginx image, version 1.27.3 or later.
+- Large installations: publishing, graph synchronization and graph views no longer slow down with the number of
+  documents in the whole system, and the import page reads the progress of its documents in one request.
+- Database: migration V095 adds an index for the serving status. It is built without blocking writes, and no data is
+  changed.
+
+### Fixed
+
+- Installer: when a check fails, `detail` names the cause instead of only `Traceback`.
+- Upgrade notes: how to stop and start the application under Helm.
+
+### Dependencies
+
+- Backend image (amd64): Ubuntu packages come from the 2026-12-30 snapshot (`UBUNTU_SNAPSHOT=20261230T040000Z`).
+
 ## [0.6.6]
 
 Database migration target: **094** (new migration V094). The Integration API has incompatible changes: read the first
