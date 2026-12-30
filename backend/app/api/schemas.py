@@ -1846,6 +1846,7 @@ class ValidationRunItemResponse(BaseModel):
     category: str | None = None
     priority: str | None = None
     answer: str | None = None
+    no_answer: bool = False  # the reply says that no sufficient source was found
     citations: list[ProjectChatCitation] = Field(default_factory=list)
     chat_record_id: UUID | None = None
     status: Literal["pending", "running", "passed", "failed", "needs_review", "error", "completed", "skipped", "cancelled", "blocked"]
@@ -1899,6 +1900,8 @@ class ValidationRunResponse(BaseModel):
     started_at: datetime | None = None
     completed_at: datetime | None = None
     items: list[ValidationRunItemResponse] = Field(default_factory=list)
+    # Current items per status, without statuses that have none.
+    status_counts: dict[str, int] = Field(default_factory=dict)
     scenario_summary: ValidationScenarioSummary | None = None
     # Only in the progress view (view=progress): every current item's id and status; items is empty.
     item_states: list[ValidationRunItemState] | None = None
@@ -1973,6 +1976,8 @@ class ReportSummaryResponse(BaseModel):
     rows: list[dict[str, Any]] = Field(default_factory=list)
     status: Literal["live", "empty", "partial"] = "live"
     partial_reasons: list[str] = Field(default_factory=list)
+    # Topic `unanswered_questions` only: projects among `rows` where the caller may ask questions.
+    askable_project_ids: list[UUID] = Field(default_factory=list)
 
 
 class ReportScopeOption(BaseModel):

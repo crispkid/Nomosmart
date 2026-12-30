@@ -38,6 +38,8 @@ from app.domain import report_summary_cache
 from app.domain.answer_gaps import UNANSWERED_QUESTIONS_TOPIC, no_answer, unanswered_questions
 from app.domain import approval_insights as _insights
 from app.security.context import IdentityContext, get_identity_context
+from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, PermissionAction, has_menu_permission
+from app.security.project_roles import project_operations_map
 from app.services.audit import add_audit
 
 
@@ -359,7 +361,21 @@ def get_report_summary(
         rows=list(rows),
         status="live" if rows else "empty",
         partial_reasons=[],
+        askable_project_ids=_askable_project_ids(session, context, rows) if topic == UNANSWERED_QUESTIONS_TOPIC else [],
     )
+
+
+def _askable_project_ids(session: Session, context: IdentityContext, rows) -> list[UUID]:
+    """Projects among the listed questions where this person may ask (CHG-639 REASK639-001).
+
+    Read per request: the rows come from a cache that several people share.
+    """
+    listed = {UUID(str(row["project_id"])) for row in rows} & set(context.visible_project_ids)
+    if not listed or not has_menu_permission(list(context.grants), MENU_KNOWLEDGE_PROJECTS, PermissionAction.VIEW):
+        return []
+    active = session.scalars(select(Project.id).where(Project.id.in_(listed), Project.status == "active")).all()
+    return sorted((project_id for project_id, operations in project_operations_map(session, active, context.user_id).items()
+                   if "chat_test" in operations), key=str)
 
 
 @router.get("/approval-stats", response_model=ReportApprovalStatsResponse)

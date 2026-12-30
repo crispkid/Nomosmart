@@ -10550,3 +10550,29 @@ svg.lucide { stroke-width: 1.75; }
     white-space: normal;
   }
 }
+
+/* CHG-639: past batch validations and the chunk search. */
+/* The actions take their own row when they do not fit beside the title. */
+.chat-conversation-header { flex-wrap: wrap; }
+.chat-conversation-header > div:first-child { flex: 1 1 auto; min-width: min(200px, 100%); }
+.validation-history-modal { width: min(960px, 100%); padding: 18px; }
+.validation-history-body { display: grid; gap: 12px; }
+.validation-history-toolbar, .validation-history-summary, .validation-history-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.validation-history-summary { font-size: 13px; color: var(--text2); }
+.validation-history-summary strong { color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
+.validation-history-compare { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.validation-history-compare > .app-select { flex: 1 1 260px; min-width: 0; }
+.validation-history-filter { flex-wrap: wrap; align-items: center; }
+.validation-history-filter button { flex: 1 1 auto; white-space: nowrap; }
+.validation-history-filter > span { padding: 0 12px; color: var(--text2); font-size: 13px; }
+.validation-history-items { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.validation-history-items li { border: 1px solid var(--border); border-radius: 6px; }
+.validation-history-items summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 40px; padding: 8px 12px; cursor: pointer; font-size: 13px; }
+.validation-history-question { flex: 1 1 280px; min-width: 0; overflow-wrap: anywhere; }
+.validation-history-answer { display: grid; gap: 8px; padding: 12px; border-top: 1px solid var(--border); font-size: 13px; overflow-wrap: anywhere; }
+.validation-history-answer p { margin: 0; white-space: pre-wrap; }
+.validation-history-before { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-radius: 6px; background: var(--surface2); }
+.validation-history-before p { flex: 1 1 100%; }
+.chunk-search { display: grid; gap: 4px; margin-bottom: 10px; }
+.chunk-search small { color: var(--text2); font-size: 12px; }
+.chunk-search small:empty { display: none; }

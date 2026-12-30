@@ -38,6 +38,7 @@ const DocumentContentEditorModal = dynamic(() => import("@/components/DocumentCo
 import { type Translate, type KnowledgeChunk, type DocumentView, visibleTagDetails, liveChunk, isPipelineActive, shouldPollKnowledgeCompletionGate, chunkCharacterCount } from "@/components/knowledgeDetail/knowledgeDetailModel";
 import { createKnowledgeTagActions, useKnowledgeTagState } from "@/components/knowledgeDetail/useKnowledgeTagSection";
 import { useManualChunkSection } from "@/components/knowledgeDetail/useManualChunkSection";
+import { ChunkSearch, matchingChunks } from "@/components/knowledgeDetail/ChunkSearch";
 import { ChunkListPager, useChunkPage } from "@/components/knowledgeDetail/ChunkListPager";
 import { ChunkDeleteDialog, DocumentGraphDialog } from "@/components/knowledgeDetail/KnowledgeDetailDialogs";
 import { ChunkPreview, TagResultStrip, KnowledgeDetailCompletionGate, TagEditor } from "@/components/knowledgeDetail/KnowledgeDetailParts";
@@ -127,7 +128,12 @@ export default function KnowledgePage() {
   const physicalPagesUnknown = liveDetail?.pipeline?.steps.some(step => step.input_mode === "native_pdf" && step.page_map_status === "unknown") ?? false;
   const selectedChunkIdSet = useMemo(() => new Set(selectedChunkIds), [selectedChunkIds]);
   const selectedChunks = useMemo(() => displayChunks.filter((chunk) => selectedChunkIdSet.has(chunk.id)), [displayChunks, selectedChunkIdSet]);
-  const listedChunks = useMemo(() => stationMode && viewStation === 2 && onlyOverlap ? displayChunks.filter(chunk => liveDetail?.overlapping_chunks?.[chunk.id]?.length) : displayChunks, [displayChunks, liveDetail?.overlapping_chunks, onlyOverlap, stationMode, viewStation]);
+  // CHG-639 CHUNKQ639-001: the search belongs to this document version; another one starts without it.
+  const chunkSearchKey = `${routeKey}:${liveDetail?.version.id ?? ""}`;
+  const [chunkSearch, setChunkSearch] = useState({ key: "", text: "" });
+  const chunkQuery = chunkSearch.key === chunkSearchKey ? chunkSearch.text : "";
+  const overlapFilteredChunks = useMemo(() => stationMode && viewStation === 2 && onlyOverlap ? displayChunks.filter(chunk => liveDetail?.overlapping_chunks?.[chunk.id]?.length) : displayChunks, [displayChunks, liveDetail?.overlapping_chunks, onlyOverlap, stationMode, viewStation]);
+  const listedChunks = useMemo(() => matchingChunks(overlapFilteredChunks, chunkQuery), [chunkQuery, overlapFilteredChunks]);
   const chunkPage = useChunkPage(listedChunks, selectedChunkIds); // D424-16: render 50 chunks per page
   const selectedChunk = selectedChunks[0];
   const selectedSourceGroups = useMemo(() => sourceSelectionGroupsForChunks(displayChunks, selectedChunkIds), [displayChunks, selectedChunkIds]);
@@ -320,14 +326,21 @@ export default function KnowledgePage() {
     const matching = displayChunks.filter(chunk => chunk.sourceMappings.some(mapping => mapping.markdownStart < range.end && mapping.markdownEnd > range.start)).map(chunk => chunk.id);
     if (!matching.length) { setSourceLocationError(true); return; }
     skipNextSourceScrollRef.current = true;
+    showChunk(matching[0]);
     setSelectedChunkIds(matching);
     setSourceLocationError(false);
     setChunkScrollRequest(request => ({ chunkId: matching[0], sequence: (request?.sequence ?? 0) + 1 }));
   }
 
+  /** A chunk picked in the document or a reference is shown even when the search would hide it. */
+  function showChunk(chunkId: string) {
+    if (chunkQuery && !listedChunks.some((chunk) => chunk.id === chunkId)) setChunkSearch({ key: chunkSearchKey, text: "" });
+  }
+
   function selectMarkdownChunks(chunkIds: string[]) {
     if (!chunkIds.length) return;
     skipNextSourceScrollRef.current = true;
+    showChunk(chunkIds[0]);
     setSelectedChunkIds(chunkIds);
     setSourceLocationError(false);
     setChunkScrollRequest((request) => ({ chunkId: chunkIds[0], sequence: (request?.sequence ?? 0) + 1 }));
@@ -497,6 +510,7 @@ export default function KnowledgePage() {
           </button>
         </div>) : undefined}>
         {mode === "chunks" ? <OverlapBanner count={liveDetail?.overlap_group_count ?? 0} format={format} onlyOverlap={onlyOverlap} onToggle={setOnlyOverlap} t={t} /> : null}
+        {displayChunks.length ? <ChunkSearch found={listedChunks.length} onQuery={(text) => setChunkSearch({ key: chunkSearchKey, text })} query={chunkQuery} total={overlapFilteredChunks.length} /> : null}
         <div className="chunk-list extraction-chunks" ref={chunkListRef}>
           {chunkPage.items.map((chunk) => chunkCard(chunk, mode))}
           <ChunkListPager chunkPage={chunkPage} />

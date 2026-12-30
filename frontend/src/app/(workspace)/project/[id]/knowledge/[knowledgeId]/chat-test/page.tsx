@@ -10,7 +10,7 @@ import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { type ChangeEvent, type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { CheckCircle2, Download, FileDown, FileText, History, ListFilter, MessageSquarePlus, Send, Upload, X } from "lucide-react";
+import { CheckCircle2, Download, FileDown, FileText, History, ListChecks, ListFilter, MessageSquarePlus, Send, Upload, X } from "lucide-react";
 import { AppShell, StatusBadge, StatusToneBadge, ToneBadge } from "@/components/AppShell";
 import { useProjectName } from "@/lib/useProjectName";
 import { Modal } from "@/components/Modal";
@@ -22,6 +22,7 @@ import { t as translate } from "@/lib/i18n";
 import { formatShortDateTime as formatDateTime } from "@/lib/dateFormat";
 import { ChatHistorySearchField, ChatHistorySearchMore, ChatHistorySearchState } from "@/components/ChatHistorySearch";
 import { matchingQuestion, useChatHistorySearch } from "@/lib/useChatHistorySearch";
+import { ValidationHistoryDialog } from "@/components/validationHistory/ValidationHistoryDialog";
 import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate, VALIDATION_SCOPE_MISMATCH, validationPollDelay } from "@/lib/validationRunPolling";
 import { useI18n } from "@/lib/i18nClient";
@@ -64,6 +65,7 @@ export default function ChatTestPage() {
   const selectionEpoch = useRef(new ChatRequestEpoch());
   const [evaluations, setEvaluations] = useState<Record<string, AnswerEvaluation>>({});
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [validationHistoryOpen, setValidationHistoryOpen] = useState(false);
   const [uploadFileName, setUploadFileName] = useState("");
   const [uploadQuestions, setUploadQuestions] = useState<{ question: string; conversation_key?: string | null; turn?: number | null }[]>([]);
   const [uploadError, setUploadError] = useState("");
@@ -125,6 +127,7 @@ export default function ChatTestPage() {
       setEvaluations({});
       setQuestion("");
       setUploadOpen(false);
+      setValidationHistoryOpen(false);
       setLoadError(null);
       setActionError(null);
       setPollError(null);
@@ -164,6 +167,7 @@ export default function ChatTestPage() {
     if (!chatScopeRevoked(error)) return false;
     scopeEpoch.current.invalidate();
     selectConversation(null);
+    setValidationHistoryOpen(false);
     setHistories([]);
     setHistoryCursor(null);
     setHistoryBusy(false);
@@ -446,6 +450,7 @@ export default function ChatTestPage() {
             <div><strong>{detail?.document.title ?? t("documentChatTitleFallback")}</strong><small>{t("documentChatScopeHelp")}</small></div>
             <div className="chat-conversation-header-actions">
               <button className="action-button secondary" disabled={!canContinue || queryBusy} onClick={openUploadModal} type="button"><Upload size={18} /> {t("uploadTestConversations")}</button>
+              <button className="action-button secondary" disabled={!historyReady || !versionId} onClick={() => setValidationHistoryOpen(true)} type="button"><ListChecks size={18} /> {t("validationHistory")}</button>
               <button className="action-button secondary" disabled={!access.canExport || !conversationEntries.length} onClick={() => void downloadConversationRecords()} type="button"><Download size={18} /> {t("downloadConversation")}</button>
               <button className="action-button secondary" disabled={!historyReady} onClick={startNewConversation} type="button"><MessageSquarePlus size={18} /> {t("chatNewOwnConversation")}</button>
             </div>
@@ -471,6 +476,7 @@ export default function ChatTestPage() {
         </div>
       </section>
 
+      {validationHistoryOpen && versionId ? <ValidationHistoryDialog apiFetch={apiFetch} canRun={detail?.chat_access?.mode === "staging" && detail.chat_access.query_enabled} documentVersionId={versionId} onClose={() => setValidationHistoryOpen(false)} onError={discardRevokedScope} projectId={params.id} /> : null}
       {uploadOpen ? (
         <Modal onEscape={() => setUploadOpen(false)} aria-labelledby="batch-chat-upload-title" className="modal-panel chat-small-modal batch-chat-modal">
             <div className="modal-header"><div><p className="eyebrow">{t("batchValidation")}</p><h2 id="batch-chat-upload-title">{t("uploadTestConversations")}</h2></div><button aria-label={t("closeDialog")} className="icon-button" onClick={() => setUploadOpen(false)} type="button"><X size={18} /></button></div>

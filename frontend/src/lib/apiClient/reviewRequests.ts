@@ -12,7 +12,7 @@ import type {
   NotificationCountResponse, NotificationResponse, ProjectChatConversationDeleteResponse,
   ChatTurnContext, ConversationMode, ProjectChatConversationPage, ProjectChatConversationResponse, ProjectChatQueryResponse,
   ProjectChatRecordResponse, ProjectGraphResponse, ProjectServingStatusResponse, ReportFilterOptionsResponse,
-  ReportSummaryResponse, ValidationRunResponse, ChatDocumentPage, DocumentScope
+  ReportSummaryResponse, ValidationRunPage, ValidationRunResponse, ChatDocumentPage, DocumentScope
 } from "./servingTypes";
 
 export type CursorPage<T> = { items: T[]; has_more: boolean; next_cursor: string | null };
@@ -261,6 +261,16 @@ export async function getProjectChatValidationRunProgress(apiFetch: ApiFetch, pr
 export async function getProjectChatValidationRunItems(apiFetch: ApiFetch, projectId: string, runId: string, itemIds: string[], signal?: AbortSignal) {
   const query = new URLSearchParams({ item_ids: itemIds.join(",") });
   return apiJson<{ items: ValidationRunResponse["items"] }>(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}/items?${query}`, { signal });
+}
+/** The caller's own validation runs of one scope, newest first, without items. */
+export async function listProjectChatValidationRuns(apiFetch: ApiFetch, projectId: string, options: { scope_mode: "published" | "document_staging"; document_version_id?: string; cursor?: string; signal?: AbortSignal }) {
+  const params = new URLSearchParams({ scope_mode: options.scope_mode });
+  if (options.document_version_id) params.set("document_version_id", options.document_version_id);
+  if (options.cursor) params.set("cursor", options.cursor);
+  return apiJson<ValidationRunPage>(apiFetch, `/projects/${projectId}/chat/validation-runs?${params}`, { signal: options.signal });
+}
+export async function downloadProjectChatValidationRunCsv(apiFetch: ApiFetch, projectId: string, runId: string) {
+  return apiBlob(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}/export.csv`);
 }
 export async function retryFailedProjectChatValidationItems(apiFetch: ApiFetch, projectId: string, runId: string) {
   return apiJson<ValidationRunResponse>(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}/retry-failed`, { method: "POST" });

@@ -5,7 +5,8 @@ import { saveBlobAs } from "@/lib/download";
 import { DataTable } from "@/components/DataTable";
 
 import { FeedbackMessage, FeedbackSeverityBadge } from "@/components/FeedbackMessage";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Download, LoaderCircle, Search } from "lucide-react";
 import { AppShell, ForbiddenState, Panel } from "@/components/AppShell";
 import { useAuth } from "@/components/AuthProvider";
@@ -18,6 +19,7 @@ import { Pagination } from "@/components/Pagination";
 import { useReadResource } from "@/lib/useReadResource";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { setAskDraft } from "@/lib/askDraft";
 import { reportCountValue } from "@/lib/reportExport";
 import { formatReportCell } from "@/lib/reportFormatting";
 import { reportDisplayValue, reportProjectLabel, reportSourceChannels, reportUsagePurposes } from "@/lib/reportDisplay";
@@ -429,9 +431,15 @@ function DocumentPanel({ table }: { table: TableState }) {
 }
 
 function QualityPanel({ questions, rag, validation }: { questions: TableState; rag: TableState; validation: TableState }) {
-  const { t } = useI18n();
+  const { t, format } = useI18n();
+  // CHG-639 REASK639-001: only where the reader may ask; the question box is filled in and the person sends it.
+  const askable = new Set(questions.response?.askable_project_ids ?? []);
+  const askAgain = askable.size ? (row: CsvRow) => {
+    const [projectId, question] = [String(row.project_id), String(row.question)];
+    return askable.has(projectId) ? <Link aria-label={format("reportAskAgainLabel", { question })} className="text-link" href={`/project/${projectId}/import?tab=chat`} onClick={() => setAskDraft(projectId, question)}>{t("reportAskAgain")}</Link> : null;
+  } : undefined;
   return <><div className="content-grid two"><ReportPanel title={t("reportRagQuality")} table={rag} columns={[["project_name", t("reportColProject")], ["qa_count", t("reportColQaCount")], ["no_answer_rate", t("reportColNoAnswerRate")], ["cited_answer_rate", t("reportColCitedAnswerRate")], ["human_correct_rate", t("reportColHumanCorrectRate")]]} /><ReportPanel title={t("reportCsvBatchValidation")} table={validation} columns={[["project_name", t("reportColProject")], ["validation_runs", t("reportColBatchCount")], ["pass_rate", t("reportColPassRate")], ["failed_questions", t("reportColFailedQuestions")], ["manual_review_count", t("reportColManualReview")]]} /></div>
-    <ReportPanel help={t("reportUnansweredQuestionsHelp")} title={t("reportUnansweredQuestions")} table={questions} columns={[["question", t("reportColQuestion")], ["gap_reason", t("reportColGapReason")], ["ask_count", t("reportColAskCount")], ["last_asked_at", t("reportColLastAskedAt")], ["project_name", t("reportColProject")]]} /></>;
+    <ReportPanel help={t("reportUnansweredQuestionsHelp")} title={t("reportUnansweredQuestions")} table={questions} columns={[["question", t("reportColQuestion")], ["gap_reason", t("reportColGapReason")], ["ask_count", t("reportColAskCount")], ["last_asked_at", t("reportColLastAskedAt")], ["project_name", t("reportColProject")]]} rowAction={askAgain} /></>;
 }
 
 function ModelPanel({ table }: { table: TableState }) {
@@ -444,14 +452,14 @@ function AlertPanel({ table }: { table: TableState }) {
   return <ReportPanel title={t("reportAlertsPanel")} table={table} columns={[["level", t("reportColLevel")], ["alert_type", t("reportColType")], ["project_name", t("reportColProject")], ["count", t("reportColCount")], ["oldest_at", t("reportColOldestAt")]]} />;
 }
 
-function ReportPanel({ title, table, columns, badge, help }: { title: string; table: TableState; columns: Array<[string, string]>; badge?: string; help?: string }) {
+function ReportPanel({ title, table, columns, badge, help, rowAction }: { title: string; table: TableState; columns: Array<[string, string]>; badge?: string; help?: string; rowAction?: (row: CsvRow) => ReactNode }) {
   const { localize, t } = useI18n();
   const response = table.response;
   return <Panel title={title} action={<div className="report-panel-actions">{badge ? <span className="report-scope-pill">{badge}</span> : null}<button aria-busy={table.exporting} className="action-button secondary report-export-button" disabled={table.exporting || table.loading} onClick={table.onExport} type="button">{table.exporting ? <LoaderCircle aria-hidden="true" className="spin" size={16} /> : <Download aria-hidden="true" size={16} />}<span>{table.exporting ? t("reportDownloading") : t("reportDownloadCsv")}</span></button></div>}>
     {help ? <p className="feature-summary">{help}</p> : null}
     {table.error ? <FeedbackMessage tone="error">{t("reportTableLoadFailed")}{t("labelColon")}{localize(table.error)}</FeedbackMessage> : null}
     {table.loading ? <div className="report-table-loading" role="status"><LoaderCircle className="spin" size={20} /><span>{t("reportTableLoading")}</span></div> : null}
-    {!table.loading && response?.rows.length ? <ReportTable rows={response.rows as CsvRow[]} columns={columns} /> : null}
+    {!table.loading && response?.rows.length ? <ReportTable rows={response.rows as CsvRow[]} columns={columns} rowAction={rowAction} /> : null}
     {!table.loading && !response?.rows.length && !table.error ? <ReportEmptyState /> : null}
     {response ? <ReportPagination response={response} loading={table.loading} onPage={table.onPage} /> : null}
   </Panel>;
@@ -482,10 +490,10 @@ function ReportEmptyState() {
   return <div className="empty-state"><strong>{t("reportEmptyState")}</strong><span>{t("reportEmptyStateHelp")}</span></div>;
 }
 
-function ReportTable({ rows, columns }: { rows: CsvRow[]; columns: Array<[string, string]> }) {
+function ReportTable({ rows, columns, rowAction }: { rows: CsvRow[]; columns: Array<[string, string]>; rowAction?: (row: CsvRow) => ReactNode }) {
   const { locale, t } = useI18n();
-  return <DataTable wrapClassName="report-table-wrap" rows={rows} rowKey={(_, index) => index} columns={columns.map(([key, label]) => ({ key, header: label, className: reportIdentityClass(key), cell: (row: CsvRow) =>
-    (key === "ocr_pages" || key === "ocr_images" || key === "input_tokens" || key === "output_tokens" || key === "total_tokens" || key === "embedding_tokens") ? reportCountValue(row, key, { unknown: t("reportCountUnknown"), notApplicable: t("reportCountNotApplicable"), partial: t("reportCountPartial") }) : key === "level" ? <FeedbackSeverityBadge severity={String(row[key] ?? "info")} /> : (() => { const display = reportDisplayValue(key, row[key], t); return display ? <span className="report-coded-value"><span>{display.label}</span>{display.code ? <small>{display.code}</small> : null}</span> : formatReportCell(key, row[key], locale, t("reportCostNotProvided"), typeof row.metric_key === "string" ? row.metric_key : null); })() }))} />;
+  return <DataTable wrapClassName="report-table-wrap" rows={rows} rowKey={(_, index) => index} columns={[...columns.map(([key, label]) => ({ key, header: label, className: reportIdentityClass(key), cell: (row: CsvRow) =>
+    (key === "ocr_pages" || key === "ocr_images" || key === "input_tokens" || key === "output_tokens" || key === "total_tokens" || key === "embedding_tokens") ? reportCountValue(row, key, { unknown: t("reportCountUnknown"), notApplicable: t("reportCountNotApplicable"), partial: t("reportCountPartial") }) : key === "level" ? <FeedbackSeverityBadge severity={String(row[key] ?? "info")} /> : (() => { const display = reportDisplayValue(key, row[key], t); return display ? <span className="report-coded-value"><span>{display.label}</span>{display.code ? <small>{display.code}</small> : null}</span> : formatReportCell(key, row[key], locale, t("reportCostNotProvided"), typeof row.metric_key === "string" ? row.metric_key : null); })() })), ...(rowAction ? [{ key: "action", header: t("reportColAction"), cell: rowAction }] : [])]} />;
 }
 
 function reportIdentityClass(key: string) {

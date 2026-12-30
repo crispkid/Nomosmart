@@ -186,6 +186,8 @@ export type ValidationRunResponse = {
     category: string | null;
     priority: string | null;
     answer: string | null;
+    /** The reply says that no sufficient source was found. */
+    no_answer?: boolean;
     citations: ProjectChatCitation[];
     chat_record_id: string | null;
     status: "pending" | "running" | "passed" | "failed" | "needs_review" | "error" | "completed" | "skipped" | "cancelled" | "blocked";
@@ -206,10 +208,13 @@ export type ValidationRunResponse = {
     rewritten_query?: string | null;
     rewrite_status?: ChatTurnContext["rewrite_status"];
   }[];
+  /** Current items per status, without statuses that have none. */
+  status_counts?: Record<string, number>;
   scenario_summary?: { scenario_count: number; passed_scenario_count: number; pass_rate: number | null } | null;
   /** CHG-518 API518-001: only in the progress view (view=progress), where items is empty. */
   item_states?: { id: string; status: ValidationRunItem["status"] }[] | null;
 };
+export type ValidationRunPage = { items: ValidationRunResponse[]; next_cursor: string | null; has_more: boolean };
 export type ValidationRunItem = ValidationRunResponse["items"][number];
 
 type ReportMetricCard = { key: string; label: string; value: number; unit: string | null };
@@ -230,6 +235,8 @@ export type ReportSummaryResponse = {
   rows: Record<string, string | number | boolean | null>[];
   status: "live" | "empty" | "partial";
   partial_reasons: string[];
+  /** Topic unanswered_questions: projects among the rows where the reader may ask questions. */
+  askable_project_ids?: string[];
 };
 export type ReportFilterOptionsResponse = {
   selected_scope: string;
