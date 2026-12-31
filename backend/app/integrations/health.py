@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
 import json
@@ -11,6 +12,7 @@ from sqlalchemy import Engine, create_engine, text
 
 from app.core.config import Settings, create_neo4j_driver
 from app.core.readiness_diagnostics import ReadinessDiagnostics, run_check
+from app.core.time_limits import within
 from app.integrations import opensearch_client
 from app.integrations.redis_ha import redis_client
 from app.integrations.s3_storage import S3ObjectStorage
@@ -31,6 +33,8 @@ class DependencyStatus:
 # CHG-535 PROBE535-001: readiness checks run every few seconds, so they reuse one small pool per process and
 # database instead of opening (and disposing) new engines on every probe.
 PROBE_TIMEOUT_SECONDS = 2
+# READYLIMIT640-001: the limits above start after the name lookup, which has none, so each whole check has one too.
+CHECK_TIMEOUT_SECONDS = 5
 _PROBE_ENGINES: dict[tuple, Engine] = {}
 _PROBE_DRIVERS: dict[tuple, object] = {}
 _PROBE_LOCK = threading.Lock()
@@ -146,6 +150,13 @@ def _postgresql_status(settings: Settings) -> DependencyStatus:
         return DependencyStatus("postgresql", False, "unreachable")
 
 
+def check_in_time(settings: Settings, name: str, callback: Callable[[], DependencyStatus]) -> DependencyStatus:
+    try:
+        return within(CHECK_TIMEOUT_SECONDS, ("readiness", name, id(settings)), callback)
+    except TimeoutError:
+        return DependencyStatus(name, False, "unavailable")
+
+
 # READY544-001, GRAPHDOWN635-001: a backend without a Worker or without Neo4j still serves everything else, so the
 # Kubernetes probe leaves both out; the full readiness reports them.
 NOT_NEEDED_TO_SERVE = frozenset({"celery_worker", "neo4j"})
@@ -163,4 +174,5 @@ def check_dependencies(settings: Settings, *, recorder: ReadinessDiagnostics | N
         ("authentication", lambda: _authentication_status(settings)),
         ("celery_worker", lambda: _worker_status(settings)),
     )
-    return [run_check(recorder, name, callback) for name, callback in checks if not serving or name not in NOT_NEEDED_TO_SERVE]
+    return [run_check(recorder, name, lambda name=name, callback=callback: check_in_time(settings, name, callback))
+            for name, callback in checks if not serving or name not in NOT_NEEDED_TO_SERVE]

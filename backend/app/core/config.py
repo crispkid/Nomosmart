@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from functools import lru_cache
 import hashlib
 from ipaddress import IPv4Network, IPv6Network, ip_network
@@ -15,6 +17,8 @@ from urllib.parse import urlparse
 from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic.fields import FieldInfo
 from pydantic_settings import BaseSettings, PydanticBaseSettingsSource, SettingsConfigDict
+
+from app.core.time_limits import within
 
 
 SECRET_FILE_FIELDS = frozenset(
@@ -564,14 +568,20 @@ def neo4j_driver_options(settings: Settings) -> dict[str, object]:
     return options
 
 
+# GRAPHDOWN640-003: the operating system decides how long a name lookup takes (5 seconds after one lost packet, more
+# than a minute when no name server answers), and the driver has no limit for it.
+NEO4J_LOOKUP_SECONDS = 2
+
+
 def _report_unreachable_neo4j_in_time() -> None:
-    """Make the driver (5.28) report an unreachable Neo4j as unavailable, and within its limits. It has no option for either.
+    """Make the driver (5.28) report an unreachable Neo4j as unavailable, and within its limits. It has no option for these.
 
     A connection attempt with no time left (GRAPHDOWN640-001): when a slow name lookup or the check of a dead idle
     connection has used up the acquisition time, the driver passes a limit of 0 and then treats 0 as "no limit", so the
     attempt lasts until the operating system gives up, more than two minutes later.
     A name that cannot be looked up (GRAPHDOWN640-002): the driver raises ValueError. The name of a stopped Compose
     container disappears, so callers took a stopped Neo4j for an unexpected error, and nothing was tried again.
+    A name lookup that takes too long (GRAPHDOWN640-003): it counts as unavailable after NEO4J_LOOKUP_SECONDS.
     """
     from neo4j._async_compat.network import NetworkUtil
     from neo4j._async_compat.network._bolt_socket import BoltSocketBase
@@ -588,7 +598,10 @@ def _report_unreachable_neo4j_in_time() -> None:
 
     def _dns_resolver(address, family=0):
         try:
-            return look_up(address, family=family)
+            return within(NEO4J_LOOKUP_SECONDS, ("neo4j name", address.host, address.port, family),
+                          lambda: list(look_up(address, family=family)))
+        except TimeoutError as error:
+            raise ServiceUnavailable(f"The name of {address!r} was not found in time") from error
         except ValueError as error:
             raise ServiceUnavailable(str(error)) from error
 
@@ -615,10 +628,23 @@ _SHARED_NEO4J_DRIVERS: dict[tuple, Any] = {}
 _SHARED_NEO4J_LOCK = threading.Lock()
 
 
-# GRAPHDOWN635-002: an API request gives up on an unavailable Neo4j after at most about 11 seconds (one retry window
-# plus one last connection attempt). An idle connection is checked before use, because a server that stopped answering
-# would otherwise hold the request until the operating system gives up. A query that is running is not cut off.
-API_NEO4J_LIMITS = {"max_transaction_retry_time": 5, "connection_timeout": 2, "connection_acquisition_timeout": 5, "liveness_check_timeout": 0}
+# GRAPHDOWN635-002: an API request gives up on an unavailable Neo4j within 15 seconds: at most one attempt (4), the
+# retry window (4), a pause that began inside it (up to 1.2; the pauses do not grow) and one last attempt (4). An idle
+# connection is checked before use, because a server that stopped answering would otherwise hold the request until the
+# operating system gives up. A query that is running is not cut off.
+API_NEO4J_LIMITS = {"max_transaction_retry_time": 4, "retry_delay_multiplier": 1.0, "connection_timeout": 2,
+                    "connection_acquisition_timeout": 4, "liveness_check_timeout": 0}
+_BRIEF_NEO4J_WAITS: ContextVar[bool] = ContextVar("brief_neo4j_waits", default=False)
+
+
+@contextmanager
+def brief_neo4j_waits():
+    """GRAPHLOCK640-001: background work uses the short limits of API requests while it holds rows that requests wait for."""
+    token = _BRIEF_NEO4J_WAITS.set(True)
+    try:
+        yield
+    finally:
+        _BRIEF_NEO4J_WAITS.reset(token)
 
 
 def shared_neo4j_driver(settings: Settings):
@@ -626,17 +652,18 @@ def shared_neo4j_driver(settings: Settings):
 
     Keyed by process id so forked workers never reuse a parent's sockets, and by
     the credential digest so a settings change gets a new driver. API requests use
-    a driver with short limits; background jobs keep the driver's own retry time.
+    a driver with short limits; background jobs keep the driver's own retry time unless they hold locks
+    (`brief_neo4j_waits`).
     """
     from app.core.middleware import REQUEST_METHOD
 
-    in_request = REQUEST_METHOD.get() is not None
+    brief = REQUEST_METHOD.get() is not None or _BRIEF_NEO4J_WAITS.get()
     credential = hashlib.sha256(settings.neo4j_password.get_secret_value().encode("utf-8")).hexdigest()
-    key = (os.getpid(), settings.neo4j_uri, settings.neo4j_username.get_secret_value(), credential, settings.neo4j_ca_cert_path, in_request)
+    key = (os.getpid(), settings.neo4j_uri, settings.neo4j_username.get_secret_value(), credential, settings.neo4j_ca_cert_path, brief)
     with _SHARED_NEO4J_LOCK:
         driver = _SHARED_NEO4J_DRIVERS.get(key)
         if driver is None:
-            driver = create_neo4j_driver(settings, **(API_NEO4J_LIMITS if in_request else {}))
+            driver = create_neo4j_driver(settings, **(API_NEO4J_LIMITS if brief else {}))
             _SHARED_NEO4J_DRIVERS[key] = driver
         return driver
 

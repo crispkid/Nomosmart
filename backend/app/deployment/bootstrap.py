@@ -21,7 +21,7 @@ from app.core.errors import AppError
 from app.core.readiness_diagnostics import ReadinessDiagnostics, run_check
 from app.deployment.migration_gate import MigrationGateError, migration_connection, migration_target_detail
 from app.integrations import opensearch_client
-from app.integrations.health import PROBE_TIMEOUT_SECONDS, DependencyStatus, probe_engine
+from app.integrations.health import PROBE_TIMEOUT_SECONDS, DependencyStatus, probe_engine, check_in_time
 from app.integrations.redis_ha import redis_client
 from app.integrations.s3_storage import S3ObjectStorage
 from app.services.audit import add_audit
@@ -603,7 +603,8 @@ def runtime_bootstrap_status(settings: Settings, *, recorder: ReadinessDiagnosti
         checks += (("deployment.onboarding", lambda: _protocol_onboarding_check(settings)),)
     statuses: list[DependencyStatus] = []
     for name, callback in checks:
-        statuses.append(run_check(recorder, name, lambda name=name, callback=callback: _runtime_bootstrap_check(name, callback)))
+        statuses.append(run_check(recorder, name, lambda name=name, callback=callback: check_in_time(
+            settings, name, lambda: _runtime_bootstrap_check(name, callback))))
     return statuses
 
 

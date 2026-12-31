@@ -76,6 +76,9 @@ class PublishedIndexAdapter(Protocol):
 
 
 class GraphSyncAdapter(Protocol):
+    def wait_until_available(self) -> None:
+        ...
+
     def sync_active_version(self, *, session: Session, project_id: UUID, document: Document, version: DocumentVersion, chunks: list[Chunk]) -> GraphSyncResult:
         ...
 
@@ -302,6 +305,10 @@ class LiveNeo4jGraphSyncAdapter:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
 
+    def wait_until_available(self) -> None:
+        from app.domain.graph_reconciliation import Neo4jProjectionStore
+        Neo4jProjectionStore(self.settings).wait_until_available()
+
     def sync_active_version(self, *, session: Session, project_id: UUID, document: Document, version: DocumentVersion, chunks: list[Chunk]) -> GraphSyncResult:
         from app.domain.chunk_references import resolve_pending_for
         from app.domain.graph_layers import refresh_document_state, refresh_document_tags
@@ -520,6 +527,30 @@ def reject_task(*, session: Session, actor_user_id: UUID, task: ApprovalTask, lo
     return task
 
 
+def _record_publication_graph_failure(session: Session, *, actor_user_id: UUID, document: Document, version: DocumentVersion,
+                                      request_id: str | None, started: datetime, exc: AppError) -> None:
+    # Publication must remain uncommitted on graph failure. Persist only
+    # failure/audit/notification evidence in a fresh transaction, not the
+    # tentative manifest or published state.
+    scope = (version.project_id, document.id, version.id)
+    session.rollback()
+    project = session.scalar(select(Project).where(Project.id == scope[0]).with_for_update())
+    graph_job = GraphSyncJob(project_id=scope[0], document_id=scope[1], document_version_id=scope[2],
+        project_generation=project.work_generation if project else 0, requested_by_user_id=actor_user_id,
+        request_id=request_id, trigger_type="document_published", status="failed", error_code=exc.code,
+        error_message="Graph synchronization failed", created_at=started, completed_at=datetime.now(UTC))
+    session.add(graph_job)
+    session.flush()
+    _fail_pipeline_step(session, version.id, GRAPH_SYNC_STAGE, exc.message)
+    add_audit(session, actor_user_id=actor_user_id, action="graph_sync.failed", resource_type="document_version", resource_id=version.id, result="failed", request_id=request_id, summary={"code": exc.code})
+    notify_graph_failure(session, graph_job)
+    # CHG-602 SCOPE602-001: the documents just written for this version are not live; remove them.
+    if project is not None:
+        from app.domain.published_index_reconcile import enqueue_published_index_reconcile
+        enqueue_published_index_reconcile(session, project=project, document_id=scope[1])
+    session.commit()
+
+
 def publish_version(
     *,
     session: Session,
@@ -531,6 +562,17 @@ def publish_version(
     search_adapter: PublishedIndexAdapter,
     graph_adapter: GraphSyncAdapter,
 ) -> tuple[ActiveVersionManifest, PublishedIndexResult, GraphSyncJob]:
+    started = datetime.now(UTC)
+    # GRAPHLOCK640-001: without Neo4j nothing can be published, so say so before locking the project; otherwise the
+    # publications and uploads of one project wait for each other's attempts. A request that is refused anyway goes on
+    # to its own error below.
+    if version.lock_version == lock_version and version.status in {"approved", "inactive", "active"}:
+        try:
+            graph_adapter.wait_until_available()
+        except AppError as exc:
+            _record_publication_graph_failure(session, actor_user_id=actor_user_id, document=document, version=version,
+                                              request_id=request_id, started=started, exc=exc)
+            raise
     project = session.scalar(select(Project).where(Project.id == version.project_id).with_for_update().execution_options(populate_existing=True))
     if project is None or project.status != "active":
         raise AppError("project_archived", "Archived projects cannot publish document versions", status_code=409)
@@ -617,26 +659,8 @@ def publish_version(
         graph_job.completed_at = datetime.now(UTC)
         _complete_pipeline_publication(session, version.id)
     except AppError as exc:
-        # Publication must remain uncommitted on graph failure. Persist only
-        # failure/audit/notification evidence in a fresh transaction, not the
-        # tentative manifest or published state.
-        scope = (version.project_id, document.id, version.id)
-        session.rollback()
-        project = session.scalar(select(Project).where(Project.id == scope[0]).with_for_update())
-        graph_job = GraphSyncJob(project_id=scope[0], document_id=scope[1], document_version_id=scope[2],
-            project_generation=project.work_generation if project else 0, requested_by_user_id=actor_user_id,
-            request_id=request_id, trigger_type="document_published", status="failed", error_code=exc.code,
-            error_message="Graph synchronization failed", created_at=now, completed_at=datetime.now(UTC))
-        session.add(graph_job)
-        session.flush()
-        _fail_pipeline_step(session, version.id, GRAPH_SYNC_STAGE, exc.message)
-        add_audit(session, actor_user_id=actor_user_id, action="graph_sync.failed", resource_type="document_version", resource_id=version.id, result="failed", request_id=request_id, summary={"code": exc.code})
-        notify_graph_failure(session, graph_job)
-        # CHG-602 SCOPE602-001: the documents just written for this version are not live; remove them.
-        if project is not None:
-            from app.domain.published_index_reconcile import enqueue_published_index_reconcile
-            enqueue_published_index_reconcile(session, project=project, document_id=scope[1])
-        session.commit()
+        _record_publication_graph_failure(session, actor_user_id=actor_user_id, document=document, version=version,
+                                          request_id=request_id, started=now, exc=exc)
         raise
     # CHG-520 PUB520-001: the staging index goes only after the graph is synchronized; a graph failure rolls the
     # publication back and the version still needs it (document chat test). The graph cannot be rolled back, so a

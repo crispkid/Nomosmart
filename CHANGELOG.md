@@ -40,7 +40,9 @@ that call NomoSmart: the titles of Integration API citations, how a reply withou
   have the same title.
 - **Readiness:** `/api/v1/ready/serving` no longer includes `neo4j`. When Neo4j stops, sign-in, questions and imports
   keep working, and Kubernetes keeps the Backend Pods in service. Graph views and publishing answer 503 within 15
-  seconds until Neo4j is back. `/api/v1/ready` keeps the full check.
+  seconds until Neo4j is back, also when names are looked up slowly. A graph synchronization that waits for Neo4j no
+  longer holds up publishing and uploads in its project. `/api/v1/ready` keeps the full check. Each check of both takes
+  at most 5 seconds.
 - Reports: the no-answer rate counts unanswered questions in Traditional Chinese and in English, and every report uses
   the same definition. Answers marked as needing revision no longer count as unanswered in the overview.
 - Answers: when the documents do not answer a question, the reply normally starts with "無法確認" for a question in

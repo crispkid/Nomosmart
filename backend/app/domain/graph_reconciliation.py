@@ -11,7 +11,7 @@ from neo4j.exceptions import Neo4jError, ServiceUnavailable, SessionExpired
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, shared_neo4j_driver
+from app.core.config import Settings, brief_neo4j_waits, shared_neo4j_driver
 from app.core.errors import AppError
 from app.db.models import ActiveVersionManifest, ApprovalRequest, Chunk, Document, DocumentVersion, Project
 from app.domain.graph_projection import (GraphProjection, LABELS, PROJECTION_VERSION, RELATIONS, TAG_RELATIONS,
@@ -135,6 +135,12 @@ class Neo4jProjectionStore:
                 yield session
         except (Neo4jError, ServiceUnavailable, SessionExpired, OSError) as exc:
             raise AppError("graph_projection_not_ready", "Graph projection is not ready", status_code=503) from exc
+
+    def wait_until_available(self) -> None:
+        """GRAPHLOCK640-001: call before locking rows. Neo4j answers, or graph_projection_not_ready is raised after the
+        caller's usual retry time, while nothing is locked."""
+        with self.connection() as session:
+            session.execute_read(lambda tx: tx.run("RETURN 1").consume())
 
     @contextmanager
     def references(self, projection, source_session=None, *, write=False):
@@ -356,7 +362,7 @@ def clean_candidate_graph_residues(session, settings, project, document, version
             raise AppError("graph_projection_mismatch", "Candidate graph residues remain", status_code=503)
         return result
 
-    with Neo4jProjectionStore(settings).connection() as graph:
+    with brief_neo4j_waits(), Neo4jProjectionStore(settings).connection() as graph:
         return graph.execute_write(clean)
 
 
@@ -372,7 +378,7 @@ def clear_zero_candidate_chunks(session: Session, settings: Settings, version: D
         or session.scalar(select(ActiveVersionManifest.id).where(ActiveVersionManifest.document_version_id == version.id).limit(1))
         or session.scalar(select(ApprovalRequest.id).where(ApprovalRequest.document_version_id == version.id).limit(1))):
         raise conflict()
-    with Neo4jProjectionStore(settings).connection() as graph:
+    with brief_neo4j_waits(), Neo4jProjectionStore(settings).connection() as graph:
         graph.execute_write(_clear_zero_candidate_chunks, str(version.project_id), str(version.document_id), str(version.id))
 
 

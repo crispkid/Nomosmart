@@ -254,9 +254,12 @@ def clean_obsolete_candidates(session, settings, project, document, version, job
         job.checkpoint = {**job.checkpoint, "cleanup": dict(receipt)}
         session.commit()
     protected = [str(c) for c in foreign_refs if session.scalar(select(Chunk.id).where(Chunk.id == c, Chunk.document_version_id == version.id))]
+    # GRAPHLOCK640-001: wait for Neo4j without the row locks taken above; the fence and the checks follow.
+    from app.domain.graph_reconciliation import Neo4jProjectionStore, clean_candidate_graph_residues
+    session.commit()
+    Neo4jProjectionStore(settings).wait_until_available()
     fence(); require_unprotected_version(session, version)
     verify_committed_candidate(session, settings, project, document, version, revision=job.target_revision, sha256=job.target_sha256)
-    from app.domain.graph_reconciliation import clean_candidate_graph_residues
     fence()
     receipt["graph_residue"] = clean_candidate_graph_residues(session, settings, project, document, version)
     retire_obsolete_step_payloads(session, project, document, version, job, receipt, fence)
