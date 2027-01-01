@@ -245,7 +245,7 @@ export default function SubmitReviewPage() {
             <div className="submission-metrics graph-summary-row">
               <span><FileText size={16} /><small>{t("labelDocument")}</small><strong>{evidence ? Number(Boolean(evidence.graph.node_count)) : "—"}</strong><em>{t("submitReviewDocumentNode")}</em></span>
               <span><MessageSquareText size={16} /><small>{t("labelChunk")}</small><strong>{evidence?.graph.chunk_count ?? 0}</strong><em>{t("submitReviewChunkNode")}</em></span>
-              <span><Tags size={16} /><small>{t("approvalGraphTag")}</small><strong>{evidence?.tag_count ?? 0}</strong><em>{t("approvalTagNode")}</em></span>
+              <span><Tags size={16} /><small>{t("approvalGraphTag")}</small><strong>{evidence?.graph.node_count ? evidence.tag_count ?? 0 : 0}</strong><em>{t("approvalTagNode")}</em></span>
               <span><Network size={16} /><small>{t("graphExplorerNodeCount")}</small><strong>{evidence?.graph.node_count ?? "—"}</strong></span>
               <span><Network size={16} /><small>{t("graphExplorerEdgeCount")}</small><strong>{evidence?.graph.edge_count ?? "—"}</strong></span>
             </div>

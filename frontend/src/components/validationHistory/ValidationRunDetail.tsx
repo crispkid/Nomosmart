@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Download, RotateCcw } from "lucide-react";
+import { ArrowLeft, CircleStop, Download, RotateCcw } from "lucide-react";
 import { StatusToneBadge, ToneBadge, type BadgeTone } from "@/components/AppShell";
 import { ChatResponseEvidence } from "@/components/ChatResponseEvidence";
 import { DropdownSelect } from "@/components/DropdownSelect";
@@ -9,13 +9,13 @@ import { FeedbackConfirm } from "@/components/FeedbackConfirm";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { Pagination } from "@/components/Pagination";
 import { retrievalErrorMessage } from "@/components/projectChat/projectChatModel";
-import { createProjectChatValidationRun, downloadProjectChatValidationRunCsv, getProjectChatValidationRun, type ApiFetch, type ValidationRunItem, type ValidationRunResponse } from "@/lib/api";
+import { cancelProjectChatValidationRun, createProjectChatValidationRun, downloadProjectChatValidationRunCsv, getProjectChatValidationRun, retryFailedProjectChatValidationItems, type ApiFetch, type ValidationRunItem, type ValidationRunResponse } from "@/lib/api";
 import { formatDateTime } from "@/lib/dateFormat";
 import { saveBlobAs } from "@/lib/download";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalCodeMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
-import { compareRuns, namesSeveralDocuments, rerunPayload, runLabels, validationRunFinished, type ComparedItem, type ValidationChange } from "@/lib/validationComparison";
+import { compareRuns, namesSeveralDocuments, rerunPayload, retryableCount, runLabels, validationRunFinished, type ComparedItem, type ValidationChange } from "@/lib/validationComparison";
 import { readValidationRunUpdate, validationPollDelay } from "@/lib/validationRunPolling";
 
 const ITEMS_PER_PAGE = 50;
@@ -76,7 +76,7 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
   const [filter, setFilter] = useState<"all" | "better" | "worse">("all");
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState<"rerun" | "download" | null>(null);
+  const [busy, setBusy] = useState<"rerun" | "download" | "stop" | "retry" | null>(null);
   const [actionError, setActionError] = useState("");
   const working = useRef(false);
   const mounted = useRef(true);
@@ -99,13 +99,14 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
   const pageCount = Math.max(1, Math.ceil(shown.length / ITEMS_PER_PAGE));
   const currentPage = Math.min(page, pageCount);
   const finished = validationRunFinished(run);
+  const retryable = current.data ? retryableCount(current.data) : 0;
   const comparable = runs.filter((other) => other.id !== run.id && validationRunFinished(other));
   // The original of a rerun may be on a page of the list that is not loaded yet.
   if (earlier && !comparable.some((other) => other.id === earlier.id)) comparable.push(earlier);
   const labels = runLabels(comparable, locale, t("validationHistoryUnnamed"));
   const name = run.uploaded_file_name ?? t("validationHistoryUnnamed");
 
-  async function act(kind: "rerun" | "download", action: () => Promise<void>) {
+  async function act(kind: NonNullable<typeof busy>, action: () => Promise<void>) {
     if (working.current) return;  // a second click before the screen updates does nothing
     working.current = true;
     setBusy(kind);
@@ -123,12 +124,16 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
     const created = await createProjectChatValidationRun(apiFetch, projectId, rerunPayload(run));
     if (mounted.current) onRerun(created, run);
   });
+  const stop = () => act("stop", async () => { await cancelProjectChatValidationRun(apiFetch, projectId, run.id); await current.reload(); });
+  const retry = () => act("retry", async () => { await retryFailedProjectChatValidationItems(apiFetch, projectId, run.id); await current.reload(); });
   const download = () => act("download", async () => saveBlobAs(await downloadProjectChatValidationRunCsv(apiFetch, projectId, run.id), `nomosmart-validation-${run.id}.csv`));
 
   return <div className="validation-history-body">
     <div className="validation-history-toolbar">
       <button className="action-button secondary" onClick={onBack} type="button"><ArrowLeft size={16} /> {t("validationHistoryBack")}</button>
       <button className="action-button secondary" disabled={busy !== null || !current.data} onClick={() => void download()} type="button"><Download size={16} /> {t(busy === "download" ? "reportDownloading" : "validationHistoryDownload")}</button>
+      {current.data && !finished ? <button className="action-button secondary" disabled={busy !== null} onClick={() => void stop()} type="button"><CircleStop size={16} /> {t(busy === "stop" ? "validationStopping" : "validationStop")}</button> : null}
+      {canRun && retryable ? <button className="action-button secondary" disabled={busy !== null || confirming} onClick={() => void retry()} type="button"><RotateCcw size={16} /> {format("validationRetryFailed", { count: retryable })}</button> : null}
       {canRun ? <button className="action-button" disabled={busy !== null || confirming || !current.data || !finished} onClick={() => setConfirming(true)} type="button"><RotateCcw size={16} /> {t("validationRerun")}</button> : null}
     </div>
     <div className="validation-history-summary">

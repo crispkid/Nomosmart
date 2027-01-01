@@ -53,20 +53,23 @@ function parseCsv(text: string) {
   let row: string[] = [];
   let cell = "";
   let quoted = false;
+  let closed = false;  // the cell had quotes and they ended; only a separator may follow
   for (let index = 0; index < text.length; index += 1) {
     const character = text[index];
     if (quoted) {
       if (character === '"' && text[index + 1] === '"') { cell += '"'; index += 1; }
-      else if (character === '"') quoted = false;
+      else if (character === '"') { quoted = false; closed = true; }
       else cell += character;
-    } else if (character === '"') quoted = true;
-    else if (character === ",") { row.push(cell); cell = ""; }
+    } else if (character === ",") { row.push(cell); cell = ""; closed = false; }
     else if (character === "\n" || character === "\r") {
       if (character === "\r" && text[index + 1] === "\n") index += 1;
       row.push(cell);
       if (row.some((value) => value.trim())) rows.push(row);
-      row = []; cell = "";
-    } else cell += character;
+      row = []; cell = ""; closed = false;
+    } else if (closed) {
+      if (character.trim()) throw new UiValidationError("projectChatCsvTextAfterQuote");
+    } else if (character === '"' && !cell.trim()) { quoted = true; cell = ""; }
+    else cell += character;
   }
   if (quoted) throw new UiValidationError("projectChatCsvUnclosedQuote");
   row.push(cell);
@@ -169,6 +172,9 @@ export function parseValidationQuestionsCsv(contents: string, scopeIds: string[]
   const headers = rows[0]?.map((value, index) => (index ? value : value.replace(/^\uFEFF/, "")).trim()) ?? [];
   const questionIndex = headers.indexOf("question");
   if (questionIndex < 0) throw new UiValidationError("projectChatCsvMissingQuestion");
+  // A comma outside quotes moves the rest of the question into the next columns; such a row is refused, not guessed.
+  const tooLong = rows.slice(1).flatMap((row, index) => row.slice(headers.length).some((value) => value.trim()) ? [index + 1] : []);
+  if (tooLong.length) throw new Error(format("projectChatCsvTooManyFields", { rows: tooLong.slice(0, 20).join(", ") }));
   const expectedAnswerIndex = headers.indexOf("expected_answer");
   const expectedKeywordsIndex = headers.indexOf("expected_keywords");
   const selectedDocumentsIndex = headers.indexOf("selected_document_ids");

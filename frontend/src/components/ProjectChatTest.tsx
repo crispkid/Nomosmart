@@ -11,7 +11,7 @@ import { ChangeEvent, DragEvent, FormEvent, KeyboardEvent, useCallback, useEffec
 import { Bot, Download, ListChecks, MessageSquarePlus, Send, Trash2, Upload, X } from "lucide-react";
 import { useParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
-import { createProjectChatValidationRun, deleteProjectChatConversation, downloadProjectChatConversationCsv, getChatDocument, getProjectChatConversation, getProjectServingStatus, listProjectChatConversationPage, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type ChatDocumentItem, type DocumentScope, type ProjectServingStatusResponse, type ValidationRunResponse } from "@/lib/api";
+import { cancelProjectChatValidationRun, createProjectChatValidationRun, deleteProjectChatConversation, downloadProjectChatConversationCsv, getChatDocument, getProjectChatConversation, getProjectServingStatus, listProjectChatConversationPage, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type ChatDocumentItem, type DocumentScope, type ProjectServingStatusResponse, type ValidationRunResponse } from "@/lib/api";
 import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked } from "@/lib/chatConversationAccess";
 import { chatModeKey, ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
@@ -544,6 +544,18 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     }
   }
 
+  async function stopValidationRun() {
+    if (!params?.id || !activeValidationRun) return;
+    const scope = scopeEpoch.current.capture();
+    try {
+      await cancelProjectChatValidationRun(apiFetch, params.id, activeValidationRun.id);
+      // The next poll reads the stopped batch and its cancelled questions.
+    } catch (error) {
+      if (!scopeEpoch.current.isCurrent(scope) || discardRevokedScope(error)) return;
+      setUploadError(retrievalErrorMessage(error, t, format));
+    }
+  }
+
   async function persistFeedback(entry: Entry, evaluation: Judgment) {
     const next = evaluation === "revision" ? "needs_revision" : "correct";
     if (!params?.id || !entry.recordId || !access.canEvaluate || !activeConversationId) return;
@@ -617,7 +629,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         <form aria-busy={queryBusy} className="chat-composer" onSubmit={submit}><label htmlFor="project-chat-question">{t("askQuestion")}</label><div><textarea disabled={!canContinue || queryBusy} id="project-chat-question" onChange={(event) => setQuestion(event.target.value)} onKeyDown={submitOnEnter} placeholder={t("projectChatQuestionPlaceholder")} rows={2} value={question} /><button aria-label={queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")} className="action-button" disabled={!canContinue || !question.trim() || !allScopeIdsEligible || queryBusy || retrievalValues.invalid} type="submit"><Send size={16} /> {queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")}</button></div></form>
       </div>
     </section>
-    {uploadOpen ? <ProjectChatBatchUploadDialog activeValidationRun={activeValidationRun} batchCompletedCount={batchCompletedCount} canRetryFailedValidation={canRetryFailedValidation} confirmBatchUpload={confirmBatchUpload} creating={batchCreating} downloadQuestionTemplate={downloadQuestionTemplate} dropUploadFile={dropUploadFile} retrievalInvalid={retrievalValues.invalid} retryFailedValidationItems={retryFailedValidationItems} scopeIds={scopeIds} selectUploadFile={selectUploadFile} setUploadDragging={setUploadDragging} setUploadOpen={setUploadOpen} uploadDragging={uploadDragging} uploadError={uploadError} uploadFileName={uploadFileName} uploadQuestions={uploadQuestions} validationFinished={validationFinished} /> : null}
+    {uploadOpen ? <ProjectChatBatchUploadDialog activeValidationRun={activeValidationRun} batchCompletedCount={batchCompletedCount} canRetryFailedValidation={canRetryFailedValidation} confirmBatchUpload={confirmBatchUpload} creating={batchCreating} downloadQuestionTemplate={downloadQuestionTemplate} dropUploadFile={dropUploadFile} retrievalInvalid={retrievalValues.invalid} retryFailedValidationItems={retryFailedValidationItems} scopeIds={scopeIds} selectUploadFile={selectUploadFile} stopValidationRun={stopValidationRun} setUploadDragging={setUploadDragging} setUploadOpen={setUploadOpen} uploadDragging={uploadDragging} uploadError={uploadError} uploadFileName={uploadFileName} uploadQuestions={uploadQuestions} validationFinished={validationFinished} /> : null}
     {validationHistoryOpen && projectId ? <ValidationHistoryDialog apiFetch={apiFetch} canRun={draftUsable && fixedScopeReady} onClose={() => setValidationHistoryOpen(false)} onError={discardRevokedScope} projectId={projectId} /> : null}
     {revisionEntryId !== null ? <Modal onEscape={() => setRevisionEntryId(null)} aria-labelledby="project-chat-revision-title" className="modal-panel chat-small-modal"><div className="modal-header"><div><p className="eyebrow">{t("answerNeedsRevision")}</p><h2 id="project-chat-revision-title">{t("revisionSuggestion")}</h2></div><button aria-label={t("close")} className="icon-button" onClick={() => setRevisionEntryId(null)} type="button"><X size={18} /></button></div><form className="revision-suggestion-form" onSubmit={(event) => { event.preventDefault(); if (!revisionText.trim() || !access.canEvaluate) return; const target = entries.find((entry) => entry.id === revisionEntryId); if (target) void persistFeedback(target, "revision"); }}><textarea aria-label={t("revisionSuggestion")} onChange={(event) => setRevisionText(event.target.value)} placeholder={t("revisionPlaceholder")} required value={revisionText} /><div className="modal-actions"><button className="action-button secondary" onClick={() => setRevisionEntryId(null)} type="button">{t("cancel")}</button><button className="action-button" disabled={!revisionText.trim()} type="submit">{t("saveSuggestion")}</button></div></form></Modal> : null}
     {deleteTargetId ? <Modal onEscape={() => { if (!deleteBusy) setDeleteTargetId(null); }} aria-labelledby="project-chat-delete-title" className="modal-panel chat-small-modal"><div className="modal-header"><div><p className="eyebrow">{t("projectChatDeleteConversationEyebrow")}</p><h2 id="project-chat-delete-title">{t("projectChatDeleteConversationTitle")}</h2></div><button aria-label={t("close")} className="icon-button" disabled={deleteBusy} onClick={() => setDeleteTargetId(null)} type="button"><X size={18} /></button></div><div className="delete-confirmation-body"><Trash2 size={20} /><p>{t("projectChatDeleteConversationHelp")}</p>{deleteError ? <FeedbackField>{localize(deleteError)}</FeedbackField> : null}</div><div className="modal-actions"><button className="action-button secondary" disabled={deleteBusy} onClick={() => setDeleteTargetId(null)} type="button">{t("cancel")}</button><button className="action-button danger" disabled={deleteBusy} onClick={() => { void confirmDeleteConversation(); }} type="button"><Trash2 size={16} /> {deleteBusy ? t("projectChatDeletingConversation") : t("projectChatConfirmDeleteConversation")}</button></div></Modal> : null}

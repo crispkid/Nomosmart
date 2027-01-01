@@ -10,13 +10,13 @@ import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { type ChangeEvent, type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { CheckCircle2, Download, FileDown, FileText, History, ListChecks, ListFilter, MessageSquarePlus, Send, Upload, X } from "lucide-react";
+import { CheckCircle2, CircleStop, Download, FileDown, FileText, History, ListChecks, ListFilter, MessageSquarePlus, RotateCcw, Send, Upload, X } from "lucide-react";
 import { ValidationUploadPreview } from "@/components/ValidationUploadPreview";
 import { AppShell, StatusBadge, StatusToneBadge, ToneBadge } from "@/components/AppShell";
 import { useProjectName } from "@/lib/useProjectName";
 import { Modal } from "@/components/Modal";
 import { useAuth } from "@/components/AuthProvider";
-import { createProjectChatValidationRun, downloadProjectChatConversationCsv, getKnowledgeDetail, getProjectChatConversation, listProjectChatConversationPage, queryProjectChat, updateProjectChatFeedback, type KnowledgeDetailResponse, type ProjectChatConversationResponse, type ValidationRunResponse } from "@/lib/api";
+import { cancelProjectChatValidationRun, createProjectChatValidationRun, downloadProjectChatConversationCsv, getKnowledgeDetail, getProjectChatConversation, listProjectChatConversationPage, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type KnowledgeDetailResponse, type ProjectChatConversationResponse, type ValidationRunResponse } from "@/lib/api";
 import { ChatHistoryAuthor } from "@/components/ChatHistoryAuthor";
 import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked, mergeChatHistory } from "@/lib/chatConversationAccess";
 import { t as translate } from "@/lib/i18n";
@@ -28,6 +28,7 @@ import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate, VALIDATION_SCOPE_MISMATCH, validationPollDelay } from "@/lib/validationRunPolling";
 import { useI18n } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { retryableCount } from "@/lib/validationComparison";
 
 import { chatModeKey, ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
@@ -195,6 +196,28 @@ export default function ChatTestPage() {
 
   const validationRunId = activeValidationRun?.id;
   const validationRunning = Boolean(activeValidationRun && ["queued", "running"].includes(activeValidationRun.status));
+  const retryable = activeValidationRun ? retryableCount(activeValidationRun) : 0;
+  const [batchActing, setBatchActing] = useState(false);
+  /** RAG-019: stop the running batch, or ask its failed questions again. */
+  async function actOnBatch(kind: "stop" | "retry") {
+    if (!activeValidationRun || batchActing) return;
+    const scope = scopeEpoch.current.capture(), selection = selectionEpoch.current.capture();
+    const current = () => scopeEpoch.current.isCurrent(scope) && selectionEpoch.current.isCurrent(selection);
+    setBatchActing(true);
+    setPollError(null);
+    try {
+      if (kind === "stop") await cancelProjectChatValidationRun(apiFetch, params.id, activeValidationRun.id);  // the next poll shows the result
+      else {
+        const run = await retryFailedProjectChatValidationItems(apiFetch, params.id, activeValidationRun.id);
+        if (current()) { setActiveValidationRun(run); setConversationEntries(validationEntries(run, t, format)); setBatchCompletedCount(run.completed_count + run.failed_count); }
+      }
+    } catch (error) {
+      if (scopeEpoch.current.isCurrent(scope) && discardRevokedScope(error)) return;
+      if (current()) setPollError(operationalErrorMessage(error, t, format, "projectChatRetrievalFailed"));
+    } finally {
+      setBatchActing(false);
+    }
+  }
   // OPT424-035: a running validation run is a read resource polled every 2.5 s until it finishes. A
   // result commits only while the scope and conversation selection that started the read are current.
   const pollGuards = useRef<{ scope: number; selection: number } | null>(null);
@@ -446,7 +469,9 @@ export default function ChatTestPage() {
           </header>
           <div className="chat-thread" aria-live="polite" ref={chatThreadRef}>
             {(activeConversationId || batchDisplay) && !canContinue ? <FeedbackMessage tone="info">{t(otherConversation ? "chatOtherConversationReadOnly" : "chatConversationWriteDenied")}</FeedbackMessage> : null}
-            {activeValidationRun ? <p role="status"><StatusBadge status={activeValidationRun.status} /> {format("documentChatBatchProgress", { completed: activeValidationRun.completed_count, failed: activeValidationRun.failed_count, total: activeValidationRun.total_count })}{activeValidationRun.scenario_summary ? ` · ${format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}` : ""}</p> : null}
+            {activeValidationRun ? <p role="status"><StatusBadge status={activeValidationRun.status} /> {format("documentChatBatchProgress", { completed: activeValidationRun.completed_count, failed: activeValidationRun.failed_count, total: activeValidationRun.total_count })}{activeValidationRun.scenario_summary ? ` · ${format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}` : ""}
+              {validationRunning ? <button className="text-link" disabled={batchActing} onClick={() => void actOnBatch("stop")} type="button"><CircleStop size={16} /> {t("validationStop")}</button> : null}
+              {!validationRunning && retryable && documentChatReady(detail) ? <button className="text-link" disabled={batchActing} onClick={() => void actOnBatch("retry")} type="button"><RotateCcw size={16} /> {format("validationRetryFailed", { count: retryable })}</button> : null}</p> : null}
             {conversationEntries.length === 0 ? <div className="chat-empty-state"><MessageSquarePlus size={20} /><span>{t(emptyConversationKey(detail, Boolean(loadError)))}</span></div> : null}
             {conversationEntries.map((entry) => (
               <div className="chat-response-pair" key={entry.id}>

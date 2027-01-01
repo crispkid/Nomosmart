@@ -7,6 +7,12 @@ type RerunPayload = Parameters<typeof createProjectChatValidationRun>[2];
 
 const FINISHED = ["completed", "partial_failed", "failed", "cancelled"];
 
+/** RAG-019: questions of a finished batch that failed and may still be asked again. */
+export function retryableCount(run: ValidationRunResponse): number {
+  return validationRunFinished(run) && run.status !== "cancelled"
+    ? run.items.filter((item) => ["failed", "error", "blocked"].includes(item.status) && item.attempt < run.max_attempts).length : 0;
+}
+
 export function validationRunFinished(run: Pick<ValidationRunResponse, "status">): boolean {
   return FINISHED.includes(run.status);
 }

@@ -7,11 +7,12 @@ import { StatusBadge } from "@/components/AppShell";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { CreatedKnowledgeDocument } from "@/components/KnowledgeSourceModals";
 import { ReferenceVersionSelect } from "@/components/ReferenceVersionSelect";
-import { getPipelineDetail, listDataSourceSyncRuns, listProjectReferenceSources, switchActiveDocumentVersion, updateDocumentReferenceVersion, updateProjectDocumentFile, type DataSyncRunResponse, type DocumentSummary, type ReferenceSourceVersionResponse } from "@/lib/api";
+import { getImpactedProjects, getPipelineDetail, listDataSourceSyncRuns, listProjectReferenceSources, switchActiveDocumentVersion, updateDocumentReferenceVersion, updateProjectDocumentFile, type DataSyncRunResponse, type DocumentSummary, type ReferenceSourceVersionResponse } from "@/lib/api";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
 import type { useDocumentList } from "@/lib/useDocumentList";
 import { displayDateTime, FILE_UPLOAD_SOURCE, formatSyncDate, getReferenceSource, getSourceState, isServiceDocument, isWorkingVersion, liveDocumentFromSummary, nextVersionLabel, normalizeVersion, serviceTypeLabel, sourceTypeLabel, syncRunLabel, syncRunStep, versionBlocksUpdate, type DocumentItem, type VersionSwitchTarget } from "./importDocumentModel";
+import { AffectedProjects } from "./AffectedProjects";
 import type { ImportPageDeps } from "./pageDeps";
 
 type DocumentList = ReturnType<typeof useDocumentList>;
@@ -228,10 +229,13 @@ export function createProjectVersionActions(state: ProjectVersionState, deps: Pr
     setVersionSwitchTarget({ document: versionDocument, version });
     setVersionSwitchReason(format("projectImportSwitchActiveDefaultReason", { version: version.label }));
     setVersionSwitchError("");
+    getImpactedProjects(apiFetch, versionDocument.id).then(
+      (affected) => setVersionSwitchTarget((current) => current?.version.id === version.id ? { ...current, affected } : current),
+      (error) => setVersionSwitchError(operationalErrorMessage(error, t, format, "projectImportImpactLoadFailed")));
   }
 
   async function confirmVersionSwitch() {
-    if (!canEditLifecycle || !versionSwitchTarget || versionSwitchBusy) return;
+    if (!canEditLifecycle || !versionSwitchTarget?.affected || versionSwitchBusy) return;
     const target = versionSwitchTarget;
     const reason = versionSwitchReason.trim();
     if (!reason) {
@@ -425,13 +429,14 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
             </div>
             <div className="warning-body"><ListRestart size={24} /><div><strong>{versionSwitchTarget.version.label}</strong><small>{t("projectImportSwitchActiveHelp")}</small></div></div>
             {versionSwitchError ? <FeedbackMessage tone="error"> {localize(versionSwitchError)}</FeedbackMessage> : null}
+            {versionSwitchTarget.affected ? <AffectedProjects affected={versionSwitchTarget.affected} /> : versionSwitchError ? null : <small className="field-note" role="status">{t("projectImportImpactLoading")}</small>}
             <label className="field-stack">
               <span>{t("projectImportSwitchActiveReason")}</span>
               <textarea disabled={versionSwitchBusy} onChange={(event) => setVersionSwitchReason(event.target.value)} value={versionSwitchReason} />
             </label>
             <div className="modal-actions">
               <button className="action-button secondary" disabled={versionSwitchBusy} onClick={() => setVersionSwitchTarget(null)} type="button">{t("cancel")}</button>
-              <button className="action-button" disabled={versionSwitchBusy || !versionSwitchReason.trim()} onClick={() => { void confirmVersionSwitch(); }} type="button">{versionSwitchBusy ? t("projectImportSubmitting") : t("projectImportConfirmSwitchActive")}</button>
+              <button className="action-button" disabled={versionSwitchBusy || !versionSwitchTarget.affected || !versionSwitchReason.trim()} onClick={() => { void confirmVersionSwitch(); }} type="button">{versionSwitchBusy ? t("projectImportSubmitting") : t("projectImportConfirmSwitchActive")}</button>
             </div>
           </Modal>
       ) : null}

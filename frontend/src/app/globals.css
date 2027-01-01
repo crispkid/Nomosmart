@@ -3615,6 +3615,7 @@ small {
   border-radius: 8px;
   color: var(--text);
   font-size: 12px;
+  overflow-wrap: anywhere;
 }
 
 .batch-upload-complete {
@@ -5526,6 +5527,10 @@ small {
   margin-top: 12px;
 }
 
+.affected-projects { margin-top: 12px; font-size: 13px; }
+.affected-projects ul { max-height: 160px; margin: 6px 0 0; padding-left: 20px; overflow: auto; }
+.affected-projects li { overflow-wrap: anywhere; }
+
 .impacted-projects span {
   border: 1px solid var(--border);
   border-radius: var(--radius-control);
@@ -7308,7 +7313,8 @@ small {
   color: var(--text2);
 }
 
-.system-toolbar input { min-width: 0; width: 100%; border: 0; outline: 0; color: var(--text); }
+.system-toolbar input { min-width: 0; width: 100%; border: 0; outline: 0; background: transparent; color: var(--text); }
+:is(.system-toolbar, .system-role-toolbar, .reference-search, .settings-search) input::placeholder { color: var(--text2); opacity: 1; }
 .system-toolbar label:has(input:focus-visible) { border-color: var(--accent); outline: var(--focus-ring); outline-offset: 1px; }
 .system-toolbar .app-select-trigger { min-height: 40px; border: 1px solid var(--border-strong); border-radius: 6px; padding: 0 12px; background: var(--surface); color: var(--text); }
 .system-toolbar > span { color: var(--text2); font-size: 12px; white-space: nowrap; }
@@ -7355,7 +7361,7 @@ small {
 
 .system-api-key-once {
   display: grid;
-  grid-template-columns: auto 1fr;
+  grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 12px;
   margin-top: 16px;
@@ -7371,7 +7377,7 @@ small {
   width: 100%;
   margin: 5px 0;
   padding: 8px 10px;
-  overflow-x: auto;
+  overflow-wrap: anywhere;
   border: 1px solid color-mix(in srgb, var(--accent) 16%, transparent);
   border-radius: 6px;
   background: var(--surface);
@@ -7988,7 +7994,7 @@ small {
 .system-reauth-modal > header > span { display: inline-flex; padding: 9px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); }
 .system-reauth-modal > header > div { min-width: 0; flex: 1; }
 .system-reauth-modal header small { color: var(--text2); }
-.system-reauth-modal h2 { margin: 2px 0 0; font-size: 16px; }
+.system-reauth-modal h2 { margin: 2px 0 0; font-size: 16px; overflow-wrap: anywhere; }
 .system-reauth-modal > p { margin: 17px 0 0; color: var(--text2); font-size: 13px; line-height: 1.6; }
 
 .system-reauth-modal footer { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
@@ -10543,6 +10549,13 @@ svg.lucide { stroke-width: 1.75; }
   .settings-menu-trigger,
   .settings-menu-close,
   .report-filter-bar input,
+  .reference-search,
+  .system-toolbar label,
+  .system-role-toolbar > label,
+  .graph-explorer-chip-list button,
+  .service-check-field,
+  .validation-history-filter button,
+  .validation-history-items summary,
   .ws-tab { min-height: 44px; }
   .system-role-menu summary { width: 44px; height: 44px; }
   .approval-route-records summary,
@@ -10556,14 +10569,20 @@ svg.lucide { stroke-width: 1.75; }
   .project-permission-selected-user button,
   .knowledge-tag-add-button,
   .knowledge-tag-auto-button,
+  .modal-close-button,
+  .reference-selection-tray article button,
   .chunk-select-toggle { min-width: 44px; min-height: 44px; }
   .project-history-row { grid-template-columns: minmax(0, 1fr) 44px; }
   .project-permission-selected-user button::after,
   .knowledge-tag-chip button::after { inset: 0; }
   /* Links inside a line of text keep their look and get a larger transparent hit area. */
-  .ws-breadcrumb a, .safe-markdown-citation-button { position: relative; }
-  .ws-breadcrumb a::after, .safe-markdown-citation-button::after { position: absolute; inset: -14px -8px; content: ""; }
-  .safe-markdown-citation-button::after { inset: -10px -8px; }
+  /* Two rows of a long breadcrumb never share a place to tap; the height is taken from the space around it. */
+  .ws-breadcrumb ol { row-gap: 0; margin: -12px 0 0; }
+  .ws-breadcrumb a { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; }
+  /* Neighbouring citations keep enough distance, and the number itself always wins over the area of the next one. */
+  .safe-markdown-citation-button { position: relative; margin: 0 8px; }
+  .safe-markdown-citation-button::after { position: absolute; inset: -10px -8px; content: ""; }
+  .safe-markdown-citation-button > span { position: relative; z-index: 1; margin: 0 -4px; padding: 0 4px; }
   :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"], [type="color"]), select) { min-height: 44px; }
 }
 
@@ -10590,6 +10609,8 @@ svg.lucide { stroke-width: 1.75; }
 .chat-conversation-header > div:first-child { flex: 1 1 auto; min-width: min(200px, 100%); }
 .validation-history-modal { width: min(960px, 100%); padding: 18px; }
 .validation-history-body { display: grid; gap: 12px; }
+.validation-history-modal .system-table tbody th { min-width: 200px; white-space: normal; overflow-wrap: anywhere; }
+.validation-history-modal .system-table tbody th small { display: block; }
 .validation-history-toolbar, .validation-history-summary, .validation-history-badges { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .validation-history-summary { font-size: 13px; color: var(--text2); }
 .validation-history-summary strong { color: var(--text); font-size: 14px; overflow-wrap: anywhere; }
@@ -10599,7 +10620,7 @@ svg.lucide { stroke-width: 1.75; }
 .validation-history-filter button { flex: 1 1 auto; white-space: nowrap; }
 .validation-history-filter > span { padding: 0 12px; color: var(--text2); font-size: 13px; }
 @media (max-width: 640px) {
-  .validation-history-modal .system-table { min-width: 0; }
+  .validation-history-modal .system-table, .validation-history-modal .system-table tbody th { min-width: 0; }
   .validation-history-modal .system-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .validation-history-modal :is(.system-table, tbody, tr, td, tbody th) { display: block; width: auto; }
   .validation-history-modal .system-table tr { padding: 10px 14px; border-bottom: 1px solid var(--border); }

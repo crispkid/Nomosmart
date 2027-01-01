@@ -180,7 +180,7 @@ const MarkdownSpan: Components["span"] = function MarkdownSpan({ children, ...pr
         className="safe-markdown-citation safe-markdown-citation-button"
         onClick={() => options.onCitationSelect?.(ordinal)}
         type="button"
-      >{children}</button>
+      ><span>{children}</span></button>
     );
   }
   const mismatch = Boolean(options.onCitationSelect);

@@ -426,6 +426,7 @@ export default function ApiDocumentationPage() {
   const [activeSection, setActiveSection] = useState(sections[0].id);
   const sectionPaneRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const usedLink = useRef<HTMLAnchorElement | null>(null);
   const scrollFrameRef = useRef<number | null>(null);
   // While a nav click scrolls, the active item is pinned to the target so it does not flicker through
   // the sections passed on the way. Released by a timeout or by any user scroll input.
@@ -519,6 +520,8 @@ export default function ApiDocumentationPage() {
         scrollToSection(id, false, true);
         sectionRefs.current[id]?.focus({ preventScroll: true });
       });
+      // Back to the address without a section: the contents are on screen again, so the focus returns to the link used last.
+      else if (usedLink.current?.isConnected) usedLink.current.focus({ preventScroll: true });
     };
     restoreHashSection();
     window.addEventListener("hashchange", restoreHashSection);
@@ -545,6 +548,7 @@ export default function ApiDocumentationPage() {
   // the pinned active item and one history entry for the hash.
   function handleSectionClick(event: MouseEvent<HTMLAnchorElement>, id: string) {
     event.preventDefault();
+    usedLink.current = event.currentTarget;
     scrollToSection(id, true);
     // The native jump would also move the keyboard position to the section.
     sectionRefs.current[id]?.focus({ preventScroll: true });

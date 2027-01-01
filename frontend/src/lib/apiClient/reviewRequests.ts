@@ -2,6 +2,7 @@
 import { apiBaseUrl } from "@/lib/oidc";
 import { MutationOutcomeUnknown, TransportError } from "@/lib/transportError";
 import { apiBlob, apiJson, apiResponseError, type ApiError, type ApiFetch } from "./core";
+import { getProject } from "./projectRequests";
 import type { DocumentSummary, DocumentUpdateResponse } from "./documentTypes";
 import type {
   ApprovalPendingPublishResponse, ApprovalRequestResponse, ApprovalTaskDetail, ApprovalTaskResponse, ApprovalVersionChanges,
@@ -66,6 +67,16 @@ export async function switchActiveDocumentVersion(apiFetch: ApiFetch, versionId:
 }
 export async function getDocumentLifecycleImpact(apiFetch: ApiFetch, projectId: string, documentId: string, status: string) {
   return apiJson<LifecycleImpactResponse>(apiFetch, `/projects/${projectId}/documents/${documentId}/lifecycle-impact?status=${encodeURIComponent(status)}`);
+}
+const IMPACTED_NAMES = 20;
+/** DOC-004: the projects that reference this document. Only projects the reader can see have a name; `others` counts the references from the rest. */
+export async function getImpactedProjects(apiFetch: ApiFetch, documentId: string, referenceCount?: number): Promise<{ names: string[]; others: number }> {
+  const { projects } = await apiJson<{ projects: { target_project_id: string; reference_count: number }[] }>(apiFetch, `/document-reference-events/impacted-projects?source_document_id=${documentId}`);
+  const shown = projects.slice(0, IMPACTED_NAMES);
+  const names = await Promise.all(shown.map((item) => getProject(apiFetch, item.target_project_id).then((project) => project.name)));
+  const listed = shown.reduce((sum, item) => sum + item.reference_count, 0);
+  const total = referenceCount ?? projects.reduce((sum, item) => sum + item.reference_count, 0);
+  return { names: names.sort(), others: Math.max(0, total - listed) };
 }
 export async function updateDocumentLifecycle(apiFetch: ApiFetch, projectId: string, documentId: string, payload: { lock_version: number; status: string; impact_confirmed?: boolean; reason?: string | null }) {
   return apiJson<DocumentSummary>(apiFetch, `/projects/${projectId}/documents/${documentId}/lifecycle`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
@@ -271,6 +282,9 @@ export async function listProjectChatValidationRuns(apiFetch: ApiFetch, projectI
 }
 export async function downloadProjectChatValidationRunCsv(apiFetch: ApiFetch, projectId: string, runId: string) {
   return apiBlob(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}/export.csv`);
+}
+export async function cancelProjectChatValidationRun(apiFetch: ApiFetch, projectId: string, runId: string) {
+  return apiJson<{ validation_run_id: string; status: ValidationRunResponse["status"]; cancelled_item_count: number }>(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}/cancel`, { method: "POST" });
 }
 export async function retryFailedProjectChatValidationItems(apiFetch: ApiFetch, projectId: string, runId: string) {
   return apiJson<ValidationRunResponse>(apiFetch, `/projects/${projectId}/chat/validation-runs/${runId}/retry-failed`, { method: "POST" });

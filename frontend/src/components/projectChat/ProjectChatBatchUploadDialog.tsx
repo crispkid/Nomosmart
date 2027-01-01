@@ -2,7 +2,7 @@
 
 import type { ChangeEvent, DragEvent } from "react";
 import { Modal } from "@/components/Modal";
-import { CheckCircle2, FileDown, FileText, Upload, Wrench, X } from "lucide-react";
+import { CheckCircle2, CircleStop, FileDown, FileText, Upload, Wrench, X } from "lucide-react";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { ValidationRunResponse } from "@/lib/api";
 import { statusLabel } from "@/components/AppShell";
@@ -23,6 +23,8 @@ type ProjectChatBatchUploadDialogProps = {
   retrievalInvalid?: boolean;
   retryFailedValidationItems: () => Promise<void>;
   scopeIds: string[];
+  /** Stops the running batch; the questions not asked yet are cancelled. */
+  stopValidationRun: () => Promise<void>;
   selectUploadFile: (event: ChangeEvent<HTMLInputElement>) => Promise<void>;
   setUploadDragging: (value: boolean) => void;
   setUploadOpen: (value: boolean) => void;
@@ -34,7 +36,7 @@ type ProjectChatBatchUploadDialogProps = {
 };
 
 /** CSV batch validation upload dialog (OPT424-038). */
-export function ProjectChatBatchUploadDialog({ activeValidationRun, batchCompletedCount, canRetryFailedValidation, confirmBatchUpload, creating = false, downloadQuestionTemplate, dropUploadFile, retrievalInvalid = false, retryFailedValidationItems, scopeIds, selectUploadFile, setUploadDragging, setUploadOpen, uploadDragging, uploadError, uploadFileName, uploadQuestions, validationFinished }: ProjectChatBatchUploadDialogProps) {
+export function ProjectChatBatchUploadDialog({ activeValidationRun, batchCompletedCount, canRetryFailedValidation, confirmBatchUpload, creating = false, downloadQuestionTemplate, dropUploadFile, retrievalInvalid = false, retryFailedValidationItems, scopeIds, selectUploadFile, stopValidationRun, setUploadDragging, setUploadOpen, uploadDragging, uploadError, uploadFileName, uploadQuestions, validationFinished }: ProjectChatBatchUploadDialogProps) {
   const { t, format, localize } = useI18n();
   return (
     <Modal onEscape={() => setUploadOpen(false)} aria-labelledby="project-batch-upload-title" className="modal-panel chat-small-modal batch-chat-modal">
@@ -43,8 +45,8 @@ export function ProjectChatBatchUploadDialog({ activeValidationRun, batchComplet
           <button aria-label={t("close")} className="icon-button" onClick={() => setUploadOpen(false)} type="button"><X size={18} /></button>
         </div>
     
-        {activeValidationRun ? <div className="batch-file-status"><Wrench size={18} /><span><strong>{format("documentChatValidationRun", { status: statusLabel(activeValidationRun.status, t) })}</strong><small>{format("projectChatValidationRunProgress", { completed: activeValidationRun.completed_count + activeValidationRun.failed_count, total: activeValidationRun.total_count })}</small>{activeValidationRun.scenario_summary ? <small>{format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}</small> : null}</span></div> : null}
-        {validationFinished ? (
+        {activeValidationRun ? <div className="batch-file-status"><Wrench size={18} /><span><strong>{format("documentChatValidationRun", { status: statusLabel(activeValidationRun.status, t) })}</strong><small>{format(validationFinished ? "projectChatValidationRunResult" : "projectChatValidationRunProgress", { completed: activeValidationRun.completed_count + activeValidationRun.failed_count, total: activeValidationRun.total_count })}</small>{activeValidationRun.scenario_summary ? <small>{format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}</small> : null}</span></div> : null}
+        {activeValidationRun?.status === "cancelled" ? <FeedbackMessage tone="info" title={t("validationStopped")}>{format("validationStoppedHelp", { count: batchCompletedCount ?? 0 })}</FeedbackMessage> : validationFinished ? (
           <div className="batch-upload-complete"><CheckCircle2 size={24} /><div><strong>{t("batchCompleted")}</strong><span>{format("projectChatBatchCompletedHelp", { count: batchCompletedCount ?? uploadQuestions.length })}</span></div></div>
         ) : (
           <div className="batch-upload-body">
@@ -70,7 +72,8 @@ export function ProjectChatBatchUploadDialog({ activeValidationRun, batchComplet
           </div>
         )}
         <div className="modal-actions">
-          <button className="action-button secondary" onClick={() => setUploadOpen(false)} type="button">{validationFinished ? t("close") : t("cancel")}</button>
+          <button className="action-button secondary" onClick={() => setUploadOpen(false)} type="button">{activeValidationRun || validationFinished ? t("close") : t("cancel")}</button>
+          {activeValidationRun && !validationFinished ? <button className="action-button secondary" onClick={() => { void stopValidationRun(); }} type="button"><CircleStop size={16} /> {t("validationStop")}</button> : null}
           {canRetryFailedValidation ? <button className="action-button secondary" onClick={() => { void retryFailedValidationItems(); }} type="button">{t("projectChatRetryFailedQuestions")}</button> : null}
           {!activeValidationRun && !validationFinished ? <button className="action-button" disabled={!uploadQuestions.length || Boolean(uploadError) || retrievalInvalid || creating} onClick={confirmBatchUpload} type="button">{t("confirmUpload")}</button> : null}
         </div>

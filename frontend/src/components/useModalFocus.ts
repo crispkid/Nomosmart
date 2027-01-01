@@ -71,8 +71,8 @@ export function useModalFocus(active: boolean, onEscape: () => void) {
       queueMicrotask(() => {
         const parent = topDialog();
         const opener = previous?.isConnected ? previous : previousId ? document.getElementById(previousId) : null;
-        if (opener && visible(opener) && !opener.matches(":disabled") && (!parent || parent.contains(opener))) opener.focus();
-        else if (previous && visible(previous) && !previous.matches(":disabled") && (!parent || parent.contains(previous))) previous.focus();
+        if (opener && visible(opener) && !opener.matches(":disabled") && (!parent || parent.contains(opener))) opener.focus({ preventScroll: true });
+        else if (previous && visible(previous) && !previous.matches(":disabled") && (!parent || parent.contains(previous))) previous.focus({ preventScroll: true });
         else if (parent) focusStart(parent);
         else document.querySelector<HTMLElement>(".project-context a, main a[href], main button:not(:disabled)")?.focus();
       });

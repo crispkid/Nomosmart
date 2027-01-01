@@ -29,6 +29,7 @@ export function operationStatusLabel(status: string, t: (key: TranslationKey) =>
   if (status === "unavailable") return t("systemOpUnavailable");
   if (status === "success") return t("systemSuccess");
   if (status === "failed") return t("systemFailed");
+  if (status === "denied") return t("systemDenied");
   if (status === "stale") return t("systemConnectionStale");
   return status;
 }

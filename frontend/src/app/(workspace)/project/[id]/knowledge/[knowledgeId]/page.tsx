@@ -8,6 +8,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import Link from "next/link";
 import dynamic from "next/dynamic";
 import { useParams, useSearchParams } from "next/navigation";
+import { flushSync } from "react-dom";
 import { AlertTriangle, ArrowRight, CheckCircle2, Code2, Edit3, FileText, History, Loader2, Lock, MessageSquareText, Network, Pencil, Tags, Trash2 } from "lucide-react";
 import { DocumentRenameDialog } from "@/components/DocumentRenameDialog";
 import { fileExtension } from "@/lib/documentNames";
@@ -43,7 +44,7 @@ import { ChunkSearch, matchingChunks } from "@/components/knowledgeDetail/ChunkS
 import { ChunkListPager, useChunkPage } from "@/components/knowledgeDetail/ChunkListPager";
 import { ChunkDeleteDialog, DocumentGraphDialog } from "@/components/knowledgeDetail/KnowledgeDetailDialogs";
 import { ChunkPreview, TagResultStrip, KnowledgeDetailCompletionGate, TagEditor } from "@/components/knowledgeDetail/KnowledgeDetailParts";
-import { ChunkReferencePanel, ContentChecklist, OverlapBanner, StationActions, StationReopenDialog, StationRevisionButton, StationRevisionNote, StationStepper, activeStation, locateText, usesStations, type StationNumber } from "@/components/knowledgeDetail/ExtractionStations";
+import { ChunkReferencePanel, ContentChecklist, OverlapBanner, StationActions, StationReopenDialog, StationRevisionButton, StationRevisionNote, StationStepper, activeStation, locateChecklistItem, usesStations, type StationNumber } from "@/components/knowledgeDetail/ExtractionStations";
 
 export default function KnowledgePage() {
   const params = useParams<{ id: string; knowledgeId: string }>();
@@ -527,7 +528,10 @@ export default function KnowledgePage() {
 
   function rightPanel() {
     if (stationMode && viewStation === 1 && liveDetail) {
-      return <Panel title={t("stationChecklistTitle")}><ContentChecklist detail={liveDetail} format={format} onLocate={(excerpt) => { if (!locateText(articleViewerRef.current, excerpt)) setSourceLocationError(true); }} t={t} /></Panel>;
+      return <Panel title={t("stationChecklistTitle")}><ContentChecklist detail={liveDetail} format={format} onLocate={(target) => {
+        flushSync(() => setMobilePane("source"));  // on a phone the document is in the other tab
+        setSourceLocationError(!locateChecklistItem(articleViewerRef.current, target));
+      }} t={t} /></Panel>;
     }
     if (stationMode && viewStation === 2) return chunkListPanel("chunks", t("knowledgeDetailChunkResults"));
     if (stationMode && viewStation === 3 && liveDetail) {

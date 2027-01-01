@@ -1,5 +1,6 @@
 // Project import page document model: pure mapping, labels and status helpers
 // (split from the project import page, OPT424-038).
+import type { Affected } from "./AffectedProjects";
 import { fileExtension } from "@/lib/documentNames";
 import { ocrFailureKey } from "@/lib/ocrPresentation";
 import { type CreatedKnowledgeDocument, type SourceState } from "@/components/KnowledgeSourceModals";
@@ -96,9 +97,14 @@ export type PendingStatusChange = {
   requiresConfirmation: boolean;
   /** CHG-452 REVDEL452-002: approval requests still waiting for a reviewer (deletion is refused). */
   pendingReviewCount?: number;
+  /** DOC-004: false until the affected projects are known; the change cannot be confirmed before. */
+  impactLoaded?: boolean;
+  affected?: Affected;
 };
 
 export type VersionSwitchTarget = {
+  /** Undefined until the affected projects are read. */
+  affected?: Affected;
   document: CreatedKnowledgeDocument;
   version: CreatedKnowledgeDocument["versions"][number];
 };

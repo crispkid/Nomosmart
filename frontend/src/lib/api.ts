@@ -52,13 +52,13 @@ export {
   listApprovalFilterOptions, listPendingApprovalsPage, listApprovalHistoryPage, listRejectedApprovalsPage,
   listMyApprovalSubmissionsPage, listPendingApprovals, listPendingPublishApprovalsPage, getApprovalTask, getApprovalVersionChanges,
   approveApprovalTask, rejectApprovalTask, publishDocumentVersion, switchActiveDocumentVersion,
-  getDocumentLifecycleImpact, updateDocumentLifecycle, renameDocument, listProjectReferenceSources,
+  getDocumentLifecycleImpact, getImpactedProjects, updateDocumentLifecycle, renameDocument, listProjectReferenceSources,
   importProjectDocumentReferences, updateDocumentReferenceVersion, getProjectGraph, getProjectGraphNeighbors,
   getDocumentVersionGraph, getProjectServingStatus, getChatDocument, queryProjectChat, listProjectChatConversationPage,
   getProjectChatConversation, downloadProjectChatConversationCsv, deleteProjectChatConversation,
   updateProjectChatFeedback, createProjectChatValidationRun, getProjectChatValidationRun,
   getProjectChatValidationRunProgress, getProjectChatValidationRunItems,
-  retryFailedProjectChatValidationItems, listProjectChatValidationRuns, downloadProjectChatValidationRunCsv, getReportFilterOptions, getReportSummary, getReportApprovalStats, downloadReportCsv,
+  cancelProjectChatValidationRun, retryFailedProjectChatValidationItems, listProjectChatValidationRuns, downloadProjectChatValidationRunCsv, getReportFilterOptions, getReportSummary, getReportApprovalStats, downloadReportCsv,
   listNotificationPage, getNotificationUnreadCount, markNotificationRead, markAllNotificationsRead,
   resolveNotification
 } from "./apiClient/reviewRequests";
