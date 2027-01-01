@@ -173,8 +173,8 @@ export function ProjectReferenceModal({
             </aside>
           </div>
         ) : null}
-        {oldRiskOpen ? <FeedbackMessage tone="warning"><span><strong>{t("referenceOldWarningTitle")}</strong><small>{t("referenceOldWarningHelp")}</small></span></FeedbackMessage> : null}
-        {submitErrors.length ? <FeedbackMessage tone="error"><span><strong>{t("referenceCreateFailed")}</strong><small>{submitErrors.map(localize).join(" · ")}</small></span></FeedbackMessage> : null}
+        {oldRiskOpen ? <FeedbackMessage tone="warning" title={t("referenceOldWarningTitle")}>{t("referenceOldWarningHelp")}</FeedbackMessage> : null}
+        {submitErrors.length ? <FeedbackMessage tone="error" title={t("referenceCreateFailed")}>{submitErrors.map(localize).join(" · ")}</FeedbackMessage> : null}
         <div className="modal-actions">
           <button className="action-button secondary" disabled={submitting} onClick={onClose} type="button">{t("cancel")}</button>
           <button className="action-button" disabled={!selectedItems.length || submitting || (mode === "reference" && selectedItems.length !== 1)} onClick={() => { void execute(); }} type="button">

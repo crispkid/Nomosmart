@@ -23,11 +23,16 @@ export const FILE_UPLOAD_SOURCE = "file_upload";
 const SERVICE_SOURCE = "service";
 const REFERENCE_SOURCE = "reference";
 
+/** The readable name of a data service type; the API code of HTTP services is never shown. */
+export function serviceTypeLabel(type: string, t: Translate) {
+  return type === "HTTP_API" ? t("graphRelationSourceHttpApi") : type;
+}
+
 export function sourceTypeLabel(document: Pick<DocumentItem, "sourceType" | "serviceSource">, t: Translate, format: Format) {
   if (document.sourceType === FILE_UPLOAD_SOURCE) return t("projectImportSourceFileUpload");
   if (document.sourceType === "project_reference") return t("projectImportReferenceOtherProject");
   if (document.sourceType?.endsWith("_service") && !document.serviceSource) return t("documentSourceService");
-  if (document.sourceType === SERVICE_SOURCE) return document.serviceSource?.serviceType ? format("projectImportSourceService", { type: document.serviceSource.serviceType }) : t("documentSourceService");
+  if (document.sourceType === SERVICE_SOURCE) return document.serviceSource?.serviceType ? format("projectImportSourceService", { type: serviceTypeLabel(document.serviceSource.serviceType, t) }) : t("documentSourceService");
   if (document.sourceType === REFERENCE_SOURCE) return t("projectImportReferenceOtherProject");
   return t("documentSourceOther"); // UIFIX541-003: never the API code
 }

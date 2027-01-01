@@ -6744,7 +6744,8 @@ small {
 
 @media (max-width: 900px) {
   .graph-explorer,
-  .graph-explorer.has-filters { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; align-content: start; overflow-y: auto; }
+  .graph-explorer.has-filters { display: flex; flex-direction: column; align-items: stretch; overflow-y: auto; }
+  .graph-explorer > * { flex: none; }
   .graph-explorer.has-filters .graph-explorer-filters { position: static; width: auto; box-shadow: none; }
   .graph-explorer-left,
   .document-graph-modal .graph-explorer-left,
@@ -9376,7 +9377,7 @@ small {
 @media (max-width: 640px) {
   .feedback-message { flex-wrap: wrap; gap: 8px; padding: 12px; }
   .feedback-message .feedback-actions { width: 100%; padding-left: 28px; }
-  .feedback-message button, .feedback-notification-panel :is(button,a) { min-height: 44px; }
+  .feedback-message button { min-height: 44px; }
   .feedback-notification-panel { position: fixed; right: 16px; top: 80px; max-height: calc(100dvh - 100px); }
 }
 @media (prefers-reduced-motion: reduce) { .feedback-message *, .feedback-toast, .feedback-notification-panel * { animation: none !important; transition: none !important; } }
@@ -9830,6 +9831,7 @@ small {
   /* The panel ends above the bottom tab bar (57px + max(8px, safe area)). */
   .ws-mobile-header .feedback-notification-panel { position: fixed; top: 64px; right: 12px; left: 12px; width: auto; max-height: calc(100dvh - 64px - 65px - max(8px, env(safe-area-inset-bottom))); }
   .ws-brand, .ws-segmented button, .reference-mode-tabs button, .reference-version-options button, .answer-judgment button { min-height: 44px; }
+  .feedback-notification-panel :is(button, a) { min-height: 44px; }
   .feedback-notification-tabs button { min-width: 44px; }
   /* A link or control reached with Tab is not left under the bottom tab bar. */
   html { scroll-padding-bottom: calc(65px + max(8px, env(safe-area-inset-bottom))); }
@@ -10527,7 +10529,19 @@ svg.lucide { stroke-width: 1.75; }
   .approval-filter-actions .action-button,
   .document-header-notice .text-link,
   .upload-duplicate-note .icon-text-button,
-  .system-role-card > .system-card-actions .icon-text-button { min-height: 44px; }
+  .system-role-card > .system-card-actions .icon-text-button,
+  .extraction-workspace .document-view-toggle button,
+  .extraction-workspace .content-edit-button-row .document-view-toggle button,
+  .document-reading-actions .document-view-toggle button,
+  .approval-document-header .document-view-toggle button,
+  .document-header-actions .next-stage-link,
+  .search-field,
+  .project-search-field,
+  .project-document-header .document-search,
+  .chat-mode-picker button,
+  .project-serving-toggle,
+  .approval-rules summary,
+  .ws-tab { min-height: 44px; }
   .icon-button,
   .action-button.icon-action-button,
   .model-list-pagination .icon-button,
@@ -10541,6 +10555,10 @@ svg.lucide { stroke-width: 1.75; }
   .project-history-row { grid-template-columns: minmax(0, 1fr) 44px; }
   .project-permission-selected-user button::after,
   .knowledge-tag-chip button::after { inset: 0; }
+  /* Links inside a line of text keep their look and get a larger transparent hit area. */
+  .ws-breadcrumb a, .safe-markdown-citation-button { position: relative; }
+  .ws-breadcrumb a::after, .safe-markdown-citation-button::after { position: absolute; inset: -14px -8px; content: ""; }
+  .safe-markdown-citation-button::after { inset: -10px -8px; }
   :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"], [type="color"]), select) { min-height: 44px; }
 }
 

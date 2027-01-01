@@ -22,7 +22,7 @@ export const notificationCopies: Record<string, [TranslationKey, TranslationKey]
   "graph_sync.failed": ["notificationGraphTitle", "notificationGraphMessage"],
 };
 
-const NAMED_VERSION_TYPES = new Set(["review.manager.pending", "review.owner.pending", "review.approved", "review.rejected", "document.published", "document.active_switched"]);
+const NAMED_VERSION_TYPES = new Set(["review.manager.pending", "review.owner.pending", "review.approved", "review.rejected", "review.reassigned", "review.returned_by_administration", "document.published", "document.active_switched"]);
 
 /**
  * UIFIX542-003: review and publish notifications name the document and its version label from the payload.

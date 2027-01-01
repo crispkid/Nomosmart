@@ -61,7 +61,11 @@ export default function SubmitReviewPage() {
     if (!versionId) versionId = (await getKnowledgeDetail(apiFetch, params.id, params.knowledgeId, signal)).version.id;
     return getDocumentVersionSubmissionEvidence(apiFetch, params.id, params.knowledgeId, versionId, signal);
   }, [apiFetch, params.id, params.knowledgeId]);
-  const evidenceRead = useReadResource<SubmissionEvidenceResponse>(readEvidence, route, authReady);
+  const evidenceRead = useReadResource<SubmissionEvidenceResponse>(readEvidence, route, authReady, {
+    keepData: true,
+    // The document is released a few seconds after its last step; the page becomes ready by itself.
+    poll: (result) => "data" in result && result.data.block_reasons.includes("document_processing_finalizing") ? 2000 : null,
+  });
   const evidence = evidenceRead.data;
   const detail: KnowledgeDetailResponse | null = evidence?.detail ?? null;
   const chatRecords = useMemo<ProjectChatRecordResponse[]>(() => (evidence?.chat_records ?? []).map((record) => ({
