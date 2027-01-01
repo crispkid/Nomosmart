@@ -7,6 +7,7 @@ import { FeedbackField, FeedbackMessage } from "@/components/FeedbackMessage";
 import { getProject, updateProject, type ApiError, type ProjectResponse } from "@/lib/api";
 import { formatCount } from "@/lib/numberFormat";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { PROJECT_NAME_LIMIT, projectNameLength } from "@/lib/projectCreation";
 import type { ImportPageDeps } from "./pageDeps";
 import { ProjectModelSettings } from "@/components/projectModels/ProjectModelSettings";
 import { ProjectPromptSettings } from "@/components/projectModels/ProjectPromptSettings";
@@ -29,11 +30,15 @@ export function ProjectSettingsPanel({ apiFetch, format, locale, project, onSave
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<ApiError | Error | null>(null);
+  const nameLength = projectNameLength(name);
+  const nameTooLong = nameLength > PROJECT_NAME_LIMIT;
+  const nameError = nameTooLong ? format("projectsNameTooLong", { max: PROJECT_NAME_LIMIT, count: nameLength }) : nameInvalid ? t("projectsNameRequired") : null;
   const dirty = name.trim() !== project.name || (description.trim() || null) !== (project.description || null);
   const owners = (project.owners ?? []).map((owner) => owner.display_name).filter(Boolean);
 
   async function save() {
     if (!canEdit || saving) return;
+    if (nameTooLong) return;
     if (!name.trim()) { setNameInvalid(true); return; }
     setSaving(true); setSaved(false); setError(null);
     try {
@@ -65,8 +70,8 @@ export function ProjectSettingsPanel({ apiFetch, format, locale, project, onSave
           <form className="project-settings-form" onSubmit={(event) => { event.preventDefault(); void save(); }}>
             <label>
               <span>{t("projectsName")}</span>
-              <input aria-describedby={nameInvalid ? "project-settings-name-error" : undefined} aria-invalid={nameInvalid || undefined} disabled={saving} maxLength={255} onChange={(event) => { setName(event.target.value); setSaved(false); if (event.target.value.trim()) setNameInvalid(false); }} value={name} />
-              {nameInvalid ? <FeedbackField id="project-settings-name-error">{t("projectsNameRequired")}</FeedbackField> : null}
+              <input aria-describedby={nameError ? "project-settings-name-error" : undefined} aria-invalid={Boolean(nameError) || undefined} disabled={saving} onChange={(event) => { setName(event.target.value); setSaved(false); if (event.target.value.trim()) setNameInvalid(false); }} value={name} />
+              {nameError ? <FeedbackField id="project-settings-name-error">{nameError}</FeedbackField> : null}
             </label>
             <label>
               <span>{t("systemDescription")}</span>

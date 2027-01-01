@@ -1,5 +1,6 @@
 // Project import page document model: pure mapping, labels and status helpers
 // (split from the project import page, OPT424-038).
+import type { Affected } from "./AffectedProjects";
 import { fileExtension } from "@/lib/documentNames";
 import { ocrFailureKey } from "@/lib/ocrPresentation";
 import { type CreatedKnowledgeDocument, type SourceState } from "@/components/KnowledgeSourceModals";
@@ -23,11 +24,16 @@ export const FILE_UPLOAD_SOURCE = "file_upload";
 const SERVICE_SOURCE = "service";
 const REFERENCE_SOURCE = "reference";
 
+/** The readable name of a data service type; the API code of HTTP services is never shown. */
+export function serviceTypeLabel(type: string, t: Translate) {
+  return type === "HTTP_API" ? t("graphRelationSourceHttpApi") : type;
+}
+
 export function sourceTypeLabel(document: Pick<DocumentItem, "sourceType" | "serviceSource">, t: Translate, format: Format) {
   if (document.sourceType === FILE_UPLOAD_SOURCE) return t("projectImportSourceFileUpload");
   if (document.sourceType === "project_reference") return t("projectImportReferenceOtherProject");
   if (document.sourceType?.endsWith("_service") && !document.serviceSource) return t("documentSourceService");
-  if (document.sourceType === SERVICE_SOURCE) return document.serviceSource?.serviceType ? format("projectImportSourceService", { type: document.serviceSource.serviceType }) : t("documentSourceService");
+  if (document.sourceType === SERVICE_SOURCE) return document.serviceSource?.serviceType ? format("projectImportSourceService", { type: serviceTypeLabel(document.serviceSource.serviceType, t) }) : t("documentSourceService");
   if (document.sourceType === REFERENCE_SOURCE) return t("projectImportReferenceOtherProject");
   return t("documentSourceOther"); // UIFIX541-003: never the API code
 }
@@ -49,6 +55,23 @@ export function normalizeVersion(version: string) {
 
 export function isWorkingVersion(status: string) {
   return status === "processing" || status === "submission_ready" || status === "pending_manager_review" || status === "pending_owner_review" || status === "approved";
+}
+
+/** The backend refuses a replacement file while a version in one of these states exists. */
+export function versionBlocksUpdate(status: string) {
+  return isWorkingVersion(status) || status === "quarantine" || status === "queued" || status === "awaiting_confirmation";
+}
+
+/** The label the backend gives a replacement file: the next major version. */
+export function nextVersionLabel(labels: readonly string[]) {
+  const majors = labels.map((label) => Number(/^v?(\d+)/i.exec(label)?.[1] ?? 0));
+  return `v${Math.max(0, ...majors) + 1}.0`;
+}
+
+/** What the page shows when the project could not be read. */
+export function projectReadFailure(error: ApiError): "denied" | "archived" | "error" {
+  if (error.status === 401 || error.status === 403) return "denied";
+  return error.code === "project_archived" ? "archived" : "error";
 }
 
 export function isReviewLockedVersionStatus(status: string) {
@@ -74,9 +97,14 @@ export type PendingStatusChange = {
   requiresConfirmation: boolean;
   /** CHG-452 REVDEL452-002: approval requests still waiting for a reviewer (deletion is refused). */
   pendingReviewCount?: number;
+  /** DOC-004: false until the affected projects are known; the change cannot be confirmed before. */
+  impactLoaded?: boolean;
+  affected?: Affected;
 };
 
 export type VersionSwitchTarget = {
+  /** Undefined until the affected projects are read. */
+  affected?: Affected;
   document: CreatedKnowledgeDocument;
   version: CreatedKnowledgeDocument["versions"][number];
 };
@@ -337,7 +365,7 @@ export function liveDocumentFromSummary(document: DocumentSummary, t: Translate,
       && typeof version.active_chunk_count === "number" ? pipeline.id ?? undefined : undefined,
     updatedAt: document.updated_at,
     impactedProjects: [],
-    versions: versionRows.map((item) => ({ id: item.id, label: item.version_label, status: item.status, createdAt: item.created_at, author: item.created_by_name || t("documentMetadataUnknown"), lockVersion: item.lock_version })),
+    versions: versionRows.map((item) => ({ id: item.id, label: item.version_label, status: item.status, createdAt: item.created_at, author: item.created_by_name || t("documentMetadataUnknown"), lockVersion: item.lock_version, fileName: item.original_file_name })),
     pipeline: pipeline || detail
       ? { id: pipelineId, ...pipelineTimeFields(detail ?? pipeline ?? undefined), execution: detail?.execution ?? pipeline?.execution, status: pipelineStatus, progress: pipelineStatus === "published_active" ? 100 : pipelineProgress, currentStep: pipelineCurrentStep ? pipelineStepLabel(pipelineCurrentStep, t) : publishStageCurrentStep(pipelineStatus, t), waitingRole: publishStageWaitingRole(pipelineStatus, t), waitingStation: version?.status === "awaiting_confirmation" ? stationOfStep(detail?.current_step_name ?? pipeline?.current_step_name) : null, elapsed: "", eta: pipelineEtaForStatus(pipelineStatus, t), error: pipelineError, steps: pipelineSteps(detail, t) }
       : { status: "running", progress: 0, currentStep: t("projectImportWaitingManualExtraction"), waitingRole: "", elapsed: "", eta: "", error: "" }

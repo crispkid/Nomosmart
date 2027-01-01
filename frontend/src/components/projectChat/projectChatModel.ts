@@ -6,7 +6,7 @@ import { checkScenarios, scenarioFields } from "@/lib/validationScenarios";
 import { type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 
-export type Entry = { id: number; recordId?: string; validationItemId?: string; question: string; answer?: string; citations?: ProjectChatCitation[]; loading?: boolean; error?: string; status?: "answered" | "no_answer"; retrievalStrategy?: string; context?: ChatTurnContext };
+export type Entry = { id: number; recordId?: string; validationItemId?: string; question: string; answer?: string; citations?: ProjectChatCitation[]; loading?: boolean; error?: string; status?: "answered" | "no_answer"; retrievalStrategy?: string; context?: ChatTurnContext; revisionSuggestion?: string | null };
 export type Judgment = "correct" | "revision";
 
 /**
@@ -48,25 +48,29 @@ export type ProjectConversation = {
 type Translate = (key: TranslationKey) => string;
 type Format = (key: TranslationKey, values: Record<string, string | number>) => string;
 
+/** All rows from the header on; empty ones stay, so a row keeps its number in the file. */
 function parseCsv(text: string) {
   const rows: string[][] = [];
   let row: string[] = [];
   let cell = "";
   let quoted = false;
+  let closed = false;  // the cell had quotes and they ended; only a separator may follow
   for (let index = 0; index < text.length; index += 1) {
     const character = text[index];
     if (quoted) {
       if (character === '"' && text[index + 1] === '"') { cell += '"'; index += 1; }
-      else if (character === '"') quoted = false;
+      else if (character === '"') { quoted = false; closed = true; }
       else cell += character;
-    } else if (character === '"') quoted = true;
-    else if (character === ",") { row.push(cell); cell = ""; }
+    } else if (character === ",") { row.push(cell); cell = ""; closed = false; }
     else if (character === "\n" || character === "\r") {
       if (character === "\r" && text[index + 1] === "\n") index += 1;
       row.push(cell);
-      if (row.some((value) => value.trim())) rows.push(row);
-      row = []; cell = "";
-    } else cell += character;
+      if (rows.length || row.some((value) => value.trim())) rows.push(row);
+      row = []; cell = ""; closed = false;
+    } else if (closed) {
+      if (character.trim()) throw new UiValidationError("projectChatCsvTextAfterQuote");
+    } else if (character === '"' && !cell.trim()) { quoted = true; cell = ""; }
+    else cell += character;
   }
   if (quoted) throw new UiValidationError("projectChatCsvUnclosedQuote");
   row.push(cell);
@@ -88,6 +92,10 @@ export function retrievalErrorMessage(error: unknown, t: Translate, format: Form
   if (code === "citation_scope_mismatch") return t("projectChatCitationScopeMismatch");
   if (code === "provider_response_contract_invalid") return t("chatCitationProviderMismatch");
   return operationalErrorMessage(error, t, format, "projectChatRetrievalFailed");
+}
+
+export function questionTooLong(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "input_too_long";
 }
 
 export function retrievalLabel(strategy: string | undefined, t: Translate) {
@@ -122,7 +130,8 @@ export function conversationFromHistory(item: ProjectChatConversationResponse): 
     answer: record.answer ?? undefined,
     citations: record.citations,
     status: record.answer ? "answered" as const : "no_answer" as const,
-    context: recordTurnContext(record)
+    context: recordTurnContext(record),
+    revisionSuggestion: record.revision_suggestion
   }));
   const judgmentEntries = item.records.flatMap((record, index): [number, Judgment][] => {
     if (record.evaluation === "needs_revision") return [[index, "revision"]];
@@ -155,12 +164,18 @@ export function validationItemMessage(status: string, answer: string | null | un
   return t("projectChatValidationQueued");
 }
 
-/** Parses an uploaded validation CSV into questions; throws a translated validation error for invalid files. */
-export function parseValidationQuestionsCsv(contents: string, scopeIds: string[], format: Format): CsvValidationQuestion[] {
+/**
+ * Parses an uploaded validation CSV into questions; throws a translated validation error for invalid files.
+ * Without scopeIds the page asks its own document only, and the selected_document_ids column is ignored (D624-05).
+ */
+export function parseValidationQuestionsCsv(contents: string, scopeIds: string[] | null, format: Format): CsvValidationQuestion[] {
   const rows = parseCsv(contents);
   const headers = rows[0]?.map((value, index) => (index ? value : value.replace(/^\uFEFF/, "")).trim()) ?? [];
   const questionIndex = headers.indexOf("question");
   if (questionIndex < 0) throw new UiValidationError("projectChatCsvMissingQuestion");
+  // A comma outside quotes moves the rest of the question into the next columns; such a row is refused, not guessed.
+  const tooLong = rows.slice(1).flatMap((row, index) => row.slice(headers.length).some((value) => value.trim()) ? [index + 1] : []);
+  if (tooLong.length) throw new Error(format("projectChatCsvTooManyFields", { rows: tooLong.slice(0, 20).join(", ") }));
   const expectedAnswerIndex = headers.indexOf("expected_answer");
   const expectedKeywordsIndex = headers.indexOf("expected_keywords");
   const selectedDocumentsIndex = headers.indexOf("selected_document_ids");
@@ -177,7 +192,7 @@ export function parseValidationQuestionsCsv(contents: string, scopeIds: string[]
       question: questionText,
       expected_answer: valueAt(row, expectedAnswerIndex) || null,
       expected_keywords: splitList(valueAt(row, expectedKeywordsIndex)),
-      selected_document_ids: splitList(valueAt(row, selectedDocumentsIndex)),
+      selected_document_ids: scopeIds ? splitList(valueAt(row, selectedDocumentsIndex)) : [],
       category: valueAt(row, categoryIndex) || null,
       priority: valueAt(row, priorityIndex) || null,
       ...scenarioFields(headers, row, index + 1, format)
@@ -185,9 +200,9 @@ export function parseValidationQuestionsCsv(contents: string, scopeIds: string[]
   }).filter((item): item is CsvValidationQuestion => item !== null);
   checkScenarios(questions, format, rowNumbers);
   // CHG-624 LVLUI624-002: a project chat asks the whole project, so no row may name documents.
-  const scopedRows = scopeIds.length ? [] : rowNumbers.filter((_, index) => questions[index].selected_document_ids?.length);
+  const scopedRows = scopeIds?.length ? [] : rowNumbers.filter((_, index) => questions[index].selected_document_ids?.length);
   if (scopedRows.length) throw new Error(format("projectChatCsvScopeNotSupported", { rows: scopedRows.join(", ") }));
-  const invalidIds = questions.flatMap((question) => question.selected_document_ids ?? []).filter((id) => !scopeIds.includes(id));
+  const invalidIds = questions.flatMap((question) => question.selected_document_ids ?? []).filter((id) => !scopeIds?.includes(id));
   if (invalidIds.length) throw new Error(format("projectChatCsvInvalidScope", { ids: [...new Set(invalidIds)].join(", ") }));
   if (!questions.length) throw new UiValidationError("projectChatCsvNoQuestions");
   return questions;

@@ -184,6 +184,7 @@ def create_uploaded_document(
     force_ocr = identity.canonical_extension == ".pdf"
     source_text = source_text_snapshot(file, identity.canonical_extension)
     ocr_model = resolve_ocr_model(session, project, requested_ocr_model_id) if identity.canonical_extension == ".pdf" else None
+    document_code = _next_document_code(session, project.id)  # before the snapshot, which locks the file-processing policy
     ocr_snapshot = ocr_execution_snapshot(ocr_model, force_ocr=force_ocr, canonical_extension=identity.canonical_extension, settings=settings, session=session)
     now = datetime.now(UTC)
     document_id = uuid4()
@@ -191,7 +192,7 @@ def create_uploaded_document(
     document = Document(
         id=document_id,
         project_id=project.id,
-        document_code=_next_document_code(session, project.id),
+        document_code=document_code,
         title=title,
         title_key=key,
         source_type="file_upload",

@@ -38,9 +38,13 @@ package.
      The next `helm upgrade` starts Worker and Beat again, and also Frontend and Backend when
      they have no autoscaler. **With `autoscaling.frontend.enabled` or
      `autoscaling.backend.enabled`, that component stays at zero**: the autoscaler pauses at
-     zero, the chart leaves the number of Pods to it, and `helm upgrade --wait` still reports
-     success. After the last `helm upgrade` of the version, scale it to its `replicaCount`
+     zero, and the chart leaves the number of Pods to it. Scale it to its `replicaCount`
      yourself; the autoscaler then takes over again.
+
+     - Frontend has an autoscaler: `helm upgrade --wait` reports success with that component
+       still at zero. Scale after the last `helm upgrade` of the version.
+     - Only Backend has an autoscaler: the new Frontend waits for a Backend, and
+       `helm upgrade --wait` would time out. Scale Backend while the command is running.
 
      ```sh
      kubectl --context <context> -n <namespace> scale deployment --replicas=<replicaCount> -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component=<frontend or backend>'
@@ -95,12 +99,15 @@ a newer format. Recover with retained snapshots and compatible versions.
 Restoring only the database copy leaves the search index, object storage and graph with
 what was written after the upgrade. The older version does not use that content, because
 the restored database does not refer to it. Documents published after the upgrade are
-missing after the rollback; publish them again.
+missing after the rollback; publish them again. Documents that were switched to another version,
+deactivated or deleted after the upgrade cannot be found in search until the OpenSearch snapshot
+is restored too.
 
 ## Migration targets
 
 | Version | Migration target | Checksum (Flyway) | New migrations |
 | --- | --- | --- | --- |
+| 0.6.7 | 095 | `651259154` | V095 |
 | 0.6.6 | 094 | `62678933` | V094 |
 | 0.6.5 | 093 | `-1164497295` | V077–V093 |
 | 0.6.4 | 076 | `1639485671` | V076 |
@@ -125,6 +132,62 @@ A dash means the version's migration contract lists separate checksums for the b
 and the migration path; use the contract shipped in that version's package.
 
 ## Version notes
+
+### Upgrading to 0.6.7 (from 0.6.6)
+
+- **Integration API: check applications that read citation titles.** The `title` of a `url_citation` is now the name of
+  the cited document. An application that needs the beginning of the cited text reads `title` in `nomosmart:citation`.
+  Use `nomosmart:referenced_documents` to list each document once. A retry with an `Idempotency-Key` used before the
+  upgrade returns the stored response with the earlier titles.
+- **Monitoring: use `/api/v1/ready` to notice a stopped Neo4j.** `/api/v1/ready/serving` no longer includes `neo4j`,
+  so that Kubernetes keeps the Backend Pods in service without it.
+- **One migration, V095.** Set `MIGRATION_REQUIRED_VERSION` to `095` and `MIGRATION_REQUIRED_CHECKSUM` to `651259154`
+  (the Compose template and Helm values in the package already carry them). V095 adds one index to
+  `active_version_manifests`. It is built without blocking writes, and no data is changed. If the
+  migration is stopped halfway, run it again; it replaces the unfinished index. If it reports a failed migration to
+  version 095, delete that entry in the application database first, then run the migration again:
+  `DELETE FROM public.flyway_schema_history WHERE version = '095' AND NOT success`.
+- **Before upgrading, take a PostgreSQL backup and an OpenSearch snapshot** with Frontend, Backend, Worker and Beat
+  stopped, so that both hold the same moment. The snapshot steps are the same as in the
+  [0.6.5 notes](#upgrading-to-065-from-064): the bundled OpenSearch of 0.6.6 also needs the override described there.
+  Name the snapshot `pre-0.6.7`.
+- **Helm deployments created by the protocol installer** upgrade in two steps so that V095 runs; see step 4 of
+  [General steps](#general-steps).
+- **Compose edge.** `up -d` recreates `edge`, which starts once Backend and Frontend are healthy, so the site is
+  unreachable for about as long as those two take to start (around half a minute). A custom `EDGE_IMAGE` must be based
+  on the official nginx image, version 1.27.3 or later. If you changed `BACKEND_EDGE_UPSTREAM` or
+  `FRONTEND_EDGE_UPSTREAM`, use a Compose service name or a full DNS name; see
+  [the deployment guide](deploy/README.md). If you use your own `nginx.conf.template` or `17-public-origin-config.sh`,
+  take the 0.6.7 files and apply your changes again.
+- **Helm with the CloudNativePG connection pooler.** The packages of 0.6.5 and 0.6.6 lack the template that creates the
+  pooler, so with `postgresql.pooler.enabled=true` the application had no pooler to connect to. The 0.6.7 package
+  contains it. If you turned the setting off or added the pooler yourself, review your values before upgrading.
+- **Settings.** There are no new or removed settings, and no search index is rebuilt. Four indexes are added to Neo4j
+  during deployment.
+- **Behavior after the upgrade.**
+  - The no-answer rate in reports can change, also for past periods, because unanswered questions in English now count
+    and answers marked as needing revision no longer do in the overview.
+  - The share of answers with citations can be lower, also for past periods, because only answers that really contain a
+    citation count. Report dates follow the time zone of the browser, so the figures of a day can differ from before.
+  - When the documents do not answer a question, the reply now normally starts with "無法確認" for a question in Chinese,
+    or with "This cannot be confirmed" for any other language, in the Integration API as well
+    (`nomosmart:answer_status` is unchanged). The no-answer rate, "Questions that need knowledge" and batch validation
+    recognize unanswered questions by this opening. The model writes these replies, so a few may be worded differently
+    and are then not counted. Replies stored before the upgrade keep their text, so
+    earlier questions whose reply was worded differently are not listed until they are asked again.
+  - Batches validated before the upgrade appear in the batch validation history. Running one again calls the models and
+    can incur charges. A batch that named several documents asks the whole project when it is run again.
+  - Existing data, sessions and API keys stay usable.
+- **Rollback.** 0.6.6 does not start on a database that has V095. Going back means restoring the PostgreSQL backup taken
+  before the upgrade, together with the 0.6.6 images and configuration, including the 0.6.6 edge files for Compose. With
+  the application stopped, drop the application database and restore the backup into a new one; do not restore over the
+  existing database. If documents were published, switched to another version, deactivated or deleted after the upgrade,
+  also restore the OpenSearch snapshot, so that search matches the restored database. Use the 0.6.6 configuration and
+  the snapshot `pre-0.6.7`: its indexes all still exist (`GET _snapshot/pre-upgrade/pre-0.6.7` lists them), so delete
+  each one, then restore them as described in the 0.6.5 notes. The graph store does not need to be restored. Documents
+  published after the upgrade must be published again after the rollback (see [Rollback](#general-steps)).
+- Verify the package with `--purpose signed-release`, update the image tags to 0.6.7 and restart Frontend, Backend,
+  Worker and Beat.
 
 ### Upgrading to 0.6.6 (from 0.6.5)
 

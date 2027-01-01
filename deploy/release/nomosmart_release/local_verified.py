@@ -13,6 +13,15 @@ from .validation import collect_evidence
 from .public_sources import PublicSourceInventory, SourceBoundaryError
 
 
+# Every committed file here belongs to an installation, so the reviewed list must name it.
+RUNTIME_DIRECTORIES = ('deploy/docker/', 'deploy/helm/', 'deploy/installer/', 'sql/migrations/')
+
+
+def unlisted_runtime_files(tracked, approved) -> list[str]:
+    """Committed installation files that the reviewed package list leaves out."""
+    return sorted(name for name in set(tracked) - set(approved) if name.startswith(RUNTIME_DIRECTORIES))
+
+
 def copy_protocol_runtime(repo: Path, destination: Path) -> PublicSourceInventory:
     """The reviewed file list is versioned; directory discovery grants nothing."""
     from .cli import ReleaseBuildError, _git
@@ -25,6 +34,8 @@ def copy_protocol_runtime(repo: Path, destination: Path) -> PublicSourceInventor
     tracked = set(_git(repo, 'ls-files', '-z').split('\0'))
     if any(not isinstance(name, str) or name not in tracked for name in approved['files']):
         raise ReleaseBuildError('protocol runtime file is not part of the committed source')
+    if missing := unlisted_runtime_files(tracked, approved['files']):
+        raise ReleaseBuildError('protocol runtime file list leaves out: ' + ', '.join(missing))
     try:
         inventory = PublicSourceInventory.freeze(repo, approved['files'])
         inventory.copy_to(destination)

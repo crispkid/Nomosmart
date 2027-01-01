@@ -42,7 +42,7 @@ export function ProjectChatEntryPair({ access, authorName, entry, judgments, per
           {!entry.loading && !entry.error ? <ChatTurnContextNote context={entry.context} /> : null}
           <div className="answer-judgment">
             <button disabled={!entry.recordId || !access.canEvaluate} className={judgments[entry.id] === "correct" ? "selected correct" : ""} onClick={() => void persistFeedback(entry, "correct")} type="button"><CheckCircle2 size={16} /> {t("answerCorrect")}</button>
-            <button disabled={!entry.recordId || !access.canEvaluate} className={judgments[entry.id] === "revision" ? "selected needs-revision" : ""} onClick={() => { if (!access.canEvaluate) return; setRevisionEntryId(entry.id); setRevisionText(""); }} type="button"><Wrench size={16} /> {t("answerNeedsRevision")}</button>
+            <button disabled={!entry.recordId || !access.canEvaluate} className={judgments[entry.id] === "revision" ? "selected needs-revision" : ""} onClick={() => { if (!access.canEvaluate) return; setRevisionEntryId(entry.id); setRevisionText(entry.revisionSuggestion ?? ""); }} type="button"><Wrench size={16} /> {t("answerNeedsRevision")}</button>
           </div>
         </div>
       </article>

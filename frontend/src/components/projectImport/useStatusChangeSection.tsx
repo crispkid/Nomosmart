@@ -5,10 +5,11 @@ import { Modal } from "@/components/Modal";
 import { AlertTriangle, ArrowRight, X } from "lucide-react";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { useFeedback } from "@/components/FeedbackProvider";
-import { getDocumentLifecycleImpact, updateDocumentLifecycle } from "@/lib/api";
+import { getDocumentLifecycleImpact, getImpactedProjects, updateDocumentLifecycle } from "@/lib/api";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { UiValidationError } from "@/lib/transportError";
 import type { useDocumentList } from "@/lib/useDocumentList";
+import { AffectedProjects } from "./AffectedProjects";
 import { documentStatusLabel, liveDocumentFromSummary, type DocumentItem, type PendingStatusChange } from "./importDocumentModel";
 import type { ImportPageDeps } from "./pageDeps";
 
@@ -54,12 +55,13 @@ export function createStatusChangeActions(state: StatusChangeState, deps: Status
     if (requestedStatus === currentStatus) return;
     setStatusError("");
     if (requestedStatus === "inactive" || requestedStatus === "deleted") {
-      const baseChange: PendingStatusChange = { documentId: document.id, documentTitle: document.title, from: currentStatus, to: requestedStatus, projects: document.impactedProjects, isLive: Boolean("isLive" in document && document.isLive), lockVersion: "lockVersion" in document ? document.lockVersion : undefined, requiresConfirmation: true };
+      const baseChange: PendingStatusChange = { documentId: document.id, documentTitle: document.title, from: currentStatus, to: requestedStatus, projects: document.impactedProjects, isLive: Boolean("isLive" in document && document.isLive), lockVersion: "lockVersion" in document ? document.lockVersion : undefined, requiresConfirmation: true, impactLoaded: !("isLive" in document && document.isLive) };
       setPendingStatusChange(baseChange);
       if ("isLive" in document && document.isLive) {
         try {
           const impact = await getDocumentLifecycleImpact(apiFetch, params.id, document.id, requestedStatus);
-          setPendingStatusChange((current) => current?.documentId === document.id && current.to === requestedStatus ? { ...current, projects: impactSummaryProjects(impact.impacted_reference_count, impact.impacted_active_version_count), requiresConfirmation: impact.requires_confirmation, pendingReviewCount: impact.pending_review_count ?? 0 } : current);
+          const affected = impact.impacted_reference_count > 0 ? await getImpactedProjects(apiFetch, document.id, impact.impacted_reference_count) : undefined;
+          setPendingStatusChange((current) => current?.documentId === document.id && current.to === requestedStatus ? { ...current, projects: impactSummaryProjects(impact.impacted_reference_count, impact.impacted_active_version_count), requiresConfirmation: impact.requires_confirmation, pendingReviewCount: impact.pending_review_count ?? 0, affected, impactLoaded: true } : current);
         } catch (error) {
           setStatusError(operationalErrorMessage(error, t, format, "projectImportImpactLoadFailed"));
         }
@@ -99,7 +101,7 @@ export function createStatusChangeActions(state: StatusChangeState, deps: Status
   }
 
   async function confirmStatusChange() {
-    if (!canEditLifecycle || !pendingStatusChange || statusSubmitting || deletionBlockedByReview(pendingStatusChange)) return;
+    if (!canEditLifecycle || !pendingStatusChange?.impactLoaded || statusSubmitting || deletionBlockedByReview(pendingStatusChange)) return;
     const change = pendingStatusChange;
     setStatusSubmitting(true);
     setStatusError("");
@@ -168,9 +170,10 @@ export function createStatusChangeView(state: StatusChangeState, actions: Status
               <span><small>{t("projectImportPendingStatus")}</small><strong>{documentStatusLabel(pendingStatusChange.to, t)}</strong></span>
             </div>
             <div className="impacted-projects">
-              {pendingStatusChange.projects.length ? pendingStatusChange.projects.map((project) => <span key={project}>{project}</span>) : <span>{t("projectImportNoReferenceProjects")}</span>}
+              {!pendingStatusChange.impactLoaded ? (statusError ? null : <span role="status">{t("projectImportImpactLoading")}</span>) : pendingStatusChange.projects.length ? pendingStatusChange.projects.map((project) => <span key={project}>{project}</span>) : <span>{t("projectImportNoReferenceProjects")}</span>}
             </div>
-            <div className="modal-actions"><button className="action-button secondary" disabled={statusSubmitting} onClick={() => setPendingStatusChange(null)} type="button">{t("cancel")}</button><button className="action-button danger" disabled={statusSubmitting || deletionBlockedByReview(pendingStatusChange)} onClick={confirmStatusChange} type="button">{statusSubmitting ? t("projectImportSubmitting") : t("projectImportConfirmContinue")}</button></div>
+            <AffectedProjects affected={pendingStatusChange.affected} />
+            <div className="modal-actions"><button className="action-button secondary" disabled={statusSubmitting} onClick={() => setPendingStatusChange(null)} type="button">{t("cancel")}</button><button className="action-button danger" disabled={statusSubmitting || !pendingStatusChange.impactLoaded || deletionBlockedByReview(pendingStatusChange)} onClick={confirmStatusChange} type="button">{statusSubmitting ? t("projectImportSubmitting") : t("projectImportConfirmContinue")}</button></div>
           </Modal>
       ) : null}
       </>

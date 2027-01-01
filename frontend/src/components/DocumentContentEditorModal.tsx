@@ -7,27 +7,19 @@ import { FeedbackConfirm } from "./FeedbackConfirm";
 import { useFeedback } from "./FeedbackProvider";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Extension } from "@tiptap/core";
-import { EditorContent, useEditor } from "@tiptap/react";
-import StarterKit from "@tiptap/starter-kit";
-import { Table, TableCell, TableHeader, TableRow } from "@tiptap/extension-table";
-import { Markdown } from "@tiptap/markdown";
+import { EditorContent } from "@tiptap/react";
 import { Bold, Columns2, Download, Italic, List, ListOrdered, Loader2, Save, Table2, X } from "lucide-react";
 import { useAuth } from "./AuthProvider";
 import { SafeMarkdown } from "./SafeMarkdown";
 import { getKnowledgeArtifactBlob, type ApiError } from "@/lib/api";
 import { saveBlobAs } from "@/lib/download";
 import { cancelFailedContent, getContentEditor, saveContent, type ContentEditorSource, type ContentUpdateResult } from "@/lib/documentContentApi";
-import { preserveSource, sourceDocument, utf16Offset, type SourceDocument } from "@/lib/contentEditorSource";
+import { utf16Offset } from "@/lib/contentEditorSource";
 import { useI18n } from "@/lib/i18nClient";
 import { useReadResource } from "@/lib/useReadResource";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { useContentDraft } from "./useContentDraft";
 import { useOperationGuard } from "./useOperationGuard";
-
-const SourceIdentity = Extension.create({ name: "contentSourceIdentity", addGlobalAttributes() {
-  return [{ types: ["paragraph", "heading", "bulletList", "orderedList", "blockquote", "codeBlock", "table", "horizontalRule"],
-    attributes: { contentSourceId: { default: null, rendered: false } } }];
-} });
 
 export function DocumentContentEditorModal({ projectId, documentId, versionId, chunkId, onClose, onSaved }: {
   projectId: string; documentId: string; versionId: string; chunkId?: string;
@@ -36,8 +28,6 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
   const { apiFetch, currentUser } = useAuth();
   const { notify } = useFeedback();
   const { t, format } = useI18n();
-  const [draft, setDraft] = useState("");
-  const [mode, setMode] = useState<"rich" | "text">("text");
   const [compare, setCompare] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // OPT424-035: the editable source is a read resource; it reloads when the edited chunk/version
@@ -52,52 +42,22 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
   const acceptedResult = useRef<ContentUpdateResult | null>(null);
   const [acceptedDraft, setAcceptedDraft] = useState<string | null>(null);
   const [receipt, setReceipt] = useState<ContentUpdateResult | null>(null);
-  const [warning, setWarning] = useState(false);
-  const [conversionError, setConversionError] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmDiscard, setConfirmDiscard] = useState(false);
   const [confirmCancelUpdate, setConfirmCancelUpdate] = useState(false);
   const cancelKey = useRef<string | null>(null);
-  const documentRef = useRef<SourceDocument | null>(null);
   const rawRef = useRef<HTMLTextAreaElement>(null);
   const dialogRef = useRef<HTMLElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
   const lastRequest = useRef<{ key: string; markdown: string } | null>(null);
-  const readyRef = useRef(false);
-  const editor = useEditor({ immediatelyRender: false, extensions: [
-    StarterKit.configure({ link: { openOnClick: false, autolink: false } }),
-    Table.configure({ resizable: false }), TableCell.extend({ content: "paragraph" }), TableHeader.extend({ content: "paragraph" }),
-    TableRow, SourceIdentity, Markdown,
-  ], editable: false, editorProps: { attributes: { class: "content-edit-rich", "aria-label": t("contentEditFullText") } },
-    onUpdate: ({ editor: current }) => {
-      if (!readyRef.current || !documentRef.current || !current.markdown) return;
-      try { setDraft(preserveSource(documentRef.current, current.getJSON(), current.markdown)); setConversionError(false); }
-      catch { setConversionError(true); }
-    }
-  });
+  const { draft, setDraft, mode, switchMode, warning, conversionError, editor, documentRef } = useContentDraft({
+    initial: source ? source.failed_update?.pending_markdown ?? source.markdown : null,
+    editable: Boolean(source && source.edit_mode !== "readonly" && !busy && !blocked), label: t("contentEditFullText") });
   const dirty = acceptedDraft !== draft && (Boolean(source && draft !== (source.failed_update?.pending_markdown ?? source.markdown)) || conversionError);
   const requestClose = useCallback(() => {
     if (busy) return;
     if (dirty) setConfirmDiscard(true); else onClose();
-  }, [busy, dirty, onClose]);
-
-  useEffect(() => {
-    if (!source || !editor?.markdown || readyRef.current) return;
-    const initialize = () => {
-      const parsed = sourceDocument(source.failed_update?.pending_markdown ?? source.markdown, editor.markdown!);
-      documentRef.current = parsed;
-      if (parsed) { editor.commands.setContent(parsed.json, { emitUpdate: false }); setMode("rich"); }
-      else { setMode("text"); setWarning(true); }
-      editor.setEditable(source.edit_mode !== "readonly");
-      readyRef.current = true;
-    };
-    // Initialization is driven by the asynchronously loaded source/editor,
-    // rather than a synchronous cascading render from the effect body.
-    const task = requestAnimationFrame(initialize);
-    return () => cancelAnimationFrame(task);
-  }, [source, editor]);
-
-  useEffect(() => { editor?.setEditable(Boolean(source && source.edit_mode !== "readonly" && !busy && !blocked)); }, [source, editor, busy, blocked]);
+  }, [busy, dirty, onClose, setConfirmDiscard]);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -118,7 +78,7 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
         if (node.attrs.contentSourceId === entry[0]) editor.commands.setTextSelection({ from: offset + 1, to: offset + node.nodeSize - 1 });
       });
     }
-  }, [source, mode, editor]);
+  }, [source, mode, editor, documentRef]);
 
   // OPT424-035: the read-only original is a read resource while the comparison is open; an object
   // URL lives exactly as long as the committed data that holds it.
@@ -138,17 +98,6 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
     return () => { if (url) URL.revokeObjectURL(url); };
   }, [originalRead.data]);
 
-  function switchMode(next: "rich" | "text") {
-    if (!editor?.markdown || busy || blocked || conversionError) return;
-    if (next === "rich") {
-      const parsed = sourceDocument(draft, editor.markdown);
-      if (!parsed) { setWarning(true); return; }
-      documentRef.current = parsed;
-      editor.commands.setContent(parsed.json, { emitUpdate: false });
-      setWarning(false);
-    }
-    setMode(next);
-  }
   async function save() {
     if (!source || conversionError || source.edit_mode === "readonly") return;
     const token = guard.begin(); if (token === null) return;
@@ -217,8 +166,8 @@ export function DocumentContentEditorModal({ projectId, documentId, versionId, c
       {warning || conversionError ? <FeedbackMessage tone="warning">{t(conversionError ? "contentEditConversionFailed" : "contentEditTextModeHelp")}</FeedbackMessage> : null}
       {source?.selection_reason ? <FeedbackMessage tone="warning">{t("contentEditSelectionUnavailable")}</FeedbackMessage> : null}
       <div className="content-edit-toolbar" role="group" aria-label={t("contentEditTools")}>
-        <button type="button" className="action-button secondary" aria-pressed={mode === "rich"} onClick={() => switchMode("rich")} disabled={!source || busy || source.edit_mode === "readonly"}>{t("contentEditRichMode")}</button>
-        <button type="button" className="action-button secondary" aria-pressed={mode === "text"} onClick={() => switchMode("text")} disabled={!source || busy}>{t("contentEditTextMode")}</button>
+        <button type="button" className="action-button secondary" aria-pressed={mode === "rich"} onClick={() => switchMode("rich")} disabled={!source || busy || blocked || source.edit_mode === "readonly"}>{t("contentEditRichMode")}</button>
+        <button type="button" className="action-button secondary" aria-pressed={mode === "text"} onClick={() => switchMode("text")} disabled={!source || busy || blocked}>{t("contentEditTextMode")}</button>
         {mode === "rich" ? <>
           <DropdownSelect aria-label={t("contentEditParagraphStyle")} disabled={!editor || busy || blocked || source?.edit_mode === "readonly"} onChange={event => {
             if (event.target.value === "p") editor?.chain().focus().setParagraph().run();

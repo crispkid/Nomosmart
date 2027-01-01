@@ -10,6 +10,7 @@ import {
 } from "@/lib/api";
 import type { TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { PROMPT_LIMIT, promptLength } from "@/lib/promptLength";
 import { useReadResource } from "@/lib/useReadResource";
 
 const SOURCE_LABEL: Record<string, TranslationKey> = {
@@ -36,6 +37,7 @@ export function PromptWorkbench({ apiFetch, modelType, draftScope, draft, modelI
   const [answer, setAnswer] = useState("");
   const [expected, setExpected] = useState("");
   const inProject = draftScope === "project";
+  const tooLong = promptLength(draft) > PROMPT_LIMIT;
   // A Chat trial of a global or model draft searches one project the user can see.
   const needsProject = canTrial && modelType === "Chat" && !inProject;
   const readProjects = useCallback((signal: AbortSignal) => listProjectsPage(apiFetch, { limit: 100, sort: "name_asc", signal }), [apiFetch]);
@@ -68,7 +70,7 @@ export function PromptWorkbench({ apiFetch, modelType, draftScope, draft, modelI
   return <div className="prompt-workbench">
     {error ? <FeedbackMessage tone="error">{error}</FeedbackMessage> : null}
     <div className="prompt-workbench-actions">
-      <button className="action-button secondary" disabled={busy !== null} onClick={() => void runPreview()} type="button">{busy === "preview" ? <LoaderCircle className="spin" size={16} /> : <Eye size={16} />}{t("promptPreview")}</button>
+      <button className="action-button secondary" disabled={busy !== null || tooLong} onClick={() => void runPreview()} type="button">{busy === "preview" ? <LoaderCircle className="spin" size={16} /> : <Eye size={16} />}{t("promptPreview")}</button>
     </div>
     {preview ? <section className="prompt-preview" aria-label={t("promptPreview")}>
       <p className="field-note">{format("promptPreviewSummary", { model: preview.model_name ?? t("promptPreviewNoModel"), count: preview.content_length })}</p>
@@ -92,7 +94,7 @@ export function PromptWorkbench({ apiFetch, modelType, draftScope, draft, modelI
         <label className="field-stack"><span>{t("promptTrialAnswer")}</span><textarea maxLength={8000} rows={3} value={answer} onChange={(event) => setAnswer(event.target.value)} /></label>
         <label className="field-stack"><span>{t("promptTrialExpected")}</span><textarea maxLength={8000} rows={2} value={expected} onChange={(event) => setExpected(event.target.value)} /></label>
       </> : null}
-      <div className="prompt-workbench-actions"><button className="action-button" disabled={busy !== null || !trialReady} onClick={() => void runTrial()} type="button">{busy === "trial" ? <LoaderCircle className="spin" size={16} /> : <FlaskConical size={16} />}{t("promptTrialRun")}</button></div>
+      <div className="prompt-workbench-actions"><button className="action-button" disabled={busy !== null || tooLong || !trialReady} onClick={() => void runTrial()} type="button">{busy === "trial" ? <LoaderCircle className="spin" size={16} /> : <FlaskConical size={16} />}{t("promptTrialRun")}</button></div>
       {trial ? <div className="prompt-trial-result" role="status">
         <small>{format("promptTrialModel", { model: trial.model_name })}</small>
         {trial.answer !== null ? <p>{trial.answer}</p> : null}

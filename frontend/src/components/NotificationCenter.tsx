@@ -39,7 +39,8 @@ function ScopedNotificationCenter() {
   const [items, setItems] = useState<NotificationResponse[]>([]), [cursor, setCursor] = useState<string | null>(null);
   const [loading, setLoading] = useState(false), [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const generation = useRef(0), panel = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
+  const [failedMore, setFailedMore] = useState(false);  // the error belongs to "load more"; the loaded rows stay
+  const firstNew = useRef<string | null>(null), generation = useRef(0), panel = useRef<HTMLDivElement>(null), trigger = useRef<HTMLButtonElement>(null);
   // OPT424-035: the unread count is a read resource; refreshes keep the last count, a failure shows it as unknown.
   const readCount = useCallback((signal: AbortSignal) => getNotificationUnreadCount(apiFetch, signal), [apiFetch]);
   const countRead = useReadResource(readCount, "notifications", true, { keepData: true });
@@ -54,7 +55,7 @@ function ScopedNotificationCenter() {
 
   async function load(selected: "pending" | "all", append = false, defaultTab = false) {
     const request = ++generation.current;
-    setLoading(true); setError(null);
+    setLoading(true); setError(null); setFailedMore(false);
     if (!append) { setItems([]); setCursor(null); }
     try {
       let page = await listNotificationPage(apiFetch, { ...(selected === "pending" ? { resolved: false } : {}), ...(append && cursor ? { cursor } : {}) });
@@ -64,12 +65,20 @@ function ScopedNotificationCenter() {
         if (request !== generation.current) return;
       }
       setTab(selected);
+      if (append) firstNew.current = page.items.find(item => !items.some(old => old.id === item.id))?.id ?? null;
       setItems(previous => append ? [...previous, ...page.items.filter(item => !previous.some(old => old.id === item.id))] : page.items);
       setCursor(page.has_more ? page.next_cursor : null);
       await refreshCount();
-    } catch (caught) { if (request === generation.current) setError(caught); }
+    } catch (caught) { if (request === generation.current) { setError(caught); setFailedMore(append); } }
     finally { if (request === generation.current) setLoading(false); }
   }
+
+  // After "load more" the keyboard continues at the first added notification.
+  useEffect(() => {
+    if (loading || !firstNew.current) return;
+    const id = firstNew.current; firstNew.current = null;
+    panel.current?.querySelector<HTMLElement>(`[data-notification-id="${id}"] a`)?.focus();
+  }, [items, loading]);
 
   async function command(item: NotificationResponse | null, resolve = false) {
     if (busy) return;
@@ -112,7 +121,7 @@ function ScopedNotificationCenter() {
           event.preventDefault(); chooseTab(tabs[next]); tabRefs.current[next]?.focus();
         }} onClick={() => chooseTab(value)}>{t(value === "pending" ? "notificationPending" : value === "all" ? "notificationAll" : "notificationRecent")}</button>)}
       </div>
-      {error ? <FeedbackMessage actions={<button type="button" className="text-link" disabled={busy || loading || tab === "recent"} onClick={() => { if (tab !== "recent") void load(tab); }}>{t("retry")}</button>}>{operationalErrorMessage(error, t, format)}</FeedbackMessage> : null}
+      {error ? <FeedbackMessage actions={<button type="button" className="text-link" disabled={busy || loading || tab === "recent"} onClick={() => { if (tab !== "recent") void load(tab, failedMore); }}>{t("retry")}</button>}>{operationalErrorMessage(error, t, format)}</FeedbackMessage> : null}
       <div id={`${panelId}-items`} role="tabpanel" tabIndex={0} aria-labelledby={`${panelId}-tab-${tab}`} className="feedback-notification-list" aria-busy={loading}>
         {loading ? <p className="notification-state" role="status"><Loader2 size={16} className="spin" />{t("notificationLoading")}</p> : null}
         {tab === "recent" ? recent.map(item => <article className="feedback-notification-row" key={JSON.stringify([item.scope, item.id])}><FeedbackMessage announce={false} tone={item.tone} title={format(item.title, item.params ?? {})}>{item.reason ? format(item.reason, item.params ?? {}) : null}</FeedbackMessage><time>{formatDateTime(new Date(item.createdAt).toISOString(), locale)}</time></article>) : items.map(item => {

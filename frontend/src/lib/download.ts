@@ -21,3 +21,9 @@ export function saveBlobAs(blob: Blob, filename: string): void {
 export function saveCsvFile(content: string, filename: string): void {
   saveBlobAs(new Blob([content], { type: "text/csv;charset=utf-8" }), filename);
 }
+
+/** `part-part-YYYY-MM-DD.csv` with the user's own date; characters that file systems refuse become `_`. */
+export function datedCsvName(parts: string[], now = new Date()): string {
+  const day = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((value) => String(value).padStart(2, "0")).join("-");
+  return `${[...parts, day].join("-").replace(/[\\/:*?"<>|\p{Cc}]/gu, "_")}.csv`;
+}

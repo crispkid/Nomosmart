@@ -12,7 +12,7 @@ from app.core.errors import AppError, error_code
 from app.db.models import Chunk, Document, DocumentVersion, EmbeddingBuild, OutboxEvent, Project
 from app.domain.embeddings import embed_chunks, load_staging_embeddings
 from app.domain.extraction_pipeline import LiveOpenSearchStagingIndexAdapter, _graph_preview_artifact
-from app.domain.graph_reconciliation import clear_zero_candidate_chunks
+from app.domain.graph_reconciliation import Neo4jProjectionStore, clear_zero_candidate_chunks
 from app.domain.embedding_attempts import require_no_pending_embedding_attempt, attempt_stop_code, attempt_block_reason
 
 
@@ -158,6 +158,12 @@ def execute_chunk_artifact_reconciliation(session: Session, version_id: UUID, se
     version = session.get(DocumentVersion, version_id)
     if version is None:
         return
+    if not _active_chunks(session, version_id):
+        try:
+            # GRAPHLOCK640-001: clearing the graph below needs Neo4j; wait for it before locking the project.
+            Neo4jProjectionStore(settings).wait_until_available()
+        except AppError:
+            pass  # still down: the locked attempt below fails quickly and records it
     project, document, version = lock_chunk_write_scope(session, version, allow_pending_attempt=True)
     if version is None:
         return

@@ -12,6 +12,91 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+## [0.6.7]
+
+Database migration target: **095** (new migration V095, which only adds an index). Three answers change for programs
+that call NomoSmart: the titles of Integration API citations, how a reply without an answer starts, and what
+`/api/v1/ready/serving` checks. Read the 0.6.7 notes in [UPGRADING.md](UPGRADING.md) before upgrading.
+
+### Added
+
+- Batch validation history: project chat and document chat list your own earlier batches with their totals. Each one can
+  be opened, downloaded and run again with the same questions after a confirmation; the earlier results are kept. Two
+  batches can be compared, with the questions that got better or worse listed separately.
+- Reports: "Questions that need knowledge" lists questions without an answer or whose answer was marked as needing
+  revision, with how often they were asked. Project owners see their projects, and people who may read system-wide
+  reports see all of them. "Ask again" opens the project's chat with the question filled in.
+- Project chat and document chat: search earlier conversations by title or question.
+- Knowledge extraction: search the chunks of a document by number, title, text or tag.
+- API: the report topic `unanswered_questions` with `askable_project_ids`; the optional `q` of
+  `GET /api/v1/projects/{project_id}/chat/conversations`; `status_counts` and `rerun_of_run_id` (optional when
+  creating one) on validation runs and `no_answer` on their items; `reviewer_name` on review records; and `GET /api/v1/projects/{project_id}/documents/pipelines`, which reads the progress of up to 200 pipelines at
+  once.
+
+### Changed
+
+- **Integration API:** the `title` of a `url_citation` is now the name of the cited document. Before, it was the first
+  24 characters of the cited text, which is still the `title` in `nomosmart:citation`. Several citations of one document
+  have the same title.
+- **Readiness:** `/api/v1/ready/serving` no longer includes `neo4j`. When Neo4j stops, sign-in, questions and imports
+  keep working, and Kubernetes keeps the Backend Pods in service. Graph views and publishing answer 503 within 15
+  seconds until Neo4j is back, also when names are looked up slowly. A graph synchronization that waits for Neo4j no
+  longer holds up publishing and uploads in its project. `/api/v1/ready` keeps the full check. Each check of both takes
+  at most 5 seconds.
+- Reports: the no-answer rate counts unanswered questions in Traditional Chinese and in English, and every report uses
+  the same definition. Answers marked as needing revision no longer count as unanswered in the overview.
+- Reports and home page: the share of answers with citations counts only answers that really contain a citation, so it
+  can be lower than before, also for past periods.
+- Reports: the date range follows the time zone of the browser, and the CSV states the time zone of its start and end.
+- Updating a document: after choosing a file you confirm its name and the new version number before the version is
+  created.
+- Answers: when the documents do not answer a question, the reply normally starts with "無法確認" for a question in
+  Chinese, or with "This cannot be confirmed" for any other language, so that reports and batch validation recognize
+  it. This includes replies of the Integration API; `nomosmart:answer_status` is unchanged. Replies follow the
+  language of the question more closely when the documents are in another language.
+- Serving status: pages of the serving status show the state recorded at the last graph synchronization instead of
+  comparing with Neo4j on every read. Graph views still compare.
+- Compose: the edge looks up Backend and Frontend again every 2 seconds and follows a replaced container without a
+  restart. A custom `EDGE_IMAGE` must be based on the official nginx image, version 1.27.3 or later.
+- Large installations: publishing, graph synchronization and graph views no longer slow down with the number of
+  documents in the whole system, and the import page reads the progress of its documents in one request.
+- Database: migration V095 adds an index for the serving status. It is built without blocking writes, and no data is
+  changed.
+
+### Fixed
+
+- Release package: the Helm chart now contains the template of the CloudNativePG connection pooler, so
+  `postgresql.pooler.enabled=true` creates it. The 0.6.5 and 0.6.6 packages lack this template.
+- Installer: when a check fails, `detail` names the cause instead of only `Traceback`.
+- Upgrade notes: how to stop and start the application under Helm.
+- Editing document content: the text you typed stays when saving fails.
+- Import: uploading a PDF completes while other documents of the project are being processed. After referencing one
+  document, the new document opens and its progress keeps updating.
+- Batch validation: a CSV uploaded from a document uses its expected answers, keywords, categories and priorities. A
+  batch that was run again is compared with its original batch when you reopen it. The preview lists the questions in
+  the order they are asked, and the question scope is shown in the history and before running a batch again. A
+  running batch can be stopped, and a finished batch that you reopen can retry only its failed questions; a stopped
+  batch is run again as a whole. A CSV with text right after a closing quote, or a row with more fields than the
+  header, is refused with an explanation.
+- Documents: before you deactivate or delete a document, or switch its active version, the projects that use it are
+  listed.
+- Knowledge extraction: a document without chunks stays at its station until a chunk is created, and the content
+  checklist finds the chosen table or image in the reading view and in the Markdown view.
+- Integration API keys: a new key is hidden until you show it, and the dialog asks for confirmation before it closes.
+- Review: returned and published documents show the right status, and after a reassignment the record names the person
+  who decided. Priority and source type are filtered with lists. The publishing time is shown, and the CSV of the
+  validation conversations names the cited documents.
+- Prompts: text longer than 8,000 characters stays in the field with an explanation instead of being cut off.
+- Chat: "Needs revision" opens with the saved suggestion, and a question that is too long stays in the field with an
+  explanation of the limit.
+- Service status: recent errors list only operations that failed.
+- Phone layouts, keyboard use and several messages.
+- Authentication guide: the format of employee numbers in the directory.
+
+### Dependencies
+
+- Backend image (amd64): Ubuntu packages come from the 2026-12-30 snapshot (`UBUNTU_SNAPSHOT=20261230T040000Z`).
+
 ## [0.6.6]
 
 Database migration target: **094** (new migration V094). The Integration API has incompatible changes: read the first

@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import func, select
 
 from app.core.errors import AppError
-from app.db.models import DocumentVersion, DocumentVersionStation, OutboxEvent, PipelineRun
+from app.db.models import Chunk, DocumentVersion, DocumentVersionStation, OutboxEvent, PipelineRun
 
 STATION_STEPS: dict[int, tuple[str, ...]] = {
     1: ("upload_received", "parse_document", "ocr_extract", "generate_markdown"),
@@ -93,6 +93,9 @@ def confirm_station(session, *, project, document, version: DocumentVersion, sta
     run = _current_run(session, version.id)
     if not station_paused(run):
         raise AppError("station_not_ready", "Extraction is not waiting for this station", status_code=409, details={"station": station})
+    # CHUNK-002: without a chunk there is nothing to tag or index; the version stays where chunks can still be added.
+    if station >= 2 and not session.scalar(select(func.count()).select_from(Chunk).where(Chunk.document_version_id == version.id, Chunk.status == "active")):
+        raise AppError("chunks_required", "At least one active chunk is required", status_code=409)
     now = datetime.now(UTC)
     row.status, row.confirmed_by, row.confirmed_at, row.updated_at = "confirmed", actor_user_id, now, now
     run.status, run.current_waiting_role, run.current_action_url, run.error_message = "queued", None, None, None

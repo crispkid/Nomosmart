@@ -19,7 +19,7 @@ import { pipelineStepLabel } from "@/lib/pipelineSteps";
 import { usePipelineElapsedClock } from "@/lib/usePipelineElapsedClock";
 import type { useTerminalChunkCounts } from "@/lib/useTerminalChunkCounts";
 import type { Locale } from "@/lib/i18nClient";
-import { displayDateTime, extractionLabel, FILE_UPLOAD_SOURCE, getReferenceSource, getSourceState, isReviewLockedVersionStatus, isWorkingVersion, joinDisplayList, normalizeVersion, pipelineStepProgress, pipelineStepsDeferred, pipelineStepStatusKind, pipelineStepStatusLabel, pipelineStepStats, publishStageAction, sourceTypeLabel, type DocumentItem, type PendingStatusChange } from "./importDocumentModel";
+import { displayDateTime, extractionLabel, getReferenceSource, getSourceState, isReviewLockedVersionStatus, isWorkingVersion, joinDisplayList, normalizeVersion, pipelineStepProgress, pipelineStepsDeferred, pipelineStepStatusKind, pipelineStepStatusLabel, pipelineStepStats, publishStageAction, sourceTypeLabel, type DocumentItem, type PendingStatusChange } from "./importDocumentModel";
 import type { ImportPageDeps } from "./pageDeps";
 
 type DocumentPipelineCardProps = Pick<ImportPageDeps, "format" | "locale" | "t"> & {
@@ -28,6 +28,7 @@ type DocumentPipelineCardProps = Pick<ImportPageDeps, "format" | "locale" | "t">
   projectId: string;
   projectAccess: "loading" | "granted" | "denied" | "error";
   canStartExtraction: boolean;
+  canRetryExtraction: boolean;
   canEditLifecycle: boolean;
   terminalCounts: ReturnType<typeof useTerminalChunkCounts>;
   elapsedEnabled: boolean;
@@ -59,7 +60,7 @@ function CardPipelineElapsed({ pipeline, enabled, locale, scope }: { pipeline: E
 
 /** One document card in the project import document list: JSX moved verbatim from the page (OPT424-038). */
 export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
-  const { document, t, format, locale, localize, projectId, projectAccess, canStartExtraction, canEditLifecycle, terminalCounts, elapsedEnabled, committedStatuses, statusSubmitting, manualStartPending, manualStartNotices, pipelineDetailLoading, pipelineRetryNotices, pipelineStepsLoad, loadPipelineSteps, startManualExtraction, retryLivePipelineStep, requestStatusChange, setVersionDocumentId, onRequestRename } = props;
+  const { document, t, format, locale, localize, projectId, projectAccess, canStartExtraction, canRetryExtraction, canEditLifecycle, terminalCounts, elapsedEnabled, committedStatuses, statusSubmitting, manualStartPending, manualStartNotices, pipelineDetailLoading, pipelineRetryNotices, pipelineStepsLoad, loadPipelineSteps, startManualExtraction, retryLivePipelineStep, requestStatusChange, setVersionDocumentId, onRequestRename } = props;
     const sourceState = getSourceState(document);
     const pipeline = document.pipeline;
     const displayedVersion = sourceState === "syncing" && document.versions.length === 0 ? t("projectImportVersionPending") : normalizeVersion(document.version);
@@ -146,8 +147,9 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
         <div className="pipeline-summary">
           <DocumentChunkCount state={terminalCounts.state(document)} count={document.chunks} canRetry={projectAccess === "granted"} onRetry={() => terminalCounts.retry(document)} />
           <span>{t("pipelineCurrentStep")}{t("labelColon")}{localize(pipeline.currentStep)}</span>
-          <FileProcessingStatus execution={pipeline.execution} queued={pipeline.status === "queued"}
-            cleanupUnconfirmed={cleanupIsUnconfirmed(document)} />
+          {/* Reading ends when a station waits, so a "stopping" phase of that last read would stay on the card. */}
+          {waitingForAction && pipeline.execution?.phase === "stopping" ? null : <FileProcessingStatus execution={pipeline.execution} queued={pipeline.status === "queued"}
+            cleanupUnconfirmed={cleanupIsUnconfirmed(document)} />}
           <CardPipelineElapsed pipeline={pipeline} enabled={elapsedEnabled} locale={locale} scope={projectId} />
           {!pipeline.execution ? <span>{t("pipelineEta")}{t("labelColon")}{localize(pipeline.eta)}</span> : null}
           {pipeline.waitingRole ? <span>{t("pipelineWaiting")}{t("labelColon")}{localize(pipeline.waitingRole)}</span> : null}
@@ -172,10 +174,10 @@ export function DocumentPipelineCard(props: DocumentPipelineCardProps) {
           ) : pipeline.error ? (
             <FeedbackMessage tone={ocrFailureTone({ error_code: pipeline.steps?.find(step => step.status === "failed")?.errorCode })}> {localize(pipeline.error)}</FeedbackMessage>
           ) : (
-            <span className="ready-summary"><Clock3 size={16} /> {t(document.sourceType === FILE_UPLOAD_SOURCE && !fileObservationMode(document)
+            <span className="ready-summary"><Clock3 size={16} /> {t(!fileObservationMode(document)
               ? "projectImportPipelineLastConfirmed" : "projectImportPipelineLiveUpdating")}</span>
           )}
-          {pipeline.status === "failed" ? (
+          {pipeline.status === "failed" && canRetryExtraction ? (
             <button className="action-button secondary" aria-describedby={retryBlockedReason ? retryDescriptionId : undefined} disabled={reviewLocked || !failedStep || retryLimitReached || Boolean(retryBlockedReason) || pipelineDetailLoading[document.id]} onClick={() => { void retryLivePipelineStep(document as CreatedKnowledgeDocument, failedStep?.name); }} title={reviewLocked ? t("projectImportReviewExtractionLockedHelp") : retryBlockedReason ? t(retryBlockedReason) : undefined} type="button">
               {pipelineDetailLoading[document.id] ? <Loader2 className="spin" size={16} /> : <RotateCcw size={16} />} {pipelineDetailLoading[document.id] ? t("knowledgeDetailRetryingStep") : retryLimitReached ? t("projectImportRetryLimitReached") : retryBlockedReason ? t("ocrRetryDisabled") : t("pipelineRetryFailedStep")}
             </button>

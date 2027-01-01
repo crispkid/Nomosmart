@@ -30,7 +30,7 @@ export function FileProcessingStatus({ execution, queued = false, cleanupUnconfi
       {validPages ? <span>{total === null
         ? format("fileProcessingPagesUnknown", { completed: count! })
         : format("fileProcessingPagesKnown", { completed: count!, total: total! })}</span> : null}
-      {!cleanupUnconfirmed && (execution?.phase === "stopping" || execution?.phase === "recovery_required") ? <span>{t("fileProcessingRecoveryHelp")}</span> : null}
+      {!cleanupUnconfirmed && execution?.phase === "recovery_required" ? <span>{t("fileProcessingRecoveryHelp")}</span> : null}
     </div>
   );
 }

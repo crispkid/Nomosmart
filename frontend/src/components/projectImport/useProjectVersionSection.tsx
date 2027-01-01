@@ -7,11 +7,12 @@ import { StatusBadge } from "@/components/AppShell";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { CreatedKnowledgeDocument } from "@/components/KnowledgeSourceModals";
 import { ReferenceVersionSelect } from "@/components/ReferenceVersionSelect";
-import { getPipelineDetail, listDataSourceSyncRuns, listProjectReferenceSources, switchActiveDocumentVersion, updateDocumentReferenceVersion, updateProjectDocumentFile, type DataSyncRunResponse, type DocumentSummary, type ReferenceSourceVersionResponse } from "@/lib/api";
+import { getDocumentLifecycleImpact, getImpactedProjects, getPipelineDetail, listDataSourceSyncRuns, listProjectReferenceSources, switchActiveDocumentVersion, updateDocumentReferenceVersion, updateProjectDocumentFile, type DataSyncRunResponse, type DocumentSummary, type ReferenceSourceVersionResponse } from "@/lib/api";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
 import type { useDocumentList } from "@/lib/useDocumentList";
-import { displayDateTime, FILE_UPLOAD_SOURCE, formatSyncDate, getReferenceSource, getSourceState, isServiceDocument, isWorkingVersion, liveDocumentFromSummary, normalizeVersion, syncRunLabel, syncRunStep, type DocumentItem, type VersionSwitchTarget } from "./importDocumentModel";
+import { displayDateTime, FILE_UPLOAD_SOURCE, formatSyncDate, getReferenceSource, getSourceState, isServiceDocument, isWorkingVersion, liveDocumentFromSummary, nextVersionLabel, normalizeVersion, serviceTypeLabel, sourceTypeLabel, syncRunLabel, syncRunStep, versionBlocksUpdate, type DocumentItem, type VersionSwitchTarget } from "./importDocumentModel";
+import { AffectedProjects } from "./AffectedProjects";
 import type { ImportPageDeps } from "./pageDeps";
 
 type DocumentList = ReturnType<typeof useDocumentList>;
@@ -26,9 +27,14 @@ type ProjectVersionDeps = Pick<ImportPageDeps, "apiFetch" | "format" | "params" 
   refreshDocuments: (ids: string[]) => Promise<unknown>;
   projectReady: boolean;
   canEditLifecycle: boolean;
+  canUpdateSource: boolean;
+  canUpdateReference: boolean;
 };
 type ProjectVersionViewDeps = Pick<ImportPageDeps, "format" | "locale" | "t"> & {
   canEditLifecycle: boolean;
+  /** The project's `can_update_source` and `can_create_reference`; without them the update controls are not shown. */
+  canUpdateSource: boolean;
+  canUpdateReference: boolean;
   /** CHG-538 UIFIX538-001: the project's `can_sync_source`; false shows the sync action unavailable. */
   canSyncSource?: boolean;
   localize: (message: string) => string;
@@ -66,8 +72,11 @@ function useDataSourceSyncRunsRead(
 /** Document version, reference update and active-version switch state (split from the project import page, OPT424-038). */
 export function useProjectVersionState(deps: ProjectVersionStateDeps) {
   const { apiFetch, format, params, t, allDocuments, syncRunsByDataSource, setSyncRunsByDataSource, setSyncRunLoading } = deps;
-  const [versionDocumentId, setVersionDocumentId] = useState<string | null>(null);
+  const [versionDocumentId, openVersionDocument] = useState<string | null>(null);
   const updateFileInputRef = useRef<HTMLInputElement>(null);
+  const updateFileButtonRef = useRef<HTMLButtonElement>(null);
+  // DOC-005: the chosen file waits here until the user confirms the new version.
+  const [updateFile, setUpdateFile] = useState<File | null>(null);
   // CHG-538 UIFIX538-002: a sync started in the version window is followed only while that window stays open.
   const syncPolling = useRef<AbortController | null>(null);
   useEffect(() => {
@@ -78,6 +87,13 @@ export function useProjectVersionState(deps: ProjectVersionStateDeps) {
   const [versionUpdateBusy, setVersionUpdateBusy] = useState(false);
   const [versionUpdateError, setVersionUpdateError] = useState("");
   const [versionUpdateNotice, setVersionUpdateNotice] = useState("");
+  // A chosen file and its messages belong to one opening of the window.
+  const setVersionDocumentId = useCallback((documentId: string | null) => {
+    openVersionDocument(documentId);
+    setUpdateFile(null);
+    setVersionUpdateError("");
+    setVersionUpdateNotice("");
+  }, []);
   const [versionSwitchTarget, setVersionSwitchTarget] = useState<VersionSwitchTarget | null>(null);
   const [versionSwitchReason, setVersionSwitchReason] = useState("");
   const [versionSwitchBusy, setVersionSwitchBusy] = useState(false);
@@ -122,13 +138,13 @@ export function useProjectVersionState(deps: ProjectVersionStateDeps) {
     onError: (error) => setVersionUpdateError(operationalErrorMessage(error, t, format, "referenceLoadSourcesFailed")),
   });
   const referenceUpdateLoading = referenceKey !== null && referenceSourcesRead.status === "loading";
-  return { syncPolling, versionDocumentId, setVersionDocumentId, updateFileInputRef, versionUpdateBusy, setVersionUpdateBusy, versionUpdateError, setVersionUpdateError, versionUpdateNotice, setVersionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, setVersionSwitchBusy, versionSwitchError, setVersionSwitchError, referenceUpdateVersions, setReferenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns };
+  return { syncPolling, versionDocumentId, setVersionDocumentId, updateFileInputRef, updateFileButtonRef, updateFile, setUpdateFile, versionUpdateBusy, setVersionUpdateBusy, versionUpdateError, setVersionUpdateError, versionUpdateNotice, setVersionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, setVersionSwitchBusy, versionSwitchError, setVersionSwitchError, referenceUpdateVersions, setReferenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns };
 }
 
 /** Document version actions, created each render once page dependencies exist. */
 export function createProjectVersionActions(state: ProjectVersionState, deps: ProjectVersionDeps) {
-  const { apiFetch, format, params, t, projectReady, canEditLifecycle, refreshDocuments, setCreatedImports, setLiveDocuments } = deps;
-  const { setVersionDocumentId, updateFileInputRef, versionUpdateBusy, setVersionUpdateBusy, setVersionUpdateError, setVersionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, setVersionSwitchBusy, setVersionSwitchError, referenceUpdateVersions, referenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, versionDocument, versionReferenceSource } = state;
+  const { apiFetch, format, params, t, projectReady, canEditLifecycle, canUpdateSource, canUpdateReference, refreshDocuments, setCreatedImports, setLiveDocuments } = deps;
+  const { setVersionDocumentId, updateFileButtonRef, updateFile, setUpdateFile, versionUpdateBusy, setVersionUpdateBusy, setVersionUpdateError, setVersionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, setVersionSwitchBusy, setVersionSwitchError, referenceUpdateVersions, referenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, versionDocument, versionReferenceSource } = state;
 
   async function hydrateUpdatedDocument(document: DocumentSummary) {
     const versionId = document.latest_version?.id;
@@ -149,14 +165,28 @@ export function createProjectVersionActions(state: ProjectVersionState, deps: Pr
     return next;
   }
 
-  async function updateCurrentFileVersion(file: File | null | undefined) {
-    if (!projectReady || !file || !versionDocument?.isLive || versionUpdateBusy) return;
+  function chooseUpdateFile(file: File | null | undefined) {
+    if (!file || versionUpdateBusy) return;
+    setUpdateFile(file);
+    setVersionUpdateError("");
+    setVersionUpdateNotice("");
+  }
+
+  function cancelFileUpdate() {
+    setUpdateFile(null);
+    updateFileButtonRef.current?.focus();
+  }
+
+  async function updateCurrentFileVersion() {
+    const file = updateFile;
+    if (!projectReady || !canUpdateSource || !file || !versionDocument?.isLive || versionUpdateBusy) return;
     setVersionUpdateBusy(true);
     setVersionUpdateError("");
     setVersionUpdateNotice("");
     try {
       const response = await updateProjectDocumentFile(apiFetch, params.id, versionDocument.id, file);
       if (response.no_change) {
+        setUpdateFile(null);
         setVersionUpdateNotice(t("projectImportUpdateNoChange"));
         return;
       }
@@ -167,13 +197,12 @@ export function createProjectVersionActions(state: ProjectVersionState, deps: Pr
       setVersionUpdateError(operationalErrorMessage(error, t, format, "projectImportUpdateFailed"));
     } finally {
       setVersionUpdateBusy(false);
-      if (updateFileInputRef.current) updateFileInputRef.current.value = "";
     }
   }
 
   async function updateCurrentReferenceVersion() {
     const source = versionReferenceSource;
-    if (!projectReady || !source?.referenceId || !referenceUpdateVersionId || versionUpdateBusy) return;
+    if (!projectReady || !canUpdateReference || !source?.referenceId || !referenceUpdateVersionId || versionUpdateBusy) return;
     const selected = referenceUpdateVersions.find((version) => version.id === referenceUpdateVersionId);
     if (selected && selected.status !== "active" && !referenceUpdateOldConfirmed) {
       setVersionUpdateError(t("projectImportReferenceOldVersionConfirmRequired"));
@@ -200,10 +229,14 @@ export function createProjectVersionActions(state: ProjectVersionState, deps: Pr
     setVersionSwitchTarget({ document: versionDocument, version });
     setVersionSwitchReason(format("projectImportSwitchActiveDefaultReason", { version: version.label }));
     setVersionSwitchError("");
+    // The list holds only the projects this person can see; the impact counts every reference, as for a deletion.
+    getDocumentLifecycleImpact(apiFetch, params.id, versionDocument.id, "inactive").then((impact) => getImpactedProjects(apiFetch, versionDocument.id, impact.impacted_reference_count)).then(
+      (affected) => setVersionSwitchTarget((current) => current?.version.id === version.id ? { ...current, affected } : current),
+      (error) => setVersionSwitchError(operationalErrorMessage(error, t, format, "projectImportImpactLoadFailed")));
   }
 
   async function confirmVersionSwitch() {
-    if (!canEditLifecycle || !versionSwitchTarget || versionSwitchBusy) return;
+    if (!canEditLifecycle || !versionSwitchTarget?.affected || versionSwitchBusy) return;
     const target = versionSwitchTarget;
     const reason = versionSwitchReason.trim();
     if (!reason) {
@@ -236,18 +269,23 @@ export function createProjectVersionActions(state: ProjectVersionState, deps: Pr
     }
   }
 
-  return { updateCurrentFileVersion, updateCurrentReferenceVersion, requestVersionSwitch, confirmVersionSwitch };
+  return { chooseUpdateFile, cancelFileUpdate, updateCurrentFileVersion, updateCurrentReferenceVersion, requestVersionSwitch, confirmVersionSwitch };
 }
 
 type ProjectVersionActions = ReturnType<typeof createProjectVersionActions>;
 
 /** Document version dialogs: JSX moved verbatim from the project import page (OPT424-038). */
 export function createProjectVersionView(state: ProjectVersionState, actions: ProjectVersionActions, deps: ProjectVersionViewDeps) {
-  const { syncPolling, setVersionDocumentId, updateFileInputRef, versionUpdateBusy, versionUpdateError, versionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, versionSwitchError, referenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns } = state;
-  const { updateCurrentFileVersion, updateCurrentReferenceVersion, requestVersionSwitch, confirmVersionSwitch } = actions;
+  const { syncPolling, setVersionDocumentId, updateFileInputRef, updateFileButtonRef, updateFile, versionUpdateBusy, versionUpdateError, versionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, versionSwitchError, referenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns } = state;
+  const { chooseUpdateFile, cancelFileUpdate, updateCurrentFileVersion, updateCurrentReferenceVersion, requestVersionSwitch, confirmVersionSwitch } = actions;
+  const activeVersion = displayedVersions.find((version) => version.status === "active");
+  const activeVersionLabel = activeVersion?.label;
+  const currentFileName = (activeVersion ?? displayedVersions[0])?.fileName;
+  const updateBlocked = displayedVersions.some((version) => versionBlocksUpdate(version.status));
+  const nextVersion = nextVersionLabel(displayedVersions.map((version) => version.label));
 
   function renderProjectVersionModals() {
-    const { canEditLifecycle, canSyncSource, format, locale, localize, syncRunLoading, refreshDataSourceSyncRuns, syncNow, t } = deps;
+    const { canEditLifecycle, canUpdateSource, canUpdateReference, canSyncSource, format, locale, localize, syncRunLoading, refreshDataSourceSyncRuns, syncNow, t } = deps;
     return (
       <>
       {versionDocument ? (
@@ -274,26 +312,38 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
             </div>
             {versionUpdateNotice ? <div className="reference-result compact"><CheckCircle2 size={18} /><span><strong>{localize(versionUpdateNotice)}</strong></span></div> : null}
             {versionUpdateError ? <FeedbackMessage tone="error"><strong>{localize(versionUpdateError)}</strong></FeedbackMessage> : null}
-            {versionDocument.sourceType === FILE_UPLOAD_SOURCE ? (
+            {versionDocument.sourceType === FILE_UPLOAD_SOURCE && canUpdateSource ? (
               <div className="version-update-action">
-                <div><strong>{t("projectImportUpdateDocument")}</strong><small>{t("projectImportUpdateDocumentHelp")}</small></div>
+                <div><strong>{t("projectImportUpdateDocument")}</strong><small id="version-update-help">{t(updateBlocked ? "documentUpdateWorkingVersionExists" : "projectImportUpdateDocumentHelp")}</small></div>
                 {/* UIFIX541-021: the visible button is the only keyboard stop; the native picker stays out of the Tab order. */}
                 <input
                   ref={updateFileInputRef}
                   aria-hidden="true"
                   className="sr-only"
                   tabIndex={-1}
-                  onChange={(event) => { void updateCurrentFileVersion(event.target.files?.[0]); }}
+                  disabled={updateBlocked}
+                  onChange={(event) => { chooseUpdateFile(event.target.files?.[0]); event.target.value = ""; }}
                   type="file"
                 />
-                <button className="action-button secondary" disabled={versionUpdateBusy} onClick={() => updateFileInputRef.current?.click()} type="button">
-                  <UploadCloud size={16} /> {versionUpdateBusy ? t("projectImportSubmitting") : t("projectImportChooseUpdateFile")}
+                <button aria-describedby="version-update-help" className="action-button secondary" disabled={updateBlocked || versionUpdateBusy} onClick={() => updateFileInputRef.current?.click()} ref={updateFileButtonRef} type="button">
+                  <UploadCloud size={16} /> {t("projectImportChooseUpdateFile")}
                 </button>
               </div>
             ) : null}
+            {updateFile && canUpdateSource && !updateBlocked ? (
+              <FeedbackMessage tone="info" title={t("projectImportUpdateConfirmTitle")} actions={<>
+                <button className="action-button secondary" disabled={versionUpdateBusy} onClick={cancelFileUpdate} type="button">{t("cancel")}</button>
+                <button className="action-button" disabled={versionUpdateBusy} onClick={() => { void updateCurrentFileVersion(); }} type="button">{versionUpdateBusy ? t("projectImportSubmitting") : format("projectImportUpdateConfirmSubmit", { version: nextVersion })}</button>
+              </>}>
+                <p>{t("projectImportUpdateConfirmSource")}{t("labelColon")}{[sourceTypeLabel(versionDocument, t, format), currentFileName].filter(Boolean).join(" · ")}</p>
+                <p>{t("projectImportUpdateConfirmFile")}{t("labelColon")}{updateFile.name}</p>
+                <p>{t("projectImportUpdateConfirmActive")}{t("labelColon")}{activeVersionLabel ?? t("projectImportUpdateConfirmNoActive")}</p>
+                <p>{t("projectImportUpdateConfirmNext")}{t("labelColon")}{nextVersion}</p>
+              </FeedbackMessage>
+            ) : null}
             {isServiceDocument(versionDocument) ? <div className="version-sync-action"><div><FolderSync size={18} /><span><strong>{t("projectImportDataServiceSync")}</strong><small>{canSyncSource === false ? t("projectImportMissingSyncPermission") : t("projectImportDataServiceSyncHelp")}</small></span></div><button className="action-button secondary" disabled={canSyncSource === false || getSourceState(versionDocument) === "syncing"} onClick={() => { void syncNow(versionDocument, syncPolling.current?.signal); }} title={canSyncSource === false ? t("projectImportMissingSyncPermission") : undefined} type="button"><FolderSync size={16} /> {getSourceState(versionDocument) === "syncing" ? t("projectImportSyncingEllipsis") : t("syncNow")}</button></div> : null}
             {isServiceDocument(versionDocument) && getSourceState(versionDocument) === "sync_failed" && versionDocument.pipeline.error ? <FeedbackMessage tone="error"><strong>{localize(versionDocument.pipeline.error)}</strong></FeedbackMessage> : null}
-            {"serviceSource" in versionDocument && versionDocument.serviceSource ? <div className="service-refresh-detail"><span>{t("projectImportServiceSource")}{t("labelColon")}{versionDocument.serviceSource.serviceType}</span><span>{t("projectImportServiceLocation")}{t("labelColon")}{versionDocument.serviceSource.location}</span><span>{t("projectImportServiceSchedule")}{t("labelColon")}{versionDocument.serviceSource.scheduleMode === "cron" ? `${versionDocument.serviceSource.cronExpression} · ${versionDocument.serviceSource.timezone}` : t("projectImportOneTime")}</span></div> : null}
+            {"serviceSource" in versionDocument && versionDocument.serviceSource ? <div className="service-refresh-detail"><span>{t("projectImportServiceSource")}{t("labelColon")}{serviceTypeLabel(versionDocument.serviceSource.serviceType, t)}</span><span>{t("projectImportServiceLocation")}{t("labelColon")}{versionDocument.serviceSource.location}</span><span>{t("projectImportServiceSchedule")}{t("labelColon")}{versionDocument.serviceSource.scheduleMode === "cron" ? `${versionDocument.serviceSource.cronExpression} · ${versionDocument.serviceSource.timezone}` : t("projectImportOneTime")}</span></div> : null}
             {versionDataSourceId ? (
               <>
                 <div className="version-list-heading">
@@ -323,13 +373,13 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
                 <dl><div><dt>{t("projectImportReferenceProject")}</dt><dd>{versionReferenceSource.projectName}</dd></div><div><dt>{t("projectImportReferenceDocument")}</dt><dd>{versionReferenceSource.documentName}</dd></div><div><dt>{t("projectImportCurrentReferenceVersion")}</dt><dd>{versionReferenceSource.snapshotVersion}</dd></div><div><dt>{t("projectImportLatestActive")}</dt><dd>{versionReferenceSource.latestActiveVersion}</dd></div><div><dt>{t("projectImportReferenceEvents")}</dt><dd>{versionReferenceSource.pendingEventCount ?? 0}</dd></div></dl>
               </div>
             ) : null}
-            {versionReferenceSource?.referenceId ? (
+            {versionReferenceSource?.referenceId && canUpdateReference ? (
               <div className="version-sync-action">
-                <div><Layers3 size={18} /><span><strong>{t("projectImportReferenceUpdateVersion")}</strong><small>{t("projectImportReferenceUpdateVersionHelp")}</small></span></div>
+                <div><Layers3 size={18} /><span><strong>{t("projectImportReferenceUpdateVersion")}</strong><small>{t(updateBlocked ? "documentUpdateWorkingVersionExists" : "projectImportReferenceUpdateVersionHelp")}</small></span></div>
                 <div className="version-reference-update-controls">
-                  <ReferenceVersionSelect documentTitle={versionDocument.title} disabled={!versionReferenceSource.hasAccess || referenceUpdateLoading || versionUpdateBusy} loading={referenceUpdateLoading} value={referenceUpdateVersionId} versions={referenceUpdateVersions} description={[
+                  <ReferenceVersionSelect documentTitle={versionDocument.title} disabled={!versionReferenceSource.hasAccess || updateBlocked || referenceUpdateLoading || versionUpdateBusy} loading={referenceUpdateLoading} value={referenceUpdateVersionId} versions={referenceUpdateVersions} description={[
                     format("referenceVersionCurrentSnapshot", { version: versionReferenceSource.snapshotVersion }),
-                    !versionReferenceSource.hasAccess ? t("referenceVersionNoAccess") : referenceUpdateLoading ? t("loadingData") : versionUpdateBusy ? t("referenceVersionUpdating") : t("projectImportReferenceUpdateVersionHelp")
+                    !versionReferenceSource.hasAccess ? t("referenceVersionNoAccess") : referenceUpdateLoading ? t("loadingData") : versionUpdateBusy ? t("referenceVersionUpdating") : t(updateBlocked ? "documentUpdateWorkingVersionExists" : "projectImportReferenceUpdateVersionHelp")
                   ].join(" ")} onChange={value => { setReferenceUpdateVersionId(value); setReferenceUpdateOldConfirmed(false); }} />
                   {referenceUpdateVersions.find((version) => version.id === referenceUpdateVersionId)?.status !== "active" && referenceUpdateVersionId ? (
                     <label className="field-note reference-old-confirm">
@@ -337,12 +387,12 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
                       {t("projectImportReferenceOldVersionConfirm")}
                     </label>
                   ) : null}
-                  <button className="action-button secondary" disabled={!versionReferenceSource.hasAccess || !referenceUpdateVersionId || versionUpdateBusy} onClick={() => { void updateCurrentReferenceVersion(); }} type="button"><RotateCcw size={16} /> {versionUpdateBusy ? t("projectImportSubmitting") : t("projectImportUpdateReference")}</button>
+                  <button className="action-button secondary" disabled={!versionReferenceSource.hasAccess || updateBlocked || !referenceUpdateVersionId || versionUpdateBusy} onClick={() => { void updateCurrentReferenceVersion(); }} type="button"><RotateCcw size={16} /> {versionUpdateBusy ? t("projectImportSubmitting") : t("projectImportUpdateReference")}</button>
                 </div>
               </div>
             ) : null}
-            {versionReferenceSource?.pendingEventCount ? <FeedbackMessage tone="warning"><span><strong>{format("projectImportReferencePendingEvents", { count: versionReferenceSource.pendingEventCount })}</strong><small>{t("projectImportReferencePendingEventsHelp")}</small></span></FeedbackMessage> : null}
-            {versionReferenceSource && !versionReferenceSource.pendingEventCount && versionReferenceSource.latestActiveVersion !== versionReferenceSource.snapshotVersion ? <FeedbackMessage tone="warning"><span><strong>{t("projectImportReferenceNewVersionTitle")}</strong><small>{format("projectImportReferenceNewVersionHelp", { snapshot: versionReferenceSource.snapshotVersion, latest: versionReferenceSource.latestActiveVersion })}</small></span></FeedbackMessage> : null}
+            {versionReferenceSource?.pendingEventCount ? <FeedbackMessage tone="warning" title={format("projectImportReferencePendingEvents", { count: versionReferenceSource.pendingEventCount })}>{t("projectImportReferencePendingEventsHelp")}</FeedbackMessage> : null}
+            {versionReferenceSource && !versionReferenceSource.pendingEventCount && versionReferenceSource.latestActiveVersion !== versionReferenceSource.snapshotVersion ? <FeedbackMessage tone="warning" title={t("projectImportReferenceNewVersionTitle")}>{format("projectImportReferenceNewVersionHelp", { snapshot: versionReferenceSource.snapshotVersion, latest: versionReferenceSource.latestActiveVersion })}</FeedbackMessage> : null}
             <div className="version-list-heading"><strong>{t("projectImportVersionHistory")}</strong><small>{t("projectImportVersionHistoryHelp")}</small></div>
             <div className="version-list">
               {displayedVersions.map((version) => {
@@ -380,13 +430,14 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
             </div>
             <div className="warning-body"><ListRestart size={24} /><div><strong>{versionSwitchTarget.version.label}</strong><small>{t("projectImportSwitchActiveHelp")}</small></div></div>
             {versionSwitchError ? <FeedbackMessage tone="error"> {localize(versionSwitchError)}</FeedbackMessage> : null}
+            {versionSwitchTarget.affected ? <AffectedProjects affected={versionSwitchTarget.affected} /> : versionSwitchError ? null : <small className="field-note" role="status">{t("projectImportImpactLoading")}</small>}
             <label className="field-stack">
               <span>{t("projectImportSwitchActiveReason")}</span>
               <textarea disabled={versionSwitchBusy} onChange={(event) => setVersionSwitchReason(event.target.value)} value={versionSwitchReason} />
             </label>
             <div className="modal-actions">
               <button className="action-button secondary" disabled={versionSwitchBusy} onClick={() => setVersionSwitchTarget(null)} type="button">{t("cancel")}</button>
-              <button className="action-button" disabled={versionSwitchBusy || !versionSwitchReason.trim()} onClick={() => { void confirmVersionSwitch(); }} type="button">{versionSwitchBusy ? t("projectImportSubmitting") : t("projectImportConfirmSwitchActive")}</button>
+              <button className="action-button" disabled={versionSwitchBusy || !versionSwitchTarget.affected || !versionSwitchReason.trim()} onClick={() => { void confirmVersionSwitch(); }} type="button">{versionSwitchBusy ? t("projectImportSubmitting") : t("projectImportConfirmSwitchActive")}</button>
             </div>
           </Modal>
       ) : null}

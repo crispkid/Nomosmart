@@ -159,6 +159,8 @@ export type ValidationRunResponse = {
   id: string;
   project_id: string;
   uploaded_file_name: string | null;
+  /** The batch this one ran again; null when it was uploaded, or rerun before this was recorded. */
+  rerun_of_run_id?: string | null;
   status: "queued" | "running" | "completed" | "partial_failed" | "failed" | "cancelled";
   run_scope: string;
   selected_document_ids: string[];

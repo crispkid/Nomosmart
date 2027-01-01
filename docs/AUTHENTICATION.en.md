@@ -6,6 +6,8 @@ CHG-363 / PROTAUTH-001..012. Select OIDC **or** LDAP/Windows AD for ordinary sig
 
 Prepare a read-only directory account, user/group search bases, public CA certificates, stable source UUID, and the immutable ID of the first administrator group. LDAP uses entryUUID; AD uses objectGUID. Do not match identities by email, names or DN. OIDC binds `(source, issuer, sub)` to an existing synchronized user through a configured common stable claim or explicit administrator binding. Employee IDs require an explicit unique, immutable, non-reused policy.
 
+Employee numbers start with an uppercase `Z` and have at most 10 characters in total, for example `Z12345`. An account without an employee number may leave it empty. If one account in the search base has another format, the whole directory synchronization stops with `directory_employee_id_invalid`, and so does the first deployment. Correct it in the directory first, or point the employee attribute of the bootstrap configuration at an attribute that has this format.
+
 Examples under deploy/docker: auth-bootstrap.example.json, auth-bootstrap.ad.example.json and auth-bootstrap.oidc.example.json. Replace all example identifiers and endpoints. Source UUID/schema remain stable after initialization.
 
 Register Authorization Code + PKCE S256 and this exact callback in your OIDC service:

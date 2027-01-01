@@ -1,10 +1,17 @@
 import type { createProjectChatValidationRun, ValidationRunItem, ValidationRunResponse } from "@/lib/api";
+import { formatDateTime } from "@/lib/dateFormat";
 
 export type ValidationChange = "better" | "worse" | "same" | "unknown";
 export type ComparedItem = { item: ValidationRunItem; before: ValidationRunItem | null; change: ValidationChange };
 type RerunPayload = Parameters<typeof createProjectChatValidationRun>[2];
 
 const FINISHED = ["completed", "partial_failed", "failed", "cancelled"];
+
+/** RAG-019: questions of a finished batch that failed and may still be asked again. */
+export function retryableCount(run: ValidationRunResponse): number {
+  return validationRunFinished(run) && run.status !== "cancelled"
+    ? run.items.filter((item) => ["failed", "error", "blocked"].includes(item.status) && item.attempt < run.max_attempts).length : 0;
+}
 
 export function validationRunFinished(run: Pick<ValidationRunResponse, "status">): boolean {
   return FINISHED.includes(run.status);
@@ -40,11 +47,23 @@ export function compareRuns(items: ValidationRunItem[], earlier: ValidationRunIt
   });
 }
 
-/** The nearest earlier finished run of the same file and size; null when none is listed. */
+/** The batch a rerun came from, else the nearest earlier finished run of the same file and size; null when none is listed. */
 export function defaultBaseline(run: ValidationRunResponse, runs: ValidationRunResponse[]): string | null {
+  if (run.rerun_of_run_id) return run.rerun_of_run_id;
   const earlier = runs.filter((other) => other.id !== run.id && validationRunFinished(other) && other.created_at < run.created_at
     && other.uploaded_file_name === run.uploaded_file_name && other.total_count === run.total_count);
   return earlier.sort((left, right) => right.created_at.localeCompare(left.created_at))[0]?.id ?? null;
+}
+
+/** Menu labels of runs listed newest first; runs of the same file and second are numbered, the earliest first. */
+export function runLabels(runs: ValidationRunResponse[], locale: "en" | "zh", unnamed: string): Map<string, string> {
+  const used = new Map<string, number>();
+  return new Map([...runs].reverse().map((run) => {
+    const label = `${formatDateTime(run.created_at, locale)} · ${run.uploaded_file_name ?? unnamed}`;
+    const count = (used.get(label) ?? 0) + 1;
+    used.set(label, count);
+    return [run.id, count > 1 ? `${label} (${count})` : label];
+  }));
 }
 
 /** An older project run that named several documents; its rerun asks the whole project. */
@@ -57,6 +76,8 @@ export function rerunPayload(run: ValidationRunResponse): RerunPayload {
   const scope = namesSeveralDocuments(run) || !run.selected_document_ids.length ? null : run.selected_document_ids;
   return {
     uploaded_file_name: run.uploaded_file_name,
+    // The server accepts an original of the same scope only; several documents become the whole project.
+    rerun_of_run_id: namesSeveralDocuments(run) ? null : run.id,
     scope_mode: run.run_scope === "document_staging" ? "document_staging" : "published",
     selected_document_version_ids: scope,
     questions: run.items.map((item) => ({

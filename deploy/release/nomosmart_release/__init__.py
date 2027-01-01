@@ -6,7 +6,7 @@ from .contract import (
     verify_release_package,
 )
 
-__version__ = "0.6.6"
+__version__ = "0.6.7"
 
 __all__ = [
     "MANIFEST_SCHEMA_VERSION",

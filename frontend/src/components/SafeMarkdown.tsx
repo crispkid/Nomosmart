@@ -2,7 +2,7 @@
 
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { memo } from "react";
+import { createContext, memo, useContext } from "react";
 import { codePointOffsetMap, fencedCodeLiteralRange } from "@/lib/sourceOffsets";
 
 
@@ -165,37 +165,38 @@ function safeUrlTransform(url: string) {
   }
 }
 
-function citationComponent(options: CitationOptions): Components["span"] {
-  return function MarkdownSpan({ children, ...props }) {
-    const ordinalValue = (props as Record<string, unknown>)["data-citation-ordinal"];
-    const ordinal = typeof ordinalValue === "string" || typeof ordinalValue === "number" ? Number(ordinalValue) : Number.NaN;
-    if (!Number.isInteger(ordinal) || ordinal < 1) return <span {...props}>{children}</span>;
-    const interactive = Boolean(options.onCitationSelect) && ordinal <= (options.citationCount ?? 0);
-    if (interactive) {
-      return (
-        <button
-          aria-label={options.citationLabel?.(ordinal)}
-          className="safe-markdown-citation safe-markdown-citation-button"
-          onClick={() => options.onCitationSelect?.(ordinal)}
-          type="button"
-        >{children}</button>
-      );
-    }
-    const mismatch = Boolean(options.onCitationSelect);
-    return (
-      <span
-        aria-label={mismatch ? options.citationMismatchLabel?.(ordinal) : undefined}
-        className={`safe-markdown-citation${mismatch ? " invalid" : ""}`}
-        title={mismatch ? options.citationMismatchLabel?.(ordinal) : undefined}
-      >{children}</span>
-    );
-  };
-}
+const CitationContext = createContext<CitationOptions>({});
 
-function markdownComponents(options: CitationOptions, inline: boolean): Components {
+const MarkdownSpan: Components["span"] = function MarkdownSpan({ children, ...props }) {
+  const options = useContext(CitationContext);
+  const ordinalValue = (props as Record<string, unknown>)["data-citation-ordinal"];
+  const ordinal = typeof ordinalValue === "string" || typeof ordinalValue === "number" ? Number(ordinalValue) : Number.NaN;
+  if (!Number.isInteger(ordinal) || ordinal < 1) return <span {...props}>{children}</span>;
+  const interactive = Boolean(options.onCitationSelect) && ordinal <= (options.citationCount ?? 0);
+  if (interactive) {
+    return (
+      <button
+        aria-label={options.citationLabel?.(ordinal)}
+        className="safe-markdown-citation safe-markdown-citation-button"
+        onClick={() => options.onCitationSelect?.(ordinal)}
+        type="button"
+      ><span>{children}</span></button>
+    );
+  }
+  const mismatch = Boolean(options.onCitationSelect);
+  return (
+    <span
+      aria-label={mismatch ? options.citationMismatchLabel?.(ordinal) : undefined}
+      className={`safe-markdown-citation${mismatch ? " invalid" : ""}`}
+      title={mismatch ? options.citationMismatchLabel?.(ordinal) : undefined}
+    >{children}</span>
+  );
+};
+
+function markdownComponents(inline: boolean): Components {
   return {
     p: ({ children, ...props }) => inline ? <>{children}</> : <p {...props}>{children}</p>,
-    span: citationComponent(options),
+    span: MarkdownSpan,
     a: ({ href, children, ...props }) => {
       const safeHref = typeof href === "string" ? safeUrlTransform(href) : "";
       if (!safeHref) return <span className="safe-markdown-unsafe-link">{children}</span>;
@@ -225,15 +226,21 @@ function markdownComponents(options: CitationOptions, inline: boolean): Componen
   };
 }
 
+// Created once: components made during a render would replace every element, and a citation marker would lose the
+// keyboard focus that returns to it when its preview closes.
+const blockComponents = markdownComponents(false);
+const inlineComponents = markdownComponents(true);
+
 function MarkdownBody({ source, sourceOffset, sourceActionLabel, inline = false, ...citationOptions }: { source: string; sourceOffset?: number; sourceActionLabel?: string; inline?: boolean } & CitationOptions) {
-  const components = markdownComponents(citationOptions, inline);
   return (
-    <ReactMarkdown
-      components={components}
-      remarkPlugins={sourceOffset === undefined ? [remarkGfm, remarkNomoSmart(source)] : [remarkGfm, remarkNomoSmart(source, false), remarkSourcePositions(source, sourceOffset, sourceActionLabel)]}
-      skipHtml
-      urlTransform={safeUrlTransform}
-    >{source}</ReactMarkdown>
+    <CitationContext value={citationOptions}>
+      <ReactMarkdown
+        components={inline ? inlineComponents : blockComponents}
+        remarkPlugins={sourceOffset === undefined ? [remarkGfm, remarkNomoSmart(source)] : [remarkGfm, remarkNomoSmart(source, false), remarkSourcePositions(source, sourceOffset, sourceActionLabel)]}
+        skipHtml
+        urlTransform={safeUrlTransform}
+      >{source}</ReactMarkdown>
+    </CitationContext>
   );
 }
 

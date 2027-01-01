@@ -93,16 +93,18 @@ export function StationActions({ detail, viewStation, canEdit, busy, error, onCo
 }) {
   const active = activeStation(detail);
   const phase = stationPhase(detail, viewStation, active);
+  // CHUNK-002: without a chunk there is nothing to tag or index; the next station would only fail.
+  const withoutChunks = phase === "waiting" && canEdit && (viewStation === 2 || viewStation === 3) && detail.active_chunk_count === 0;
   const reopenable = canEdit && viewStation < 4 && phase === "done" && ["awaiting_confirmation", "submission_ready"].includes(detail.version.status);
   return (
     <div className="station-actions" role="group" aria-label={stationName(viewStation, t)}>
       <div className="station-actions-text">
         <strong>{format("stationHeading", { station: viewStation, name: stationName(viewStation, t) })}</strong>
-        <small>{t(phase === "waiting" ? (viewStation === 3 ? "stationWaitingHelpLast" : "stationWaitingHelp") : phase === "done" ? (viewStation === 4 ? "stationDoneHelp" : "stationReadonlyNote") : phase === "running" ? "stationRunningHelp" : "stationNotReached")}</small>
+        <small>{t(phase === "waiting" ? (viewStation === 3 ? "stationWaitingHelpLast" : "stationWaitingHelp") : phase === "done" ? (viewStation === 4 ? (detail.version.status === "submission_ready" ? "stationDoneHelp" : "stationDoneLockedHelp") : reopenable ? "stationReadonlyNote" : "stationConfirmedNote") : phase === "running" ? "stationRunningHelp" : "stationNotReached")}</small>
         <StationReuseNote reuse={detail.station_reuse} station={viewStation} format={format} />
       </div>
       {phase === "waiting" && canEdit && viewStation < 4 ? (
-        <button className="action-button" disabled={busy} onClick={() => onConfirm(viewStation)} type="button">
+        <button className="action-button" disabled={busy || withoutChunks} onClick={() => onConfirm(viewStation)} type="button">
           {busy ? <Loader2 className="spin" size={16} /> : <CheckCircle2 size={16} />} {t(viewStation === 3 ? "stationConfirmLast" : "stationConfirmNext")}
         </button>
       ) : null}
@@ -111,6 +113,7 @@ export function StationActions({ detail, viewStation, canEdit, busy, error, onCo
           <RotateCcw size={16} /> {t("stationReopen")}
         </button>
       ) : null}
+      {withoutChunks ? <FeedbackMessage tone="warning">{t(viewStation === 2 ? "stationNeedsChunks" : "stationNeedsChunksBack")}</FeedbackMessage> : null}
       {error ? <FeedbackMessage tone="error">{error}</FeedbackMessage> : null}
     </div>
   );
@@ -184,7 +187,7 @@ function contentChecklist(markdown: string) {
   for (const line of markdown.split("\n")) {
     const trimmed = line.trim();
     const isTableLine = trimmed.startsWith("|") && trimmed.endsWith("|");
-    if (isTableLine && !inTable) tables.push({ key: `t${offset}`, label: "", offset, excerpt: trimmed.slice(0, 60) });
+    if (isTableLine && !inTable) tables.push({ key: `t${offset}`, label: "", offset: offset + line.indexOf("|"), excerpt: trimmed.slice(0, 60) });
     inTable = isTableLine;
     for (const match of line.matchAll(/!\[([^\]]*)\]\([^)]*\)|<img\b[^>]*>/g)) {
       images.push({ key: `i${offset + (match.index ?? 0)}`, label: match[1] ?? "", offset: offset + (match.index ?? 0), excerpt: match[0].slice(0, 60) });
@@ -195,7 +198,7 @@ function contentChecklist(markdown: string) {
 }
 
 /** STAGE442-005: content check list (pages, characters, tables, images, low-confidence OCR); items locate the text. */
-export function ContentChecklist({ detail, onLocate, t, format }: { detail: KnowledgeDetailResponse; onLocate: (excerpt: string) => void; t: Translate; format: Format }) {
+export function ContentChecklist({ detail, onLocate, t, format }: { detail: KnowledgeDetailResponse; onLocate: (target: ChecklistTarget) => void; t: Translate; format: Format }) {
   const markdown = detail.markdown_text ?? "";
   const list = useMemo(() => contentChecklist(markdown), [markdown]);
   const pages = detail.document_layout?.pages.length ?? 0;
@@ -204,9 +207,9 @@ export function ContentChecklist({ detail, onLocate, t, format }: { detail: Know
     return Array.isArray(warnings) ? warnings : [];
   });
   const row = (label: string, value: string | number) => <div className="station-check-row"><span>{label}</span><strong>{value}</strong></div>;
-  const items = (entries: ChecklistItem[]) => entries.length ? (
-    <ul className="station-check-items">{entries.slice(0, 50).map(item => (
-      <li key={item.key}><button className="text-link" onClick={() => onLocate(item.excerpt)} type="button"><FileText size={16} /> {item.excerpt}</button></li>
+  const items = (entries: ChecklistItem[], kind: ChecklistTarget["kind"]) => entries.length ? (
+    <ul className="station-check-items">{entries.slice(0, 50).map((item, index) => (
+      <li key={item.key}><button className="text-link" onClick={() => onLocate({ kind, index, offset: item.offset, length: item.excerpt.length })} type="button"><FileText size={16} /> {item.excerpt}</button></li>
     ))}</ul>
   ) : <small className="field-note">{t("stationChecklistNone")}</small>;
   return (
@@ -214,36 +217,59 @@ export function ContentChecklist({ detail, onLocate, t, format }: { detail: Know
       {row(t("stationChecklistPages"), pages || "-")}
       {row(t("stationChecklistCharacters"), list.characters)}
       {row(t("stationChecklistTables"), list.tables.length)}
-      {items(list.tables)}
+      {items(list.tables, "table")}
       {row(t("stationChecklistImages"), list.images.length)}
-      {items(list.images)}
+      {items(list.images, "image")}
       {row(t("stationChecklistLowConfidence"), lowConfidence.length)}
       {lowConfidence.length ? <ul className="station-check-items">{lowConfidence.slice(0, 50).map((warning, index) => (
         <li key={index}>{format("stationChecklistLowConfidenceItem", { page: warning.page ?? "-", message: warning.message ?? "" })}</li>
       ))}</ul> : <small className="field-note">{t("stationChecklistNone")}</small>}
-      <small className="field-note">{t("stationChecklistEditHint")}</small>
+      {detail.document.capabilities?.can_edit_chunks && detail.content_edit_mode && detail.content_edit_mode !== "readonly" ? <small className="field-note">{t("stationChecklistEditHint")}</small> : null}
     </div>
   );
 }
 
-/** Scroll the viewer to the first occurrence of `excerpt` and select it (check list "locate"). */
-export function locateText(viewer: HTMLElement | null, excerpt: string): boolean {
-  if (!viewer || !excerpt) return false;
-  const walker = document.createTreeWalker(viewer, NodeFilter.SHOW_TEXT);
-  const needle = excerpt.slice(0, 20);
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const index = node.textContent?.indexOf(needle) ?? -1;
-    if (index < 0) continue;
-    const range = document.createRange();
-    range.setStart(node, index);
-    range.setEnd(node, index + needle.length);
-    const selection = window.getSelection();
-    selection?.removeAllRanges();
-    selection?.addRange(range);
-    node.parentElement?.scrollIntoView({ block: "center" });
-    return true;
+/** Centre a text range in every scrolling box around it, then in the window. */
+function showRange(range: Range) {
+  for (let box = range.startContainer.parentElement; box; box = box.parentElement) {
+    if (box.scrollHeight <= box.clientHeight || !["auto", "scroll"].includes(getComputedStyle(box).overflowY)) continue;
+    const at = range.getBoundingClientRect(), frame = box.getBoundingClientRect();
+    // Instant: the next measurement needs the final position, also in a box with smooth scrolling.
+    box.scrollTo({ top: box.scrollTop + at.top - frame.top - (box.clientHeight - at.height) / 2, behavior: "instant" });
   }
-  return false;
+  const at = range.getBoundingClientRect();
+  // On phones the tab bar covers the bottom of the page; the page declares that height as its scroll padding.
+  const covered = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+  if (at.top < 0 || at.bottom > window.innerHeight - covered) window.scrollBy(0, at.top - (window.innerHeight - at.height) / 2);
+  const selection = window.getSelection();
+  selection?.removeAllRanges();
+  selection?.addRange(range);
+}
+
+export type ChecklistTarget = { kind: "table" | "image"; index: number; offset: number; length: number };
+
+/** STAGE442-005: show one table or image of the check list. The Markdown view holds the exact text, so the offset finds
+ * it; the reading view shows elements without their Markdown, so the one with the same position in the list is used. */
+export function locateChecklistItem(viewer: HTMLElement | null, target: ChecklistTarget): boolean {
+  const source = viewer?.querySelector(".canonical-markdown-source code");
+  if (source) {
+    const walker = document.createTreeWalker(source, NodeFilter.SHOW_TEXT);
+    let before = 0;
+    for (let node = walker.nextNode() as Text | null; node; node = walker.nextNode() as Text | null) {
+      if (target.offset < before + node.length) {
+        const start = target.offset - before, range = document.createRange();
+        range.setStart(node, start);
+        range.setEnd(node, Math.min(node.length, start + target.length));
+        showRange(range);
+        return true;
+      }
+      before += node.length;
+    }
+    return false;
+  }
+  const shown = viewer?.querySelectorAll<HTMLElement>(target.kind === "table" ? "table" : "img, [role=img]")[target.index];
+  shown?.scrollIntoView({ block: "center" });
+  return Boolean(shown);
 }
 
 /** CHUNK442-003: overlap banner with the "only overlapping" filter. */

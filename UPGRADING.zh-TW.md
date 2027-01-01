@@ -31,9 +31,13 @@
 
      下一次 `helm upgrade` 會重新啟動 Worker 與 Beat；Frontend 與 Backend 沒有使用自動擴展時也會
      一起啟動。**設定 `autoscaling.frontend.enabled` 或 `autoscaling.backend.enabled` 時，該元件會
-     停在 0**：自動擴展在 0 時暫停，chart 又把 Pod 數交給它決定，而 `helm upgrade --wait` 仍會回報
-     成功。請在該版最後一次 `helm upgrade` 之後，自行調回 `replicaCount` 的數量，自動擴展就會
-     恢復運作。
+     停在 0**：自動擴展在 0 時暫停，chart 又把 Pod 數交給它決定。請自行調回 `replicaCount` 的
+     數量，自動擴展就會恢復運作。
+
+     - Frontend 使用自動擴展：`helm upgrade --wait` 會在該元件仍為 0 時回報成功。請在該版最後
+       一次 `helm upgrade` 之後調整。
+     - 只有 Backend 使用自動擴展：新的 Frontend 會等待 Backend，`helm upgrade --wait` 會逾時。
+       請在指令執行期間調整 Backend。
 
      ```sh
      kubectl --context <context> -n <namespace> scale deployment --replicas=<replicaCount> -l 'app.kubernetes.io/instance=<release>,app.kubernetes.io/component=<frontend 或 backend>'
@@ -76,11 +80,13 @@
 
 只還原資料庫副本時，搜尋索引、物件儲存與圖譜仍保留升級後寫入的內容。還原後的資料庫不會
 指向這些內容，所以舊版不會使用它們。升級後才發布的文件在回復後會消失，請重新發布。
+升級後切換版本、停用或刪除的文件，要連同 OpenSearch snapshot 一起還原才搜尋得到。
 
 ## 移轉目標
 
 | 版本 | 移轉目標 | Checksum（Flyway） | 新增的移轉 |
 | --- | --- | --- | --- |
+| 0.6.7 | 095 | `651259154` | V095 |
 | 0.6.6 | 094 | `62678933` | V094 |
 | 0.6.5 | 093 | `-1164497295` | V077–V093 |
 | 0.6.4 | 076 | `1639485671` | V076 |
@@ -104,6 +110,25 @@
 「—」表示該版的移轉契約對基線與一般移轉各列一組 checksum，請以該版安裝包內的移轉契約為準。
 
 ## 各版注意事項
+
+### 升級到 0.6.7（從 0.6.6）
+
+- **整合 API：請檢查會讀取引用標題的應用程式。** `url_citation` 的 `title` 改為引用文件的名稱。需要引用內容開頭文字的應用程式，請改讀 `nomosmart:citation` 的 `title`；要把每份文件只列一次，請用 `nomosmart:referenced_documents`。使用升級前的 `Idempotency-Key` 重試時，會回傳當時儲存的回應與原本的標題。
+- **監控：請用 `/api/v1/ready` 偵測 Neo4j 停止。** `/api/v1/ready/serving` 不再包含 `neo4j`，讓 Kubernetes 在 Neo4j 停止時仍保留後端 Pod 的服務。
+- **執行 1 個移轉 V095。** `MIGRATION_REQUIRED_VERSION` 設為 `095`、`MIGRATION_REQUIRED_CHECKSUM` 設為 `651259154`（安裝包內的 Compose 範本與 Helm values 已帶入）。V095 為 `active_version_manifests` 新增一個索引，建立期間不會停止寫入，也不會改變資料。如果移轉中途停止，再執行一次即可，會取代未完成的索引。如果移轉回報有失敗的 095 移轉，請先在應用程式的資料庫刪除該筆紀錄，再執行一次移轉：`DELETE FROM public.flyway_schema_history WHERE version = '095' AND NOT success`。
+- **升級前請備份 PostgreSQL，並建立 OpenSearch snapshot。** 先停止 Frontend、Backend、Worker 與 Beat，讓兩者停在同一個時間點。snapshot 的做法與 [0.6.5 說明](#升級到-065從-064)相同：0.6.6 內建的 OpenSearch 同樣需要該處說明的 override；snapshot 請命名為 `pre-0.6.7`。
+- **由安裝工具建立的 Helm 部署**要分兩次升級，V095 才會執行；見[通用步驟](#通用步驟)第 4 步。
+- **Compose 的入口服務（edge）。** `up -d` 會重建 `edge`，並等 Backend 與 Frontend 正常後才啟動，所以網站中斷的時間約等於這兩個服務的啟動時間（約半分鐘）。自訂的 `EDGE_IMAGE` 必須以官方 nginx 1.27.3 以上版本為基底。如果改過 `BACKEND_EDGE_UPSTREAM` 或 `FRONTEND_EDGE_UPSTREAM`，請使用 Compose 服務名稱或完整的 DNS 名稱，見[部署指南](deploy/README.md)。如果使用自己修改過的 `nginx.conf.template` 或 `17-public-origin-config.sh`，請以 0.6.7 的檔案重新修改。
+- **使用 CloudNativePG 連線池的 Helm 部署。** 0.6.5 與 0.6.6 的安裝包缺少建立連線池的範本，所以設定 `postgresql.pooler.enabled=true` 時，應用程式沒有連線池可以連線。0.6.7 的安裝包已補上。如果曾關閉這個設定或自行建立連線池，升級前請檢查 values。
+- **設定。** 沒有新增或移除的設定，也不會重建搜尋索引。部署時會在 Neo4j 新增四個索引。
+- **升級後的行為。**
+  - 報表的無答案率可能改變，過去的期間也一樣：現在會計算英文沒有答案的提問，總覽不再計入標為需修正的回答。
+  - 有引用率可能變低，過去的期間也一樣：只計算回答裡真的附有引用的提問。報表的日期範圍改用瀏覽器的時區，所以同一天的數字可能和之前不同。
+  - 文件無法回答問題時，中文提問的回覆現在通常以「無法確認」開頭，其他語言通常以「This cannot be confirmed」開頭，整合 API 的回覆也一樣（`nomosmart:answer_status` 不變）。無答案率、「待補知識的問題」與批次驗證都依這個開頭判斷；回覆由模型撰寫，少數可能用其他說法，這些不會計入。升級前儲存的回覆不會改寫，所以當時用其他說法回覆的問題，要再問一次才會列入。
+  - 升級前跑過的批次會出現在批次驗證紀錄。重跑會呼叫模型，可能產生費用。原本指定多份文件的批次，重跑時會詢問整個專案。
+  - 既有資料、登入工作階段與 API 金鑰都可繼續使用。
+- **版本回復。** 資料庫已執行 V095 時，0.6.6 不會啟動。要回到 0.6.6，必須還原升級前的 PostgreSQL 備份，並搭配 0.6.6 的映像與設定；Compose 也要換回 0.6.6 的 edge 檔案。請在應用程式停止時刪除應用程式的資料庫，再把備份還原到新建的資料庫；不要直接還原到既有資料庫上。升級後如果曾發布、切換版本、停用或刪除文件，也要還原 OpenSearch snapshot，搜尋才會和還原後的資料庫一致。請使用 0.6.6 的設定與 snapshot `pre-0.6.7`：其中的索引都還在（可用 `GET _snapshot/pre-upgrade/pre-0.6.7` 列出），請逐一刪除，再照 0.6.5 說明的方式還原。圖譜資料庫不需要還原。升級後才發布的文件，回復後要重新發布（見[通用步驟](#通用步驟)的版本回復）。
+- 以 `--purpose signed-release` 驗證安裝包，把映像標籤改為 0.6.7，重新啟動 Frontend、Backend、Worker 與 Beat。
 
 ### 升級到 0.6.6（從 0.6.5）
 

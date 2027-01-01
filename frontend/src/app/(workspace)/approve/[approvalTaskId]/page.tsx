@@ -30,7 +30,7 @@ import {
   XCircle
 } from "lucide-react";
 import { AppShell, StatusBadge, StatusToneBadge, ToneBadge, statusLabel } from "@/components/AppShell";
-import { ApprovalRoute, approvalPeople } from "@/components/approval/ApprovalRoute";
+import { ApprovalRoute, approvalPeople, approvalTaskProgress } from "@/components/approval/ApprovalRoute";
 import { ApprovalVersionChangesSection } from "@/components/approval/ApprovalVersionChanges";
 import { Modal } from "@/components/Modal";
 import { ApprovalEvidenceViewer } from "@/components/ApprovalEvidenceViewer";
@@ -42,6 +42,9 @@ import { formatDateTime } from "@/lib/dateFormat";
 import { t as translate } from "@/lib/i18n";
 import { useReadResource } from "@/lib/useReadResource";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
+import { graphTagCount } from "@/lib/documentGraph";
+import { evidenceLanguageModel } from "@/lib/submissionReadiness";
+import { sourceTypeLabel } from "@/components/projectImport/importDocumentModel";
 import { resolvedSourceMappings } from "@/lib/markdownSourceMapping";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 
@@ -172,9 +175,9 @@ export default function ApprovalDetailPage() {
     owners: people.owners,
     stage: liveDetail.task.review_stage,
     submittedAt: formatDateTime(liveDetail.task.submitted_at, locale),
-    status: liveDetail.task.status,
+    versionStatus: liveDetail.version.status,
     priority: liveDetail.request.priority,
-    sourceType: liveDetail.document.source_type
+    source: sourceTypeLabel({ sourceType: liveDetail.document.source_type }, t, format)
   } : null;
 
   const displayChunks = useMemo(() => {
@@ -205,7 +208,6 @@ export default function ApprovalDetailPage() {
   const displayConversations = useMemo<ApprovalConversation[]>(() => liveDetail?.chat_records.length
     ? approvalConversationsFromRecords(liveDetail.chat_records, { locale, t, format, document: approval?.document ?? null, version: approval?.version ?? null })
     : [], [approval?.document, approval?.version, format, liveDetail, locale, t]);
-  const tags = useMemo(() => Array.from(new Set(displayChunks.flatMap((chunk) => chunk.tags))), [displayChunks]);
 
   if (!approval && !loadPending) {
     const notFound = liveErrorStatus === 404;
@@ -233,6 +235,8 @@ export default function ApprovalDetailPage() {
     chunkIndex: chunk.index,
     tagDetails: chunk.tagDetails.map(tag => ({ id: tag.tag_id, text: tag.tag_text, source: tag.source }))
   }));
+  const graphDocumentTags = (liveDetail?.document_tags ?? []).map(tag => ({ id: tag.tag_id, text: tag.tag_text, source: tag.source }));
+  const tagCount = graphTagCount(graphChunks, graphDocumentTags);
   const currentStageLabel = stageLabel(approval.stage, t);
   const readOnly = liveDetail?.read_only ?? true;
   const readOnlyReason = readOnlyReasonLabel(liveDetail?.read_only_reason, t);
@@ -296,6 +300,8 @@ export default function ApprovalDetailPage() {
     try {
       const result = await publishDocumentVersion(apiFetch, liveDetail.version.id, { lock_version: liveDetail.version.lock_version, impact_confirmed: true });
       setResult(format("approvalPublishedGeneration", { generation: result.publication_generation }));
+      const refreshed = await getApprovalTask(apiFetch, liveDetail.task.id).catch(() => null);
+      if (refreshed) setLiveDetail(refreshed);
     } catch (error) {
       setPublishError(operationalErrorMessage(error, t, format, "approvalPublishFailed"));
     } finally {
@@ -310,23 +316,17 @@ export default function ApprovalDetailPage() {
       breadcrumb={[{ label: t("approval"), href: "/approve" }, { label: `${approval.document} ${approval.version}` }]}
       subtitle={<span className="approval-badges approval-detail-meta">
         <span className="approval-version-label">{approval.version}</span>
-        <StatusToneBadge status={approval.status} />
+        <StatusToneBadge status={approval.versionStatus} />
         <ToneBadge tone="info">{currentStageLabel}</ToneBadge>
         <ToneBadge className="approval-priority" tone={approval.priority === "High" ? "danger" : "neutral"}>{priorityLabel(approval.priority, t)}</ToneBadge>
       </span>}
     >
       <div className="submission-page approval-detail-page">
         {readOnly ? (
-          <FeedbackMessage tone="info">
-            <ShieldCheck size={18} />
-            <span><strong>{t("approvalReadOnlyEvidence")}</strong><small>{readOnlyReason}</small></span>
-          </FeedbackMessage>
+          <FeedbackMessage tone="info" title={t("approvalReadOnlyEvidence")}>{readOnlyReason}</FeedbackMessage>
         ) : null}
         {ownerFallback ? (
-          <FeedbackMessage tone="info">
-            <ShieldCheck size={18} />
-            <span><strong>{t("approvalOwnerFallbackTitle")}</strong><small>{t("approvalOwnerFallbackNotice")}</small></span>
-          </FeedbackMessage>
+          <FeedbackMessage tone="info" title={t("approvalOwnerFallbackTitle")}>{t("approvalOwnerFallbackNotice")}</FeedbackMessage>
         ) : null}
 
         <section className="approval-context-strip" aria-label={t("approvalSubmissionInfo")}>
@@ -344,15 +344,15 @@ export default function ApprovalDetailPage() {
                 <div className="submission-section-title"><FileText size={18} /><h3>{t("documentSummary")}</h3></div>
                 <div className="submission-document-identity">
                   <span className="submission-file-icon"><FileText size={20} /></span>
-                  <div><strong>{approval.document}</strong><small>{approval.sourceType} · {liveDetail?.version.canonical_extension || liveDetail?.version.mime_type || t("approvalArtifactUnknown")} · {liveDetail?.version.file_size ? format("approvalFileSizeBytes", { count: liveDetail.version.file_size }) : t("approvalFileSizeUnknown")}</small></div>
-                  <StatusToneBadge status={approval.status} />
+                  <div><strong>{approval.document}</strong><small>{approval.source} · {liveDetail?.version.canonical_extension || liveDetail?.version.mime_type || t("approvalArtifactUnknown")} · {liveDetail?.version.file_size ? format("approvalFileSizeBytes", { count: liveDetail.version.file_size }) : t("approvalFileSizeUnknown")}</small></div>
+                  <StatusToneBadge status={approval.versionStatus} />
                 </div>
                 <dl className="submission-detail-list">
                   <div><dt>{t("projectImportCurrentVersion")}</dt><dd>{approval.version}</dd></div>
-                  <div><dt>{t("approvalDocumentStatus")}</dt><dd>{statusLabel(approval.status, t)}</dd></div>
+                  <div><dt>{t("approvalDocumentStatus")}</dt><dd>{statusLabel(approval.versionStatus, t)}</dd></div>
                   <div><dt>{t("approvalCreator")}</dt><dd>{approval.editor}</dd></div>
                   <div><dt>{t("approvalSubmittedAt")}</dt><dd>{approval.submittedAt}</dd></div>
-                  <div><dt>{t("pipelineStatus")}</dt><dd className="submission-positive"><CheckCircle2 size={16} /> {t("pipelineWaiting")} {currentStageLabel}</dd></div>
+                  <div><dt>{t("pipelineStatus")}</dt><dd className={liveDetail?.task.status === "approved" ? "submission-positive" : undefined}>{liveDetail?.task.status === "approved" ? <CheckCircle2 size={16} /> : liveDetail?.task.status === "pending" ? <Clock3 size={16} /> : <XCircle size={16} />} {liveDetail ? approvalTaskProgress(liveDetail, t) : ""}</dd></div>
                   <div><dt>{t("approvalEvidenceFreshness")}</dt><dd className={liveDetail?.evidence_stale ? "field-error" : "submission-positive"}>{liveDetail?.evidence_stale ? t("approvalEvidenceStale") : t("approvalEvidenceCurrent")}</dd></div>
                 </dl>
               </section>
@@ -367,7 +367,7 @@ export default function ApprovalDetailPage() {
                   <span><BarChart3 size={16} /><strong>{contentCounts.chart}</strong><small>{t("chunkChart")}</small></span>
                 </div>
                 {evidenceManifest?.extraction_summary ? <dl className="submission-model-list station-summary-list"><div><dt>{t("evidenceReferenceCount")}</dt><dd>{evidenceManifest.extraction_summary.reference_count ?? 0}</dd></div><div><dt>{t("evidenceUnresolvedReferenceCount")}</dt><dd>{evidenceManifest.extraction_summary.unresolved_reference_count ?? 0}</dd></div><div><dt>{t("evidenceOverlapGroupCount")}</dt><dd>{evidenceManifest.extraction_summary.overlap_group_count ?? 0}</dd></div></dl> : null}
-                <dl className="submission-model-list"><div><dt>LLM</dt><dd>{manifestModels.find((model) => model.type === "Chat")?.name ?? t("approvalByVersionMetadata")}</dd></div><div><dt>Embedding</dt><dd>{manifestModels.find((model) => model.type === "Embedding")?.name ?? t("approvalByVersionMetadata")}</dd></div><div><dt>{t("approvalAverageConfidence")}</dt><dd>{averageConfidence}%</dd></div></dl>
+                <dl className="submission-model-list"><div><dt>LLM</dt><dd>{evidenceLanguageModel(manifestModels) ?? t("approvalByVersionMetadata")}</dd></div><div><dt>Embedding</dt><dd>{manifestModels.find((model) => model.type === "Embedding")?.name ?? t("approvalByVersionMetadata")}</dd></div><div><dt>{t("approvalAverageConfidence")}</dt><dd>{averageConfidence}%</dd></div></dl>
               </section>
 
               <section className="submission-section submission-graph-section">
@@ -378,7 +378,7 @@ export default function ApprovalDetailPage() {
                 <div className="graph-summary-row">
                   <span><FileText size={18} /><small>{t("approvalGraphDocument")}</small><strong>1</strong><em>{t("submitReviewDocumentNode")}</em></span>
                   <span><MessageSquareText size={18} /><small>{t("approvalGraphChunk")}</small><strong>{evidenceManifest?.graph?.chunk_count ?? 0}</strong><em>{t("submitReviewChunkNode")}</em></span>
-                  <span><Tags size={18} /><small>{t("approvalGraphTag")}</small><strong>{tags.length}</strong><em>{t("approvalTagNode")}</em></span>
+                  <span><Tags size={18} /><small>{t("approvalGraphTag")}</small><strong>{tagCount}</strong><em>{t("approvalTagNode")}</em></span>
                   <span><Network size={18} /><small>{t("approvalGraphEdges")}</small><strong>{evidenceManifest?.graph?.edge_count ?? 0}</strong><em>{t("approvalTraceableRelation")}</em></span>
                 </div>
                 <div className="submission-graph-detail">
@@ -434,7 +434,7 @@ export default function ApprovalDetailPage() {
 
             <section className="submission-section approval-validation-section">
               <div className="submission-section-title"><Table2 size={18} /><h3>{t("batchValidation")}</h3></div>
-              {(evidenceManifest?.validation?.runs ?? []).length ? (evidenceManifest?.validation?.runs ?? []).map((run) => <div className="approval-validation-result" key={run.id}><CheckCircle2 size={20} /><div><strong>{run.status}</strong><p>{run.completed} / {run.total} · {t("statusFailed")} {run.failed}</p><small>{run.id}</small></div></div>) : <div className="approval-validation-result"><Clock3 size={20} /><div><strong>{t("approvalNoLiveValidationEvidence")}</strong><p>{t("approvalNoLiveValidationEvidenceHelp")}</p><small>{t("approvalScope")}{t("labelColon")}{approval.document} · {approval.version}</small></div></div>}
+              {(evidenceManifest?.validation?.runs ?? []).length ? (evidenceManifest?.validation?.runs ?? []).map((run) => <div className="approval-validation-result" key={run.id}><CheckCircle2 size={20} /><div><strong>{statusLabel(run.status, t)}</strong><p>{run.completed} / {run.total} · {t("statusFailed")} {run.failed}</p><small>{run.id}</small></div></div>) : <div className="approval-validation-result"><Clock3 size={20} /><div><strong>{t("approvalNoLiveValidationEvidence")}</strong><p>{t("approvalNoLiveValidationEvidenceHelp")}</p><small>{t("approvalScope")}{t("labelColon")}{approval.document} · {approval.version}</small></div></div>}
             </section>
           </section>
 
@@ -442,7 +442,7 @@ export default function ApprovalDetailPage() {
             {liveDetail ? <ApprovalRoute detail={liveDetail} showRecords /> : null}
             <ApprovalVersionChangesSection apiFetch={apiFetch} approvalTaskId={params.approvalTaskId} />
             <footer aria-busy={publishingVersion} className="approval-side-card approval-decision-bar">
-              {decisionOutcome ? (
+              {decisionOutcome && !decision ? (
                 decisionOutcome.kind === "error" ? <FeedbackMessage title={decisionUnknown ? t("feedbackWarningTitle") : localize(decisionOutcome.title)} actions={decisionUnknown ? <button className="action-button secondary" type="button" onClick={() => {
                   if (liveDetail) getApprovalTask(apiFetch, liveDetail.task.id).then(value => { setLiveDetail(value); setDecisionOutcome(null); }).catch(() => undefined);
                 }}><RefreshCw size={16} /> {t("feedbackQueryOutcome")}</button> : undefined}>{localize(decisionOutcome.detail)}</FeedbackMessage> : null
@@ -474,9 +474,9 @@ export default function ApprovalDetailPage() {
         </div>
       </div>
 
-      {graphOpen ? <Modal onEscape={() => setGraphOpen(false)} aria-labelledby="approval-graph-title" className="modal-panel document-graph-modal"><div className="modal-header"><div><p className="eyebrow">{format("approvalStagingGraphVersion", { version: approval.version })}</p><h2 id="approval-graph-title">{t("approvalPreReviewGraphPreview")}</h2></div><button aria-label={t("closeDialog")} className="icon-button" onClick={() => setGraphOpen(false)} type="button"><X size={18} /></button></div><DocumentGraphPreview documentTags={(liveDetail?.document_tags ?? []).map(tag => ({ id: tag.tag_id, text: tag.tag_text, source: tag.source }))} documentTitle={approval.document} graphChunks={graphChunks} version={approval.version} /></Modal> : null}
+      {graphOpen ? <Modal onEscape={() => setGraphOpen(false)} aria-labelledby="approval-graph-title" className="modal-panel document-graph-modal"><div className="modal-header"><div><p className="eyebrow">{format("approvalStagingGraphVersion", { version: approval.version })}</p><h2 id="approval-graph-title">{t("approvalPreReviewGraphPreview")}</h2></div><button aria-label={t("closeDialog")} className="icon-button" onClick={() => setGraphOpen(false)} type="button"><X size={18} /></button></div><DocumentGraphPreview documentTags={graphDocumentTags} documentTitle={approval.document} graphChunks={graphChunks} version={approval.version} /></Modal> : null}
 
-      {decision ? <Modal onEscape={() => { if (!submittingDecision) closeDecision(); }} aria-labelledby="approval-decision-title" className="modal-panel approval-decision-modal"><div className="modal-header"><div><p className="eyebrow">{currentStageLabel}</p><h2 id="approval-decision-title">{decision === "approve" ? t("approvalApproveDocumentVersion") : t("approvalRejectDocumentVersion")}</h2></div><button aria-label={t("closeDialog")} className="icon-button" onClick={closeDecision} type="button"><X size={18} /></button></div><p>{approval.document} · {approval.version}</p><label><span>{decision === "approve" ? t("approvalCommentOptional") : t("rejectionReasonRequired")}</span><textarea aria-invalid={!canSubmitApprovalDecision(decision, comment)} autoFocus onChange={(event) => setComment(event.target.value)} placeholder={decision === "approve" ? t("approvalApproveCommentPlaceholder") : t("approvalRejectReasonPlaceholder")} rows={4} value={comment} /></label>{decision === "reject" && !canSubmitApprovalDecision(decision, comment) ? <FeedbackField>{t("rejectionReasonError")}</FeedbackField> : null}<div className="modal-actions"><button className="action-button secondary" onClick={closeDecision} type="button">{t("cancel")}</button><button className={`action-button${decision === "reject" ? " danger" : ""}`} disabled={submittingDecision || !canSubmitApprovalDecision(decision, comment)} onClick={() => { void submitDecision(); }} type="button">{decision === "approve" ? t("approvalConfirmApprove") : t("approvalConfirmReject")}</button></div></Modal> : null}
+      {decision ? <Modal onEscape={() => { if (!submittingDecision) closeDecision(); }} aria-labelledby="approval-decision-title" className="modal-panel approval-decision-modal"><div className="modal-header"><div><p className="eyebrow">{currentStageLabel}</p><h2 id="approval-decision-title">{decision === "approve" ? t("approvalApproveDocumentVersion") : t("approvalRejectDocumentVersion")}</h2></div><button aria-label={t("closeDialog")} className="icon-button" onClick={closeDecision} type="button"><X size={18} /></button></div><p>{approval.document} · {approval.version}</p><label><span>{decision === "approve" ? t("approvalCommentOptional") : t("rejectionReasonRequired")}</span><textarea aria-invalid={!canSubmitApprovalDecision(decision, comment)} autoFocus onChange={(event) => setComment(event.target.value)} placeholder={decision === "approve" ? t("approvalApproveCommentPlaceholder") : t("approvalRejectReasonPlaceholder")} rows={4} value={comment} /></label>{decision === "reject" && !canSubmitApprovalDecision(decision, comment) ? <FeedbackField>{t("rejectionReasonError")}</FeedbackField> : null}{decisionOutcome?.kind === "error" ? <FeedbackMessage tone="error" title={localize(decisionOutcome.title)}>{localize(decisionOutcome.detail)}</FeedbackMessage> : null}<div className="modal-actions"><button className="action-button secondary" onClick={closeDecision} type="button">{t("cancel")}</button><button className={`action-button${decision === "reject" ? " danger" : ""}`} disabled={submittingDecision || decisionUnknown || !canSubmitApprovalDecision(decision, comment)} onClick={() => { void submitDecision(); }} type="button">{decision === "approve" ? t("approvalConfirmApprove") : t("approvalConfirmReject")}</button></div></Modal> : null}
     </AppShell>
   );
 }

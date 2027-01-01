@@ -28,6 +28,7 @@ from app.db.models import (
     Project,
     ProjectOwner,
     ReviewRecord,
+    User,
     ValidationQuestion,
     ValidationRun,
     ValidationRunItem,
@@ -110,6 +111,7 @@ class ReviewRecordListItem(BaseModel):
     document_version_id: UUID
     review_stage: str
     reviewer_id: UUID
+    reviewer_name: str | None = None
     status: str
     comment: str | None
     created_at: datetime
@@ -274,19 +276,20 @@ def cancel_approval_request(approval_request_id: UUID, request: Request, context
 
 
 @router.get("/review-records", response_model=list[ReviewRecordListItem])
-def list_review_records(project_id: UUID | None = None, document_id: UUID | None = None, document_version_id: UUID | None = None, offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> list[ReviewRecord]:
+def list_review_records(project_id: UUID | None = None, document_id: UUID | None = None, document_version_id: UUID | None = None, offset: int = Query(default=0, ge=0), limit: int = Query(default=50, ge=1, le=200), context: IdentityContext = Depends(get_identity_context), session: Session = Depends(get_db)) -> list[ReviewRecordListItem]:
     visible = set(context.visible_project_ids)
     if project_id is not None:
         _get_scoped_project(session, project_id, context)
         visible = {project_id}
     if not visible:
         return []
-    statement = select(ReviewRecord).where(ReviewRecord.project_id.in_(visible))
+    statement = select(ReviewRecord, User.display_name).outerjoin(User, User.id == ReviewRecord.reviewer_id).where(ReviewRecord.project_id.in_(visible))
     if document_id:
         statement = statement.where(ReviewRecord.document_id == document_id)
     if document_version_id:
         statement = statement.where(ReviewRecord.document_version_id == document_version_id)
-    return list(session.scalars(statement.order_by(ReviewRecord.created_at.desc()).offset(offset).limit(limit)))
+    rows = session.execute(statement.order_by(ReviewRecord.created_at.desc()).offset(offset).limit(limit))
+    return [ReviewRecordListItem.model_validate(record, from_attributes=True).model_copy(update={"reviewer_name": name}) for record, name in rows]
 
 
 @router.get("/validation-questions", response_model=list[ValidationQuestionResponse])

@@ -61,7 +61,7 @@ from app.domain.upload_content import UploadContent
 from app.domain.public_api_controls import begin_idempotent_operation, complete_idempotent_operation, require_idempotency_key
 from app.domain.model_usage import record_model_usage
 from app.domain.reference_events import create_source_reference_events
-from app.domain.review_publish import resolve_review_route, submit_review
+from app.domain.review_publish import document_processing_finalizing, resolve_review_route, submit_review
 from app.domain.submission_evidence import build_submission_evidence
 from app.domain.system_prompts import resolve_system_prompt
 from app.integrations.provider_http import provider_retry, retry_policy_for
@@ -835,6 +835,9 @@ def get_document_version_submission_evidence(
     project = _get_scoped_project(session, project_id, context)
     document, version = _scoped_document_version(session, project.id, document_id, version_id)
     projection = build_submission_evidence(session, project=project, document=document, version=version)
+    # Submitting is refused until the worker has released the document; the answer says so instead of "ready". It stays
+    # out of the evidence itself, whose revision must not change when the document is released.
+    finalizing = projection.next_stage_allowed and document_processing_finalizing(session, version.id)
     detail = _knowledge_detail_response(session, project, document, version, context)
     capabilities = project_capabilities(
         session,
@@ -914,8 +917,8 @@ def get_document_version_submission_evidence(
         evidence_revision=projection.evidence_revision,
         lock_version=version.lock_version,
         generated_at=projection.generated_at,
-        next_stage_allowed=projection.next_stage_allowed,
-        block_reasons=projection.block_reasons,
+        next_stage_allowed=projection.next_stage_allowed and not finalizing,
+        block_reasons=[*projection.block_reasons, "document_processing_finalizing"] if finalizing else projection.block_reasons,
         can_submit_review=bool(capabilities["can_submit_review"]),
         creator=summary["creator"],
         manager=summary["manager"],

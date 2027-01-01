@@ -1,7 +1,6 @@
 // Document chat test model: types and pure helpers (split from the chat-test page, OPT424-038).
-import { UiValidationError } from "@/lib/transportError";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
-import { type ChatTurnContext, type ValidationRunResponse, type ProjectChatCitation } from "@/lib/api";
+import { type ChatTurnContext, type KnowledgeDetailResponse, type ValidationRunResponse, type ProjectChatCitation } from "@/lib/api";
 import { type TranslationKey } from "@/lib/i18nClient";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
 
@@ -42,37 +41,17 @@ export function validationEntries(run: ValidationRunResponse, t: Translate, form
   }));
 }
 
-export function parseCsv(text: string) {
-  const rows: string[][] = [];
-  let row: string[] = [];
-  let cell = "";
-  let inQuotes = false;
-  for (let index = 0; index < text.length; index += 1) {
-    const character = text[index];
-    if (inQuotes) {
-      if (character === '"' && text[index + 1] === '"') {
-        cell += '"';
-        index += 1;
-      } else if (character === '"') inQuotes = false;
-      else cell += character;
-      continue;
-    }
-    if (character === '"') inQuotes = true;
-    else if (character === ",") {
-      row.push(cell);
-      cell = "";
-    } else if (character === "\n" || character === "\r") {
-      if (character === "\r" && text[index + 1] === "\n") index += 1;
-      row.push(cell);
-      if (row.some((value) => value.trim())) rows.push(row);
-      row = [];
-      cell = "";
-    } else cell += character;
-  }
-  if (inQuotes) throw new UiValidationError("projectChatCsvUnclosedQuote");
-  row.push(cell);
-  if (row.some((value) => value.trim())) rows.push(row);
-  return rows;
+/** What an empty conversation says: the invitation to ask only when this version can be asked here. */
+export function emptyConversationKey(detail: Pick<KnowledgeDetailResponse, "chat_access"> | null, failed: boolean): TranslationKey {
+  if (failed) return "documentChatUnavailable";
+  if (!detail) return "loadingData";
+  if (documentChatReady(detail)) return "emptyConversation";
+  return detail.chat_access?.mode === "published" || detail.chat_access?.mode === "history_only" ? "documentChatReadOnly" : "documentChatNotReady";
+}
+
+/** This unpublished version is extracted and indexed: it can be asked here and submitted for review. */
+export function documentChatReady(detail: Pick<KnowledgeDetailResponse, "chat_access"> | null): boolean {
+  return detail?.chat_access?.mode === "staging" && detail.chat_access.query_enabled;
 }
 
 export function retrievalErrorMessage(error: unknown, t: Translate, format: Format) {

@@ -83,6 +83,8 @@ type ReviewRecordResponse = {
   id: string;
   review_stage: string;
   reviewer_id: string;
+  /** Display name of the person who decided; null when it is not recorded. */
+  reviewer_name?: string | null;
   delegated_from_user_id: string | null;
   status: string;
   comment: string | null;

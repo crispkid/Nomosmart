@@ -15,10 +15,17 @@ import { Modal } from "@/components/Modal";
 import { ChunkMarkdownView, selectChunkMarkdownSource } from "@/components/ChunkMarkdownView";
 import { SafeMarkdown } from "@/components/SafeMarkdown";
 import { chunkContentPreview } from "@/lib/documentGraph";
-import { useI18n } from "@/lib/i18nClient";
+import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import type { ProjectChatCitation } from "@/lib/api";
 
 type SelectedCitation = { citation: ProjectChatCitation; ordinal: number };
+
+// Like the knowledge page, every kind of text (paragraph, list, heading…) is called text.
+function contentTypeKey(contentType: string): TranslationKey {
+  if (contentType === "image") return "graphContentImage";
+  if (contentType === "table") return "graphContentTable";
+  return contentType === "chart" ? "graphContentChart" : "graphContentText";
+}
 
 // Card title: short content preview of the excerpt, else "Chunk N", else the untitled label.
 function chatCitationTitle(
@@ -110,7 +117,7 @@ export function ChatResponseEvidence({
           const metadata = [
             canonicalLabel,
             citation.page ? format("projectChatPageLabel", { page: citation.page }) : null,
-            citation.content_type || null,
+            citation.content_type ? t(contentTypeKey(citation.content_type)) : null,
             citation.via_reference ? t("chatCitationViaReference") : null,
             citation.score !== null && citation.score !== undefined
               ? format("chatCitationScore", { score: citation.score.toFixed(4) })

@@ -11,10 +11,10 @@ import {
 import { formatDateMinute } from "@/lib/dateFormat";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { PROMPT_LIMIT, promptLength } from "@/lib/promptLength";
 import { useReadResource } from "@/lib/useReadResource";
 
 type ProjectPromptType = "Chat" | "Tagging";
-const MAX_LENGTH = 8000;
 
 /**
  * CHG-510 PRMT510-002: the project's own Chat and Tagging prompt layers. The Project Owner saves versions, enables
@@ -55,6 +55,7 @@ export function ProjectPromptEditor({ apiFetch, canEdit, format, modelType, noti
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const blank = !draft.trim();
+  const length = promptLength(draft);
   function edit(next: string) { setDraft(next); onNotice(""); }
 
   async function act(write: () => Promise<unknown>, done: TranslationKey) {
@@ -69,15 +70,16 @@ export function ProjectPromptEditor({ apiFetch, canEdit, format, modelType, noti
     {notice ? <FeedbackMessage tone="success">{notice}</FeedbackMessage> : null}
     <p className="field-note">{prompt ? format("projectPromptsStatus", { version: prompt.current_version_number ?? "—", state: t(prompt.is_active ? "systemEnabled" : "systemDisabled") }) : t("projectPromptsNone")}</p>
     <label className="field-stack"><span>{t("systemPromptContent")}</span>
-      <textarea maxLength={MAX_LENGTH} readOnly={!canEdit || busy} rows={8} value={draft} onChange={(event) => edit(event.target.value)} placeholder={t(modelType === "Chat" ? "projectPromptsChatPlaceholder" : "projectPromptsTaggingPlaceholder")} />
-      <small>{format("systemPromptLength", { count: draft.length, max: MAX_LENGTH })}</small></label>
+      <textarea aria-invalid={length > PROMPT_LIMIT} readOnly={!canEdit || busy} rows={8} value={draft} onChange={(event) => edit(event.target.value)} placeholder={t(modelType === "Chat" ? "projectPromptsChatPlaceholder" : "projectPromptsTaggingPlaceholder")} />
+      <small>{format("systemPromptLength", { count: length, max: PROMPT_LIMIT })}</small></label>
+    {length > PROMPT_LIMIT ? <FeedbackMessage tone="error">{format("systemPromptTooLong", { count: length, max: PROMPT_LIMIT })}</FeedbackMessage> : null}
     {canEdit ? <div className="project-settings-actions">
       <button className="action-button secondary" disabled={busy || !prompt || prompt.is_active || !baseline.trim()} onClick={() => void act(() => activateProjectPrompt(apiFetch, project.id, modelType, prompt?.current_version_id), "systemPromptActivated")} type="button"><Check size={16} />{t("systemEnable")}</button>
       <button className="action-button secondary" disabled={busy || !prompt?.is_active} onClick={() => void act(() => deactivateProjectPrompt(apiFetch, project.id, modelType), "systemPromptDeactivated")} type="button"><X size={16} />{t("systemDisable")}</button>
-      <button className="action-button" disabled={busy || blank || draft === baseline} onClick={() => void act(() => saveProjectPrompt(apiFetch, project.id, modelType, { content: draft, is_active: prompt ? prompt.is_active : true }), "systemPromptSaved")} type="button">{busy ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{t("systemPromptSaveVersion")}</button>
+      <button className="action-button" disabled={busy || blank || length > PROMPT_LIMIT || draft === baseline} onClick={() => void act(() => saveProjectPrompt(apiFetch, project.id, modelType, { content: draft, is_active: prompt ? prompt.is_active : true }), "systemPromptSaved")} type="button">{busy ? <LoaderCircle className="spin" size={16} /> : <Save size={16} />}{t("systemPromptSaveVersion")}</button>
     </div> : null}
     {prompt?.versions.length ? <details className="project-prompt-versions"><summary>{t("systemPromptVersionHistory")}</summary>
-      <ul>{prompt.versions.map((version) => <li key={version.id}><button className="text-link" disabled={!canEdit} onClick={() => edit(version.content)} type="button">{format("systemVersionValue", { version: version.version_number })}</button> · {formatDateMinute(version.created_at, locale)} · {t(version.is_active ? "systemEnabled" : "systemDisabled")}</li>)}</ul>
+      <ul>{prompt.versions.map((version) => <li key={version.id}><button className="text-link" onClick={() => edit(version.content)} type="button">{format("systemVersionValue", { version: version.version_number })}</button> · {formatDateMinute(version.created_at, locale)} · {t(version.is_active ? "systemEnabled" : "systemDisabled")}</li>)}</ul>
     </details> : null}
     <PromptWorkbench apiFetch={apiFetch} canTrial={canEdit} draft={draft} draftScope="project" format={format} modelType={modelType} projectId={project.id} t={t} />
   </div>;

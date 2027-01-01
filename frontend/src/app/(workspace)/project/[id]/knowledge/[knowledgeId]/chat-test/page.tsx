@@ -10,12 +10,13 @@ import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { type ChangeEvent, type FormEvent, type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { CheckCircle2, Download, FileDown, FileText, History, ListChecks, ListFilter, MessageSquarePlus, Send, Upload, X } from "lucide-react";
+import { CheckCircle2, CircleStop, Download, FileDown, FileText, History, ListChecks, ListFilter, MessageSquarePlus, RotateCcw, Send, Upload, X } from "lucide-react";
+import { ValidationUploadPreview } from "@/components/ValidationUploadPreview";
 import { AppShell, StatusBadge, StatusToneBadge, ToneBadge } from "@/components/AppShell";
 import { useProjectName } from "@/lib/useProjectName";
 import { Modal } from "@/components/Modal";
 import { useAuth } from "@/components/AuthProvider";
-import { createProjectChatValidationRun, downloadProjectChatConversationCsv, getKnowledgeDetail, getProjectChatConversation, listProjectChatConversationPage, queryProjectChat, updateProjectChatFeedback, type KnowledgeDetailResponse, type ProjectChatConversationResponse, type ValidationRunResponse } from "@/lib/api";
+import { cancelProjectChatValidationRun, createProjectChatValidationRun, downloadProjectChatConversationCsv, getKnowledgeDetail, getProjectChatConversation, listProjectChatConversationPage, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type KnowledgeDetailResponse, type ProjectChatConversationResponse, type ValidationRunResponse } from "@/lib/api";
 import { ChatHistoryAuthor } from "@/components/ChatHistoryAuthor";
 import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked, mergeChatHistory } from "@/lib/chatConversationAccess";
 import { t as translate } from "@/lib/i18n";
@@ -27,12 +28,13 @@ import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate, VALIDATION_SCOPE_MISMATCH, validationPollDelay } from "@/lib/validationRunPolling";
 import { useI18n } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { retryableCount } from "@/lib/validationComparison";
 
-import { ChatModePicker } from "@/components/ChatModePicker";
-import { checkScenarios, scenarioFields } from "@/lib/validationScenarios";
+import { chatModeKey, ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
 import type { ConversationMode } from "@/lib/api";
-import { type Judgment, type AnswerEvaluation, type Translate, type ConversationEntry, validationEntries, parseCsv, retrievalErrorMessage } from "@/components/documentChat/documentChatModel";
+import { type Judgment, type AnswerEvaluation, type Translate, type ConversationEntry, documentChatReady, emptyConversationKey, validationEntries, retrievalErrorMessage } from "@/components/documentChat/documentChatModel";
+import { parseValidationQuestionsCsv, questionTooLong, type CsvValidationQuestion } from "@/components/projectChat/projectChatModel";
 import { AssistantMessage } from "@/components/documentChat/AssistantMessage";
 
 export default function ChatTestPage() {
@@ -67,7 +69,7 @@ export default function ChatTestPage() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [validationHistoryOpen, setValidationHistoryOpen] = useState(false);
   const [uploadFileName, setUploadFileName] = useState("");
-  const [uploadQuestions, setUploadQuestions] = useState<{ question: string; conversation_key?: string | null; turn?: number | null }[]>([]);
+  const [uploadQuestions, setUploadQuestions] = useState<CsvValidationQuestion[]>([]);
   const [uploadError, setUploadError] = useState("");
   const [batchCompletedCount, setBatchCompletedCount] = useState<number | null>(null);
   const chatThreadRef = useRef<HTMLDivElement>(null);
@@ -77,7 +79,7 @@ export default function ChatTestPage() {
   const activeHistory = histories.find((item) => item.id === activeConversationId);
   const access = chatConversationAccess(activeHistory, currentUser?.user_id);
   const canContinue = authReady && historyReady && !loadError && !batchDisplay && Boolean(versionId)
-    && detail?.chat_access?.mode === "staging" && detail.chat_access.query_enabled
+    && documentChatReady(detail)
     && (!activeConversationId || access.canContinue);
   const otherConversation = Boolean(activeConversationId && !access.isMine);
   const authorName = (activeConversationId ? activeHistory?.created_by_display_name : currentUser?.display_name)?.trim() || t("chatAuthorNameMissing");
@@ -194,6 +196,28 @@ export default function ChatTestPage() {
 
   const validationRunId = activeValidationRun?.id;
   const validationRunning = Boolean(activeValidationRun && ["queued", "running"].includes(activeValidationRun.status));
+  const retryable = activeValidationRun ? retryableCount(activeValidationRun) : 0;
+  const [batchActing, setBatchActing] = useState(false);
+  /** RAG-019: stop the running batch, or ask its failed questions again. */
+  async function actOnBatch(kind: "stop" | "retry") {
+    if (!activeValidationRun || batchActing) return;
+    const scope = scopeEpoch.current.capture(), selection = selectionEpoch.current.capture();
+    const current = () => scopeEpoch.current.isCurrent(scope) && selectionEpoch.current.isCurrent(selection);
+    setBatchActing(true);
+    setPollError(null);
+    try {
+      if (kind === "stop") await cancelProjectChatValidationRun(apiFetch, params.id, activeValidationRun.id);  // the next poll shows the result
+      else {
+        const run = await retryFailedProjectChatValidationItems(apiFetch, params.id, activeValidationRun.id);
+        if (current()) { setActiveValidationRun(run); setConversationEntries(validationEntries(run, t, format)); setBatchCompletedCount(run.completed_count + run.failed_count); }
+      }
+    } catch (error) {
+      if (scopeEpoch.current.isCurrent(scope) && discardRevokedScope(error)) return;
+      if (current()) setPollError(operationalErrorMessage(error, t, format, "projectChatRetrievalFailed"));
+    } finally {
+      setBatchActing(false);
+    }
+  }
   // OPT424-035: a running validation run is a read resource polled every 2.5 s until it finishes. A
   // result commits only while the scope and conversation selection that started the read are current.
   const pollGuards = useRef<{ scope: number; selection: number } | null>(null);
@@ -268,6 +292,8 @@ export default function ChatTestPage() {
       if (!scopeEpoch.current.isCurrent(scope) || !selectionEpoch.current.isCurrent(selection)) return;
       if (discardRevokedScope(error)) return;
       setConversationEntries((entries) => entries.map((entry) => entry.id === localId ? { ...entry, loading: false, error: retrievalErrorMessage(error, t, format) } : entry));
+      // A question that is too long can only be asked again once it is shortened.
+      if (questionTooLong(error)) setQuestion(trimmedQuestion);
     }
   }
 
@@ -331,21 +357,7 @@ export default function ChatTestPage() {
     try {
       const contents = await file.text();
       if (!scopeEpoch.current.isCurrent(scope) || !selectionEpoch.current.isCurrent(selection)) return;
-      const rows = parseCsv(contents);
-      const headers = rows[0]?.map((header, index) => (index === 0 ? header.replace(/^\uFEFF/, "") : header).trim()) ?? [];
-      const questionIndex = headers.indexOf("question");
-      if (questionIndex < 0) throw new UiValidationError("projectChatCsvMissingQuestion");
-      // CHG-436: optional conversation_key and turn group rows into multi-turn scenarios.
-      const rowNumbers: number[] = [];
-      const questions = rows.slice(1).flatMap((row, index) => {
-        const text = row[questionIndex]?.trim() ?? "";
-        if (!text) return [];
-        rowNumbers.push(index + 1);
-        return [{ question: text, ...scenarioFields(headers, row, index + 1, format) }];
-      });
-      if (!questions.length) throw new UiValidationError("projectChatCsvNoQuestions");
-      checkScenarios(questions, format, rowNumbers);
-      setUploadQuestions(questions);
+      setUploadQuestions(parseValidationQuestionsCsv(contents, null, format));
     } catch (error) {
       if (!scopeEpoch.current.isCurrent(scope) || !selectionEpoch.current.isCurrent(selection)) return;
       setUploadError(error instanceof UiValidationError ? t(error.key) : error instanceof Error ? localizeKnown(error.message) ?? t("projectChatCsvParseFailed") : t("projectChatCsvParseFailed"));
@@ -403,19 +415,19 @@ export default function ChatTestPage() {
   return (
     <AppShell title={t("chatTest")}
       breadcrumb={[{ label: t("dashboard"), href: "/projects" }, { label: projectName ?? t("breadcrumbProjectFallback"), href: `/project/${params.id}/import` }, { label: detail?.document.title ?? t("knowledgeDetailTitle"), href: extractionHref }, { label: t("chatTest") }]}
-      subtitle={<span className="document-header-meta chat-page-context">
+      subtitle={loadError && !detail ? undefined : <span className="document-header-meta chat-page-context">
         <ToneBadge tone="neutral">{detail?.version.version_label ?? t("documentChatLoadingVersion")}</ToneBadge>
         <ToneBadge tone={detail?.pipeline?.status === "submission_ready" ? "accent" : "info"}>{detail?.pipeline?.status === "submission_ready" ? t("stagingReady") : t("documentChatLiveVersionScope")}</ToneBadge>
         <StatusToneBadge status={detail?.version.status ?? "processing"} />
       </span>}
-      actions={<div className="project-context-actions"><Link className="action-button next-stage-link" href={submitReviewHref}><Send size={16} /> {t("submitForReview")}</Link></div>}
+      actions={documentChatReady(detail) ? <div className="project-context-actions"><Link className="action-button next-stage-link" href={submitReviewHref}><Send size={16} /> {t("submitForReview")}</Link></div> : undefined}
       browserTitle={resourcePageTitle(t("chatTest"), authReady && !loadError && titleRead?.fetch === apiFetch && titleRead.route === JSON.stringify([params.id, params.knowledgeId]) ? detail?.document.title : null, authReady && !loadError && titleRead?.fetch === apiFetch && titleRead.route === JSON.stringify([params.id, params.knowledgeId]) ? detail?.version.version_label : null)}>
       <section className="chat-validation-shell">
         <aside className="chat-validation-sidebar">
           <div className="chat-sidebar-section chat-scope-settings">
             <h2 className="chat-sidebar-title"><ListFilter aria-hidden="true" size={16} /> {t("referenceScope")}</h2>
             <dl className="chat-scope-list">
-              <div><dt>{t("currentDocumentVersion")}</dt><dd>{detail?.document.title ?? t("notificationLoading")} · {detail?.version.version_label ?? ""}</dd></div>
+              <div><dt>{t("currentDocumentVersion")}</dt><dd>{detail ? `${detail.document.title} · ${detail.version.version_label ?? ""}` : loadError ? "—" : t("documentChatLoadingVersion")}</dd></div>
               <div><dt>{t("labelIndex")}</dt><dd>{t("documentChatStagingScopedIndex")}</dd></div>
               <div><dt>{t("labelChunks")}</dt><dd>{format("documentChatAvailableChunks", { count: detail?.chunks.length ?? 0 })}</dd></div>
             </dl>
@@ -423,7 +435,7 @@ export default function ChatTestPage() {
             {actionError ? <FeedbackMessage tone="error">{localize(actionError)}</FeedbackMessage> : null}
             {pollError ? <FeedbackMessage tone="warning">{localize(pollError)}</FeedbackMessage> : null}
             {detail?.chat_access?.mode === "published" ? <Link className="text-link" href={`/project/${params.id}/import?chat_version_id=${encodeURIComponent(detail.version.id)}`}>{t("knowledgePublishedChat")}</Link> : null}
-            {detail && !canContinue && !activeConversationId && !loadError ? <p role="status">{t(detail.chat_access?.mode === "history_only" || detail.chat_access?.mode === "published" ? "knowledgeChatHistoryOnly" : "projectChatVectorIndexNotReady")}</p> : null}
+            {!canContinue && !activeConversationId && !loadError && (detail?.chat_access?.mode === "history_only" || detail?.chat_access?.mode === "published") ? <p role="status">{t("knowledgeChatHistoryOnly")}</p> : null}
           </div>
 
           <div className="chat-sidebar-section chat-history-section">
@@ -436,7 +448,7 @@ export default function ChatTestPage() {
               const itemAccess = chatConversationAccess(item, currentUser?.user_id);
               return <button aria-pressed={item.id === activeConversationId} className={`chat-history-item${item.id === activeConversationId ? " active" : ""}`} onClick={() => { setHistories((current) => current.some((history) => history.id === item.id) ? current : mergeChatHistory(current, [item])); selectConversation(item); }} key={item.id} type="button">
                 <span><strong>{item.title}</strong>{matched ? <small title={matched}>{format("chatHistorySearchMatch", { question: matched })}</small> : null}<ChatHistoryAuthor name={item.created_by_display_name} isMine={itemAccess.isMine} readOnly={!itemAccess.canContinue} />
-                  <small>{format(item.message_count === 1 ? "documentChatTurnCountOne" : "documentChatTurnCountMany", { count: item.message_count })} · {formatDateTime(item.updated_at, locale)}</small></span>
+                  <small>{t(chatModeKey(item.conversation_mode))} · {format(item.message_count === 1 ? "documentChatTurnCountOne" : "documentChatTurnCountMany", { count: item.message_count })} · {formatDateTime(item.updated_at, locale)}</small></span>
               </button>;
             })}
             <ChatHistorySearchMore search={search} />
@@ -447,7 +459,7 @@ export default function ChatTestPage() {
 
         <div className="chat-conversation-panel">
           <header className="chat-conversation-header">
-            <div><strong>{detail?.document.title ?? t("documentChatTitleFallback")}</strong><small>{t("documentChatScopeHelp")}</small></div>
+            <div><strong>{detail?.document.title ?? t("documentChatTitleFallback")}</strong><small>{t(chatModeKey(activeHistory?.conversation_mode ?? draftMode))} · {t("documentChatScopeHelp")}</small></div>
             <div className="chat-conversation-header-actions">
               <button className="action-button secondary" disabled={!canContinue || queryBusy} onClick={openUploadModal} type="button"><Upload size={18} /> {t("uploadTestConversations")}</button>
               <button className="action-button secondary" disabled={!historyReady || !versionId} onClick={() => setValidationHistoryOpen(true)} type="button"><ListChecks size={18} /> {t("validationHistory")}</button>
@@ -457,8 +469,10 @@ export default function ChatTestPage() {
           </header>
           <div className="chat-thread" aria-live="polite" ref={chatThreadRef}>
             {(activeConversationId || batchDisplay) && !canContinue ? <FeedbackMessage tone="info">{t(otherConversation ? "chatOtherConversationReadOnly" : "chatConversationWriteDenied")}</FeedbackMessage> : null}
-            {activeValidationRun ? <p role="status"><StatusBadge status={activeValidationRun.status} /> {format("documentChatBatchProgress", { completed: activeValidationRun.completed_count, failed: activeValidationRun.failed_count, total: activeValidationRun.total_count })}{activeValidationRun.scenario_summary ? ` · ${format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}` : ""}</p> : null}
-            {conversationEntries.length === 0 ? <div className="chat-empty-state"><MessageSquarePlus size={20} /><span>{t("emptyConversation")}</span></div> : null}
+            {activeValidationRun ? <p role="status"><StatusBadge status={activeValidationRun.status} /> {format("documentChatBatchProgress", { completed: activeValidationRun.completed_count, failed: activeValidationRun.failed_count, total: activeValidationRun.total_count })}{activeValidationRun.scenario_summary ? ` · ${format("validationScenarioPassRate", { passed: activeValidationRun.scenario_summary.passed_scenario_count, total: activeValidationRun.scenario_summary.scenario_count, rate: Math.round((activeValidationRun.scenario_summary.pass_rate ?? 0) * 100) })}` : ""}
+              {validationRunning ? <button className="text-link" disabled={batchActing} onClick={() => void actOnBatch("stop")} type="button"><CircleStop size={16} /> {t("validationStop")}</button> : null}
+              {!validationRunning && retryable && documentChatReady(detail) ? <button className="text-link" disabled={batchActing} onClick={() => void actOnBatch("retry")} type="button"><RotateCcw size={16} /> {format("validationRetryFailed", { count: retryable })}</button> : null}</p> : null}
+            {conversationEntries.length === 0 ? <div className="chat-empty-state"><MessageSquarePlus size={20} /><span>{t(emptyConversationKey(detail, Boolean(loadError)))}</span></div> : null}
             {conversationEntries.map((entry) => (
               <div className="chat-response-pair" key={entry.id}>
                 <article className="chat-message user-message"><div className="user-message-body"><small>{authorName}</small><p>{entry.question}</p></div></article>
@@ -476,7 +490,7 @@ export default function ChatTestPage() {
         </div>
       </section>
 
-      {validationHistoryOpen && versionId ? <ValidationHistoryDialog apiFetch={apiFetch} canRun={detail?.chat_access?.mode === "staging" && detail.chat_access.query_enabled} documentVersionId={versionId} onClose={() => setValidationHistoryOpen(false)} onError={discardRevokedScope} projectId={params.id} /> : null}
+      {validationHistoryOpen && versionId ? <ValidationHistoryDialog apiFetch={apiFetch} canRun={documentChatReady(detail)} documentVersionId={versionId} onClose={() => setValidationHistoryOpen(false)} onError={discardRevokedScope} projectId={params.id} /> : null}
       {uploadOpen ? (
         <Modal onEscape={() => setUploadOpen(false)} aria-labelledby="batch-chat-upload-title" className="modal-panel chat-small-modal batch-chat-modal">
             <div className="modal-header"><div><p className="eyebrow">{t("batchValidation")}</p><h2 id="batch-chat-upload-title">{t("uploadTestConversations")}</h2></div><button aria-label={t("closeDialog")} className="icon-button" onClick={() => setUploadOpen(false)} type="button"><X size={18} /></button></div>
@@ -486,7 +500,7 @@ export default function ChatTestPage() {
                 <label className="csv-upload-field"><Upload size={20} /><span><strong>{t("selectCsvFile")}</strong><small>.csv · UTF-8</small></span><input accept=".csv,text/csv" onChange={selectCsvFile} type="file" /></label>
                 {uploadFileName ? <div className="batch-file-status"><FileText size={18} /><span><strong>{uploadFileName}</strong><small>{uploadError ? localize(uploadError) : format("documentChatValidQuestionCount", { count: uploadQuestions.length })}</small></span></div> : null}
                 {uploadError ? <FeedbackMessage tone="error">{localize(uploadError)}</FeedbackMessage> : null}
-                {uploadQuestions.length ? <ol className="batch-question-preview">{uploadQuestions.slice(0, 3).map((item, index) => <li key={`${item.question}-${index}`}>{item.conversation_key ? `${format("validationScenarioTurnLabel", { key: item.conversation_key, turn: item.turn ?? 0 })}｜` : ""}{item.question}</li>)}{uploadQuestions.length > 3 ? <li>{format("projectChatMoreQuestions", { count: uploadQuestions.length - 3 })}</li> : null}</ol> : null}
+                <ValidationUploadPreview questions={uploadQuestions} />
               </div>
             )}
             <div className="modal-actions"><button className="action-button secondary" onClick={() => setUploadOpen(false)} type="button">{batchCompletedCount !== null ? t("closeDialog") : t("cancel")}</button>{batchCompletedCount === null ? <button className="action-button" disabled={!uploadQuestions.length || Boolean(uploadError) || batchCreating} onClick={confirmBatchUpload} type="button">{t("confirmUpload")}</button> : null}</div>

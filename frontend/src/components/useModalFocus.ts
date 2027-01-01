@@ -20,6 +20,16 @@ function focusStart(dialog: HTMLElement) {
   (controls(dialog)[0] ?? dialog).focus();
 }
 
+// React focuses an `autoFocus` field before effects run, so the opener is only known from this focus change.
+let entered: { dialog: Element; from: HTMLElement | null } | null = null;
+if (typeof document !== "undefined") {
+  document.addEventListener("focusin", (event) => {
+    const dialog = event.target instanceof Element ? event.target.closest(dialogSelector) : null;
+    const from = event.relatedTarget instanceof HTMLElement ? event.relatedTarget : null;
+    if (dialog && !dialog.contains(from)) entered = { dialog, from };
+  }, true);
+}
+
 /** Shared dialog focus (OPT424-032, D424-18); only the visible top dialog owns keyboard focus. */
 export function useModalFocus(active: boolean, onEscape: () => void) {
   const ref = useRef<HTMLElement>(null);
@@ -28,7 +38,8 @@ export function useModalFocus(active: boolean, onEscape: () => void) {
   useLayoutEffect(() => {
     const dialog = ref.current;
     if (!active || !dialog) return;
-    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const focused = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const previous = focused && dialog.contains(focused) ? (entered?.dialog === dialog ? entered.from : null) : focused;
     // A re-rendered opener is a new element; its stable id still identifies it.
     const previousId = previous?.id || null;
     if (topDialog() === dialog) focusStart(dialog);
@@ -60,8 +71,8 @@ export function useModalFocus(active: boolean, onEscape: () => void) {
       queueMicrotask(() => {
         const parent = topDialog();
         const opener = previous?.isConnected ? previous : previousId ? document.getElementById(previousId) : null;
-        if (opener && visible(opener) && !opener.matches(":disabled") && (!parent || parent.contains(opener))) opener.focus();
-        else if (previous && visible(previous) && !previous.matches(":disabled") && (!parent || parent.contains(previous))) previous.focus();
+        if (opener && visible(opener) && !opener.matches(":disabled") && (!parent || parent.contains(opener))) opener.focus({ preventScroll: true });
+        else if (previous && visible(previous) && !previous.matches(":disabled") && (!parent || parent.contains(previous))) previous.focus({ preventScroll: true });
         else if (parent) focusStart(parent);
         else document.querySelector<HTMLElement>(".project-context a, main a[href], main button:not(:disabled)")?.focus();
       });

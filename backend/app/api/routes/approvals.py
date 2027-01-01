@@ -32,6 +32,7 @@ from app.api.schemas import (
     OriginalFileViewerMetadata,
     PublishResult,
     PublishVersionPayload,
+    ReviewRecordResponse,
     SwitchActiveVersionPayload,
 )
 from app.domain.chat_citations import compact_citation_view, hydrate_citation_groups
@@ -524,7 +525,13 @@ def get_approval_task(approval_task_id: UUID, context: IdentityContext = Depends
         read_only_reason = "task_completed"
     elif not allowed_decisions(session, task, context):
         read_only_reason = "approval_actor_required"
-    records = list(session.scalars(select(ReviewRecord).where(ReviewRecord.document_version_id == task.document_version_id).order_by(ReviewRecord.created_at)))
+    # The person who decided; the task itself may have been reassigned since.
+    records = [
+        ReviewRecordResponse.model_validate(record).model_copy(update={"reviewer_name": name})
+        for record, name in session.execute(
+            select(ReviewRecord, User.display_name).outerjoin(User, User.id == ReviewRecord.reviewer_id)
+            .where(ReviewRecord.document_version_id == task.document_version_id).order_by(ReviewRecord.created_at))
+    ]
     manifest_row = session.scalar(
         select(ApprovalEvidenceManifest).where(ApprovalEvidenceManifest.approval_request_id == request.id)
     )

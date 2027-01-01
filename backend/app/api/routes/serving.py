@@ -769,6 +769,11 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
         stored_ids = set(selected_ids) if payload.selected_document_version_ids else set()
     now = datetime.now(UTC)
     run_scope = "document_staging" if payload.scope_mode == "document_staging" else "project_chat"
+    document_version_id = next(iter(selected_ids)) if payload.scope_mode == "document_staging" else None
+    if payload.rerun_of_run_id is not None:
+        earlier = _project_validation_run(session, project.id, payload.rerun_of_run_id, context)
+        if (earlier.run_scope, earlier.document_version_id) != (run_scope, document_version_id):
+            raise AppError("validation_run_not_found", "Validation run was not found", status_code=404)
     input_item_ids = [item.input_item_id or uuid4() for item in payload.questions]
     if len(set(input_item_ids)) != len(input_item_ids):
         raise AppError(
@@ -788,6 +793,8 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
         retrieval_top_k=payload.retrieval_top_k,
         retrieval_top_p=payload.retrieval_top_p,
     )
+    if payload.rerun_of_run_id is not None:
+        execution_manifest["rerun_of_run_id"] = str(payload.rerun_of_run_id)
     execution_manifest_hash = _canonical_json_hash(execution_manifest)
     run = ValidationRun(
         id=uuid4(),
@@ -796,9 +803,7 @@ def create_project_chat_validation_run(project_id: UUID, payload: ValidationRunC
         uploaded_file_name=payload.uploaded_file_name,
         status="queued",
         run_scope=run_scope,
-        document_version_id=next(iter(selected_ids))
-        if payload.scope_mode == "document_staging" and len(selected_ids) == 1
-        else None,
+        document_version_id=document_version_id,
         selected_document_ids=[str(item) for item in sorted(stored_ids, key=str)],
         execution_manifest=execution_manifest,
         execution_manifest_hash=execution_manifest_hash,
@@ -1938,6 +1943,7 @@ def _validation_run_metadata(run: ValidationRun, *, items: list[ValidationRunIte
         document_scope=document_scope_of(run.run_scope, run.selected_document_ids),
         execution_manifest=_public_validation_manifest(run.execution_manifest),
         execution_manifest_hash=run.execution_manifest_hash,
+        rerun_of_run_id=(run.execution_manifest or {}).get("rerun_of_run_id"),
         max_attempts=run.max_attempts,
         total_count=run.total_count,
         completed_count=run.completed_count,

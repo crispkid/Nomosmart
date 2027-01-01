@@ -42,7 +42,6 @@ export type LayerLabels = {
   tagCount: string;
   taggedAs: string;
   tags: string;
-  type: string;
   version: string;
   versionStatus: string;
 };
@@ -237,7 +236,7 @@ export function buildDocumentLayer(graph: ProjectGraphResponse, center: LayerEnt
       contentType: contentType === "image" || contentType === "table" || contentType === "chart" ? contentType : "text",
       id,
       kind: "chunk",
-      meta: [{ label: labels.type, value: chunk.type }, { label: labels.document, value: center.label }],
+      meta: [{ label: labels.document, value: center.label }],
       semanticLayer: 3,
       subtitle: labels.chunks,
       technicalId: technicalId(chunk),
@@ -251,7 +250,7 @@ export function buildDocumentLayer(graph: ProjectGraphResponse, center: LayerEnt
     nodes.push({
       id,
       kind: "tag",
-      meta: [{ label: labels.type, value: tag.type }, { label: labels.document, value: center.label }],
+      meta: [{ label: labels.document, value: center.label }],
       semanticLayer: 4,
       subtitle: labels.tags,
       technicalId: technicalId(tag),

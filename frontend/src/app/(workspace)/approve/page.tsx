@@ -231,7 +231,7 @@ export default function ApprovalPage() {
                           <small className="approval-row-line">
                             <span>{projectLine(submission.project_id, submission.project_name)}</span>
                             <span>{t("approvalSubmission")} {shortId(submission.id)} · {formatShortDateTime(submission.submitted_at, locale)}</span>
-                            <span>{submission.current_task_id ? format("approvalCurrentTask", { id: shortId(submission.current_task_id) }) : t("approvalWaitingPublishOrComplete")}</span>
+                            {submission.current_task_id ? <span>{format("approvalCurrentTask", { id: shortId(submission.current_task_id) })}</span> : submission.published_at ? <span>{format("approvalPublishedAt", { time: formatShortDateTime(submission.published_at, locale) })}</span> : submission.status === "approved" ? <span>{t("approvalWaitingPublishOrComplete")}</span> : null}
                           </small>
                         </div>
                         <StatusToneBadge status={submission.status} />

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Download, RotateCcw } from "lucide-react";
+import { ArrowLeft, CircleStop, Download, RotateCcw } from "lucide-react";
 import { StatusToneBadge, ToneBadge, type BadgeTone } from "@/components/AppShell";
 import { ChatResponseEvidence } from "@/components/ChatResponseEvidence";
 import { DropdownSelect } from "@/components/DropdownSelect";
@@ -9,13 +9,13 @@ import { FeedbackConfirm } from "@/components/FeedbackConfirm";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { Pagination } from "@/components/Pagination";
 import { retrievalErrorMessage } from "@/components/projectChat/projectChatModel";
-import { createProjectChatValidationRun, downloadProjectChatValidationRunCsv, getProjectChatValidationRun, type ApiFetch, type ValidationRunItem, type ValidationRunResponse } from "@/lib/api";
-import { formatDateMinute } from "@/lib/dateFormat";
+import { cancelProjectChatValidationRun, createProjectChatValidationRun, downloadProjectChatValidationRunCsv, getProjectChatValidationRun, retryFailedProjectChatValidationItems, type ApiFetch, type ValidationRunItem, type ValidationRunResponse } from "@/lib/api";
+import { formatDateTime } from "@/lib/dateFormat";
 import { saveBlobAs } from "@/lib/download";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalCodeMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
-import { compareRuns, namesSeveralDocuments, rerunPayload, validationRunFinished, type ComparedItem, type ValidationChange } from "@/lib/validationComparison";
+import { compareRuns, namesSeveralDocuments, rerunPayload, retryableCount, runLabels, validationRunFinished, type ComparedItem, type ValidationChange } from "@/lib/validationComparison";
 import { readValidationRunUpdate, validationPollDelay } from "@/lib/validationRunPolling";
 
 const ITEMS_PER_PAGE = 50;
@@ -41,6 +41,29 @@ function ResultBadge({ item }: { item: ValidationRunItem }) {
   return <ToneBadge tone={tone}>{t(label)}</ToneBadge>;
 }
 
+/** Score, time and reason of one answered item; the stored reason starts with codes that say nothing to the reader. */
+export function ValidationItemFigures({ item }: { item: ValidationRunItem }) {
+  const { t, format } = useI18n();
+  const stored = item.evaluation_reason ?? "";
+  const reason = stored === "judge_not_configured" ? t("validationJudgeNotConfigured")
+    : stored.startsWith("judge_failed:") ? t("validationJudgeFailed") : stored.replace(/^judge_model:[^;]*;\s*/, "");
+  const timed = item.latency_ms !== null && item.latency_ms !== undefined;
+  const scored = item.score !== null && item.score !== undefined;
+  return <>
+    {scored || item.answer ? <p><strong>{t("validationItemScoreLabel")}</strong> {scored ? format("validationItemScore", { score: Number(item.score!.toFixed(2)) }) : t("validationItemNotScored")}</p> : null}
+    {timed ? <p><strong>{t("validationItemTimeLabel")}</strong> {format("validationItemTime", { value: (item.latency_ms! / 1000).toFixed(1) })}</p> : null}
+    {reason ? <p><strong>{t("validationEvaluationReason")}</strong> {reason}</p> : null}
+  </>;
+}
+
+/** Which documents a batch asks; a batch of a document version in progress only ever asks that version. */
+export function ValidationRunScope({ run }: { run: Pick<ValidationRunResponse, "run_scope" | "selected_document_ids"> }) {
+  const { t, format } = useI18n();
+  if (run.run_scope === "document_staging") return null;
+  const count = run.selected_document_ids.length;
+  return <span>{t("validationScope")}{t("labelColon")}{count ? format("projectChatScopeDocumentCount", { count }) : t("projectChatScopeAllShort")}</span>;
+}
+
 type Props = {
   apiFetch: ApiFetch; projectId: string; run: ValidationRunResponse; runs: ValidationRunResponse[]; canRun: boolean;
   baselineId: string | null; onBaseline: (id: string | null) => void;
@@ -53,7 +76,7 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
   const [filter, setFilter] = useState<"all" | "better" | "worse">("all");
   const [page, setPage] = useState(1);
   const [confirming, setConfirming] = useState(false);
-  const [busy, setBusy] = useState<"rerun" | "download" | null>(null);
+  const [busy, setBusy] = useState<"rerun" | "download" | "stop" | "retry" | null>(null);
   const [actionError, setActionError] = useState("");
   const working = useRef(false);
   const mounted = useRef(true);
@@ -76,9 +99,14 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
   const pageCount = Math.max(1, Math.ceil(shown.length / ITEMS_PER_PAGE));
   const currentPage = Math.min(page, pageCount);
   const finished = validationRunFinished(run);
+  const retryable = current.data ? retryableCount(current.data) : 0;
+  const comparable = runs.filter((other) => other.id !== run.id && validationRunFinished(other));
+  // The original of a rerun may be on a page of the list that is not loaded yet.
+  if (earlier && !comparable.some((other) => other.id === earlier.id)) comparable.push(earlier);
+  const labels = runLabels(comparable, locale, t("validationHistoryUnnamed"));
   const name = run.uploaded_file_name ?? t("validationHistoryUnnamed");
 
-  async function act(kind: "rerun" | "download", action: () => Promise<void>) {
+  async function act(kind: NonNullable<typeof busy>, action: () => Promise<void>) {
     if (working.current) return;  // a second click before the screen updates does nothing
     working.current = true;
     setBusy(kind);
@@ -96,17 +124,22 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
     const created = await createProjectChatValidationRun(apiFetch, projectId, rerunPayload(run));
     if (mounted.current) onRerun(created, run);
   });
+  const stop = () => act("stop", async () => { await cancelProjectChatValidationRun(apiFetch, projectId, run.id); await current.reload(); });
+  const retry = () => act("retry", async () => { await retryFailedProjectChatValidationItems(apiFetch, projectId, run.id); await current.reload(); });
   const download = () => act("download", async () => saveBlobAs(await downloadProjectChatValidationRunCsv(apiFetch, projectId, run.id), `nomosmart-validation-${run.id}.csv`));
 
   return <div className="validation-history-body">
     <div className="validation-history-toolbar">
       <button className="action-button secondary" onClick={onBack} type="button"><ArrowLeft size={16} /> {t("validationHistoryBack")}</button>
       <button className="action-button secondary" disabled={busy !== null || !current.data} onClick={() => void download()} type="button"><Download size={16} /> {t(busy === "download" ? "reportDownloading" : "validationHistoryDownload")}</button>
+      {current.data && !finished ? <button className="action-button secondary" disabled={busy !== null} onClick={() => void stop()} type="button"><CircleStop size={16} /> {t(busy === "stop" ? "validationStopping" : "validationStop")}</button> : null}
+      {canRun && retryable ? <button className="action-button secondary" disabled={busy !== null || confirming} onClick={() => void retry()} type="button"><RotateCcw size={16} /> {format("validationRetryFailed", { count: retryable })}</button> : null}
       {canRun ? <button className="action-button" disabled={busy !== null || confirming || !current.data || !finished} onClick={() => setConfirming(true)} type="button"><RotateCcw size={16} /> {t("validationRerun")}</button> : null}
     </div>
     <div className="validation-history-summary">
       <strong>{name}</strong>
-      <span>{formatDateMinute(run.created_at, locale)}</span>
+      <span>{formatDateTime(run.created_at, locale)}</span>
+      <ValidationRunScope run={run} />
       <StatusToneBadge status={run.status} />
       <span role="status">{format("validationHistoryProgress", { completed: run.completed_count + run.failed_count, total: run.total_count })}</span>
     </div>
@@ -118,7 +151,8 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
     <label className="validation-history-compare"><span>{t("validationCompareWith")}</span>
       <DropdownSelect onChange={(event) => { setPage(1); setFilter("all"); onBaseline(event.target.value || null); }} value={baselineId ?? ""}>
         <option value="">{t("validationCompareNone")}</option>
-        {runs.filter((other) => other.id !== run.id && validationRunFinished(other)).map((other) => <option key={other.id} value={other.id}>{`${formatDateMinute(other.created_at, locale)} · ${other.uploaded_file_name ?? t("validationHistoryUnnamed")}`}</option>)}
+        {comparable.map((other) => <option key={other.id} value={other.id}>{labels.get(other.id)}</option>)}
+        {baselineId && !labels.has(baselineId) ? <option value={baselineId}>{t("validationCompareOriginal")}</option> : null}
       </DropdownSelect>
     </label>
     {baselineId && baseline.status === "loading" ? <p role="status">{t("loadingData")}</p> : null}
@@ -143,7 +177,7 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
             {item.expected_answer ? <p><strong>{t("validationExpectedAnswer")}</strong> {item.expected_answer}</p> : null}
             {item.answer ? <ChatResponseEvidence answer={item.answer} answerFallback={t("projectChatNoBackendAnswer")} citations={item.citations} citationsLabel={t("citations")} idPrefix={`validation-history-${item.id}`} noCitationsLabel={t("projectChatNoVerifiableCitation")} />
               : <p>{item.status === "error" ? localize(operationalCodeMessage(item.error_code, t, format, "projectChatRetrievalFailed")) : t("validationNoAnswerYet")}</p>}
-            {item.evaluation_reason ? <p><strong>{t("validationEvaluationReason")}</strong> {item.evaluation_reason}</p> : null}
+            <ValidationItemFigures item={item} />
             {earlier ? <div className="validation-history-before"><strong>{t("validationEarlierAnswer")}</strong> {before ? <><ResultBadge item={before} /><p>{before.answer ?? t("validationNoAnswerYet")}</p></> : t("validationNotInEarlier")}</div> : null}
           </div>
         </details></li>;

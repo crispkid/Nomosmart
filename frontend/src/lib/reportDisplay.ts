@@ -24,6 +24,8 @@ const labelGroups = {
     chat_test: "reportPurposeChatTest",
     public_api_chat: "reportPurposePublicApiChat",
     query_rewrite: "reportPurposeQueryRewrite",
+    question_routing: "reportPurposeQuestionRouting",
+    prompt_trial: "reportPurposePromptTrial",
     validation_answer: "reportPurposeValidationAnswer",
     validation_judge: "reportPurposeValidationJudge",
     document_auto_tag: "reportPurposeDocumentAutoTag",
@@ -45,7 +47,8 @@ const labelGroups = {
     validation: "reportSourceValidation",
     pipeline: "reportSourcePipeline",
     knowledge_detail: "reportSourceKnowledgeDetail",
-    system_management: "reportSourceSystemManagement"
+    system_management: "reportSourceSystemManagement",
+    prompt_trial: "reportSourcePromptTrial"
   }
 } satisfies Record<string, Record<string, TranslationKey>>;
 
