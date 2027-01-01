@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, type RefObject } from "react";
+import { useRef, useState, type RefObject } from "react";
+import { flushSync } from "react-dom";
 import { Eye, EyeOff, KeyRound, X } from "lucide-react";
 import { FeedbackConfirm } from "@/components/FeedbackConfirm";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
@@ -24,6 +25,11 @@ export function ApiKeyOneTimeDialog({ apiKey, dialogRef, format, onClose, t }: A
   const [copyState, setCopyState] = useState<"idle" | "copied" | "failed">("idle");
   const [shown, setShown] = useState(false);
   const [closing, setClosing] = useState(false);
+  const closeRef = useRef<HTMLButtonElement>(null);
+  function keepOpen() {
+    flushSync(() => setClosing(false));  // the close button is enabled again before it takes the focus back
+    closeRef.current?.focus();
+  }
   async function copyKey() {
     try {
       await navigator.clipboard.writeText(apiKey.key);
@@ -38,7 +44,7 @@ export function ApiKeyOneTimeDialog({ apiKey, dialogRef, format, onClose, t }: A
       <div className="system-api-key-once" role="status"><KeyRound size={18} /><div><code aria-label={shown ? undefined : t("systemApiKeyHidden")}>{shown ? apiKey.key : "•".repeat(24)}</code><small>{t("systemApiKeyOneTimeHelp")}</small></div></div>
       {copyState === "failed" ? <FeedbackMessage tone="error">{t("systemApiKeyCopyFailed")}</FeedbackMessage> : null}
       {copyState === "copied" ? <FeedbackMessage tone="success">{t("systemApiKeyCopied")}</FeedbackMessage> : null}
-      {closing ? <FeedbackConfirm cancelLabel={t("systemApiKeyKeepOpen")} confirmLabel={t("close")} onCancel={() => setClosing(false)} onConfirm={onClose} title={t("systemApiKeyCloseConfirm")}>{t("systemApiKeyCloseConfirmHelp")}</FeedbackConfirm> : null}
-      <footer><button aria-pressed={shown} className="action-button secondary" onClick={() => setShown(!shown)} type="button">{shown ? <EyeOff size={16} /> : <Eye size={16} />} {t(shown ? "systemApiKeyHide" : "systemApiKeyShow")}</button><button className="action-button secondary" onClick={() => { void copyKey(); }} type="button">{t("systemApiKeyCopy")}</button><button className="action-button" disabled={closing} onClick={() => setClosing(true)} type="button">{t("close")}</button></footer>
+      {closing ? <FeedbackConfirm cancelLabel={t("systemApiKeyKeepOpen")} confirmLabel={t("close")} onCancel={keepOpen} onConfirm={onClose} title={t("systemApiKeyCloseConfirm")}>{t("systemApiKeyCloseConfirmHelp")}</FeedbackConfirm> : null}
+      <footer><button aria-pressed={shown} className="action-button secondary" onClick={() => setShown(!shown)} type="button">{shown ? <EyeOff size={16} /> : <Eye size={16} />} {t(shown ? "systemApiKeyHide" : "systemApiKeyShow")}</button><button className="action-button secondary" onClick={() => { void copyKey(); }} type="button">{t("systemApiKeyCopy")}</button><button ref={closeRef} className="action-button" disabled={closing} onClick={() => setClosing(true)} type="button">{t("close")}</button></footer>
   </Modal>;
 }

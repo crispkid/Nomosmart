@@ -7,7 +7,7 @@ import { StatusBadge } from "@/components/AppShell";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { CreatedKnowledgeDocument } from "@/components/KnowledgeSourceModals";
 import { ReferenceVersionSelect } from "@/components/ReferenceVersionSelect";
-import { getImpactedProjects, getPipelineDetail, listDataSourceSyncRuns, listProjectReferenceSources, switchActiveDocumentVersion, updateDocumentReferenceVersion, updateProjectDocumentFile, type DataSyncRunResponse, type DocumentSummary, type ReferenceSourceVersionResponse } from "@/lib/api";
+import { getDocumentLifecycleImpact, getImpactedProjects, getPipelineDetail, listDataSourceSyncRuns, listProjectReferenceSources, switchActiveDocumentVersion, updateDocumentReferenceVersion, updateProjectDocumentFile, type DataSyncRunResponse, type DocumentSummary, type ReferenceSourceVersionResponse } from "@/lib/api";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
 import type { useDocumentList } from "@/lib/useDocumentList";
@@ -229,7 +229,8 @@ export function createProjectVersionActions(state: ProjectVersionState, deps: Pr
     setVersionSwitchTarget({ document: versionDocument, version });
     setVersionSwitchReason(format("projectImportSwitchActiveDefaultReason", { version: version.label }));
     setVersionSwitchError("");
-    getImpactedProjects(apiFetch, versionDocument.id).then(
+    // The list holds only the projects this person can see; the impact counts every reference, as for a deletion.
+    getDocumentLifecycleImpact(apiFetch, params.id, versionDocument.id, "inactive").then((impact) => getImpactedProjects(apiFetch, versionDocument.id, impact.impacted_reference_count)).then(
       (affected) => setVersionSwitchTarget((current) => current?.version.id === version.id ? { ...current, affected } : current),
       (error) => setVersionSwitchError(operationalErrorMessage(error, t, format, "projectImportImpactLoadFailed")));
   }

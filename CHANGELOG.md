@@ -75,8 +75,9 @@ that call NomoSmart: the titles of Integration API citations, how a reply withou
 - Batch validation: a CSV uploaded from a document uses its expected answers, keywords, categories and priorities. A
   batch that was run again is compared with its original batch when you reopen it. The preview lists the questions in
   the order they are asked, and the question scope is shown in the history and before running a batch again. A
-  running batch can be stopped, and a finished batch that you reopen can retry only its failed questions. A CSV with
-  text right after a closing quote, or a row with more fields than the header, is refused with an explanation.
+  running batch can be stopped, and a finished batch that you reopen can retry only its failed questions; a stopped
+  batch is run again as a whole. A CSV with text right after a closing quote, or a row with more fields than the
+  header, is refused with an explanation.
 - Documents: before you deactivate or delete a document, or switch its active version, the projects that use it are
   listed.
 - Knowledge extraction: a document without chunks stays at its station until a chunk is created, and the content

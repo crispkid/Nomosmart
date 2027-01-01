@@ -48,6 +48,7 @@ export type ProjectConversation = {
 type Translate = (key: TranslationKey) => string;
 type Format = (key: TranslationKey, values: Record<string, string | number>) => string;
 
+/** All rows from the header on; empty ones stay, so a row keeps its number in the file. */
 function parseCsv(text: string) {
   const rows: string[][] = [];
   let row: string[] = [];
@@ -64,7 +65,7 @@ function parseCsv(text: string) {
     else if (character === "\n" || character === "\r") {
       if (character === "\r" && text[index + 1] === "\n") index += 1;
       row.push(cell);
-      if (row.some((value) => value.trim())) rows.push(row);
+      if (rows.length || row.some((value) => value.trim())) rows.push(row);
       row = []; cell = ""; closed = false;
     } else if (closed) {
       if (character.trim()) throw new UiValidationError("projectChatCsvTextAfterQuote");

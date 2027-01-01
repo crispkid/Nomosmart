@@ -7544,6 +7544,8 @@ small {
 
 .system-api-key-onetime-modal {
   width: min(640px, 100%);
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
 }
 
 @media (max-width: 1024px) {
@@ -10582,7 +10584,7 @@ svg.lucide { stroke-width: 1.75; }
   /* Neighbouring citations keep enough distance, and the number itself always wins over the area of the next one. */
   .safe-markdown-citation-button { position: relative; margin: 0 8px; }
   .safe-markdown-citation-button::after { position: absolute; inset: -10px -8px; content: ""; }
-  .safe-markdown-citation-button > span { position: relative; z-index: 1; margin: 0 -4px; padding: 0 4px; }
+  .safe-markdown-citation-button > span { position: relative; z-index: var(--z-local-raised); margin: 0 -4px; padding: 0 4px; }
   :where(input:not([type="checkbox"], [type="radio"], [type="file"], [type="range"], [type="hidden"], [type="color"]), select) { min-height: 44px; }
 }
 

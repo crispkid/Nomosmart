@@ -238,7 +238,9 @@ function showRange(range: Range) {
     box.scrollTo({ top: box.scrollTop + at.top - frame.top - (box.clientHeight - at.height) / 2, behavior: "instant" });
   }
   const at = range.getBoundingClientRect();
-  if (at.top < 0 || at.bottom > window.innerHeight) window.scrollBy(0, at.top - (window.innerHeight - at.height) / 2);
+  // On phones the tab bar covers the bottom of the page; the page declares that height as its scroll padding.
+  const covered = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+  if (at.top < 0 || at.bottom > window.innerHeight - covered) window.scrollBy(0, at.top - (window.innerHeight - at.height) / 2);
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
