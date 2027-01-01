@@ -2,7 +2,12 @@
 
 import { MessageSquare, MessagesSquare } from "lucide-react";
 import type { ConversationMode } from "@/lib/api";
-import { useI18n } from "@/lib/i18nClient";
+import { useI18n, type TranslationKey } from "@/lib/i18nClient";
+
+/** The name of a conversation's mode, in the lists and headers of both chat test pages (MTURN435-011). */
+export function chatModeKey(mode: ConversationMode | undefined): TranslationKey {
+  return mode === "multi" ? "chatModeMulti" : "chatModeSingle";
+}
 
 /** CHG-435 MTURN435-011: choose single- or multi-turn for a new conversation; fixed after the first question. */
 export function ChatModePicker({ mode, locked, onChange }: { mode: ConversationMode; locked: boolean; onChange: (mode: ConversationMode) => void }) {

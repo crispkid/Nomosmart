@@ -100,7 +100,7 @@ export default function SystemManagementWorkspace({
   const modelState = useModelState();
   const { setModelTableRows, modelTableTotal, setModelTableTotal, setModelTableReceived, modelTablePage, setModelTablePage, modelTablePageSize, modelTableType, setModelTableLoading, setModelTableError } = modelState;
   const promptState = usePromptState();
-  const { systemPrompts, setSystemPrompts, selectedPromptId, setSelectedPromptId, promptDraft, setPromptDraft, setPromptDraftSourceVersion, setPromptModelDraft, promptSaving, promptEditorOpen, setPromptEditorOpen, promptEditorPrompt, promptBaseline, setPromptBaseline, promptLeave, setPromptLeave, promptDialogRef, promptFocusRef } = promptState;
+  const { systemPrompts, setSystemPrompts, selectedPromptId, setSelectedPromptId, promptDraft, setPromptDraft, setPromptDraftSourceVersion, promptSaving, promptEditorOpen, setPromptEditorOpen, promptEditorPrompt, promptBaseline, setPromptBaseline, promptLeave, setPromptLeave, promptDialogRef, promptFocusRef } = promptState;
   const [liveProjects, setLiveProjects] = useState<ProjectResponse[]>([]);
   const apiKeyState = useApiKeyState();
   const { setIntegrationClients, apiKeyProjectDraft, apiKeyScopeDrafts, apiKeyOneTime, setApiKeyOneTime, clientQuery, clientCursors, setClientCursors, clientPageSize } = apiKeyState;
@@ -268,7 +268,7 @@ export default function SystemManagementWorkspace({
         if (memberships.includes(false)) return false;
         return memberships.every(Boolean) && valid() ? true : null;
       }
-      case "models": return readSystemSection(section, signal => listModels(apiFetch, undefined, signal), rows => { setLiveModels(rows.map(modelRow)); setPromptModelDraft(selected => selected || rows.find(model => ["Chat", "Judge", "Tagging"].includes(model.model_type))?.id || ""); }, current);
+      case "models": return readSystemSection(section, signal => listModels(apiFetch, undefined, signal), rows => setLiveModels(rows.map(modelRow)), current);
       case "prompts": return readSystemSection(section, signal => listSystemPrompts(apiFetch, signal), rows => {
         setSystemPrompts(rows);
         if (!draftStates.current.prompts) { const next = rows.find(row => row.id === selectedPromptId) ?? rows[0]; setSelectedPromptId(next?.id ?? ""); setPromptDraft(next?.content ?? ""); setPromptBaseline(next?.content ?? ""); setPromptDraftSourceVersion(null); }

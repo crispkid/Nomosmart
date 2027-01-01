@@ -87,7 +87,7 @@ export function ApprovalRoute({ detail, showRecords = false }: { detail: Approva
   const titleId = useId();
   const people = approvalPeople(detail, locale, t);
   const workflow = reviewWorkflow(detail);
-  const submittedAt = detail.request.submitted_at;
+  const { submitted_at: submittedAt, published_at: publishedAt } = detail.request;
   const latest = (stage: string) => [...detail.review_records]
     .filter((record) => record.review_stage === stage && (!submittedAt || Date.parse(record.created_at) >= Date.parse(submittedAt)))
     .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at))[0];
@@ -112,7 +112,7 @@ export function ApprovalRoute({ detail, showRecords = false }: { detail: Approva
     { key: "owner", label: t("approvalRouteOwnerStage"), person: ownerRecord ? approvalReviewerName(detail, ownerRecord, locale, t) : formatList(people.owners, locale), state: workflow.owner, note: recordNote("owner_review") ?? (workflow.owner === "complete" ? null : t("approvalRouteAnyOwnerNote")) },
     {
       key: "publish", label: t("publish"), person: t("submitReviewAuthorizedRole"), state: workflow.publish,
-      note: workflow.publish === "complete" ? t("statusPublishedActive") : workflow.publish === "current" ? t("statusPublishing") : t("approvalWorkflowPublishAfterApproval")
+      note: workflow.publish === "complete" ? [t("statusPublishedActive"), ...(publishedAt ? [formatShortDateTime(publishedAt, locale)] : [])].join(" · ") : workflow.publish === "current" ? t("statusPublishing") : t("approvalWorkflowPublishAfterApproval")
     }
   ];
   const records = detail.review_records;

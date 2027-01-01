@@ -11,7 +11,7 @@ import { formatDateMinute } from "@/lib/dateFormat";
 import { useI18n } from "@/lib/i18nClient";
 import { useReadResource } from "@/lib/useReadResource";
 import { defaultBaseline } from "@/lib/validationComparison";
-import { ValidationRunDetail } from "./ValidationRunDetail";
+import { ValidationRunDetail, ValidationRunScope } from "./ValidationRunDetail";
 
 type Props = {
   apiFetch: ApiFetch; projectId: string;
@@ -64,7 +64,7 @@ export function ValidationHistoryDialog({ apiFetch, projectId, documentVersionId
       {status === "error" ? <FeedbackMessage tone="error">{t("validationHistoryLoadFailed")} <button className="text-link" onClick={() => void reload()} type="button">{t("retry")}</button></FeedbackMessage> : null}
       {data && !runs.length ? <div className="empty-state"><strong>{t("validationHistoryEmpty")}</strong><span>{t("validationHistoryEmptyHelp")}</span></div> : null}
       {runs.length ? <DataTable columns={[
-        { key: "file", header: t("validationHistoryFile"), rowHeader: true, cell: (run) => <button className="text-link" onClick={() => setOpen({ run, baselineId: defaultBaseline(run, runs) })} type="button">{run.uploaded_file_name ?? t("validationHistoryUnnamed")}</button> },
+        { key: "file", header: t("validationHistoryFile"), rowHeader: true, cell: (run) => <><button className="text-link" onClick={() => setOpen({ run, baselineId: defaultBaseline(run, runs) })} type="button">{run.uploaded_file_name ?? t("validationHistoryUnnamed")}</button><small><ValidationRunScope run={run} /></small></> },
         { key: "time", header: t("validationHistoryTime"), cell: (run) => formatDateMinute(run.created_at, locale) },
         { key: "status", header: t("validationHistoryStatus"), cell: (run) => <StatusToneBadge status={run.status} /> },
         { key: "total", header: t("validationHistoryTotal"), cell: (run) => run.total_count },

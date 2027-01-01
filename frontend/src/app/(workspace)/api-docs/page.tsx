@@ -515,7 +515,10 @@ export default function ApiDocumentationPage() {
   useEffect(() => {
     const restoreHashSection = () => {
       const id = sectionIdFromHash(window.location.hash);
-      if (id) window.requestAnimationFrame(() => scrollToSection(id, false, true));
+      if (id) window.requestAnimationFrame(() => {
+        scrollToSection(id, false, true);
+        sectionRefs.current[id]?.focus({ preventScroll: true });
+      });
     };
     restoreHashSection();
     window.addEventListener("hashchange", restoreHashSection);

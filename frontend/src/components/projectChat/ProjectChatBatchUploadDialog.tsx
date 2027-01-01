@@ -5,8 +5,8 @@ import { Modal } from "@/components/Modal";
 import { CheckCircle2, FileDown, FileText, Upload, Wrench, X } from "lucide-react";
 import { FeedbackMessage } from "@/components/FeedbackMessage";
 import type { ValidationRunResponse } from "@/lib/api";
-import { scenarioPreview } from "@/lib/validationScenarios";
 import { statusLabel } from "@/components/AppShell";
+import { ValidationUploadPreview } from "@/components/ValidationUploadPreview";
 import { useI18n } from "@/lib/i18nClient";
 import type { CsvValidationQuestion } from "./projectChatModel";
 
@@ -66,8 +66,7 @@ export function ProjectChatBatchUploadDialog({ activeValidationRun, batchComplet
             {uploadFileName ? <div className="batch-file-status"><FileText size={18} /><span><strong>{uploadFileName}</strong><small>{uploadError ? localize(uploadError) : format("projectChatValidQuestionCount", { questions: uploadQuestions.length })}</small></span></div> : null}
             {uploadError ? <FeedbackMessage tone="error">{localize(uploadError)}</FeedbackMessage> : null}
             {retrievalInvalid ? <FeedbackMessage tone="error">{t("chatRetrievalInvalid")}</FeedbackMessage> : null}
-            {uploadQuestions.some((question) => question.conversation_key) ? <p className="batch-scenario-preview">{(() => { const preview = scenarioPreview(uploadQuestions); return format("validationScenarioPreview", { singles: preview.singles, scenarios: preview.scenarios.length, turns: preview.scenarios.reduce((sum, item) => sum + item.turns, 0) }); })()}</p> : null}
-            {uploadQuestions.length ? <ol className="batch-question-preview">{uploadQuestions.slice(0, 3).map((value, index) => <li key={`${value.question}-${index}`}>{value.question}</li>)}{uploadQuestions.length > 3 ? <li>{format("projectChatMoreQuestions", { count: uploadQuestions.length - 3 })}</li> : null}</ol> : null}
+            <ValidationUploadPreview questions={uploadQuestions} />
           </div>
         )}
         <div className="modal-actions">

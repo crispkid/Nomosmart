@@ -71,7 +71,7 @@ export type CreatedKnowledgeDocument = {
   chunkCountRunId?: string;
   updatedAt: string;
   impactedProjects: string[];
-  versions: Array<{ id: string; label: string; status: string; createdAt: string; author: string; lockVersion?: number }>;
+  versions: Array<{ id: string; label: string; status: string; createdAt: string; author: string; lockVersion?: number; fileName?: string | null }>;
   pipeline: {
     id?: string | null;
     execution?: import("@/lib/api").PipelineExecution | null;

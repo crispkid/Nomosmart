@@ -25,6 +25,7 @@ import { currentWorkingVersion, listDocumentVersions } from "@/lib/submissionVer
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { formatPersonName } from "@/lib/personName";
+import { citationSummary } from "@/lib/submissionExport";
 import { evidenceLanguageModel, reviewRouteReason, submissionReadiness } from "@/lib/submissionReadiness";
 
 
@@ -34,10 +35,6 @@ function evaluationLabel(value: ProjectChatRecordResponse["evaluation"], t: Tran
   if (value === "correct") return t("submitReviewEvaluationCorrect");
   if (value === "needs_revision") return t("submitReviewEvaluationNeedsRevision");
   return t("submitReviewEvaluationNotEvaluated");
-}
-
-function citationSummary(record: ProjectChatRecordResponse) {
-  return record.citations.map((citation) => `${citation.title ?? citation.document_id}|${citation.document_version_id}|${citation.chunk_id}${citation.page ? `|page ${citation.page}` : ""}`).join("; ");
 }
 
 export default function SubmitReviewPage() {
@@ -143,7 +140,7 @@ export default function SubmitReviewPage() {
       record.answer ?? "",
       record.asked_at,
       record.answered_at ?? "",
-      citationSummary(record),
+      citationSummary(record.citations, detail.document.title),
       record.evaluation,
       record.revision_suggestion ?? ""
     ]);
@@ -246,7 +243,7 @@ export default function SubmitReviewPage() {
           <section className="submission-section submission-graph-section">
             <div className="submission-section-heading"><div className="submission-section-title"><Network size={18} /><h3>{t("graphSummary")}</h3></div><ToneBadge tone="accent">{t("labelLiveEvidence")}</ToneBadge></div>
             <div className="submission-metrics graph-summary-row">
-              <span><FileText size={16} /><small>{t("labelDocument")}</small><strong>1</strong><em>{t("submitReviewDocumentNode")}</em></span>
+              <span><FileText size={16} /><small>{t("labelDocument")}</small><strong>{evidence ? Number(Boolean(evidence.graph.node_count)) : "—"}</strong><em>{t("submitReviewDocumentNode")}</em></span>
               <span><MessageSquareText size={16} /><small>{t("labelChunk")}</small><strong>{evidence?.graph.chunk_count ?? 0}</strong><em>{t("submitReviewChunkNode")}</em></span>
               <span><Tags size={16} /><small>{t("approvalGraphTag")}</small><strong>{evidence?.tag_count ?? 0}</strong><em>{t("approvalTagNode")}</em></span>
               <span><Network size={16} /><small>{t("graphExplorerNodeCount")}</small><strong>{evidence?.graph.node_count ?? "—"}</strong></span>

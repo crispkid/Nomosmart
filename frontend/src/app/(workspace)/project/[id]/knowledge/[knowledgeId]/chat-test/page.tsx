@@ -11,6 +11,7 @@ import { type ChangeEvent, type FormEvent, type KeyboardEvent, useCallback, useE
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import { CheckCircle2, Download, FileDown, FileText, History, ListChecks, ListFilter, MessageSquarePlus, Send, Upload, X } from "lucide-react";
+import { ValidationUploadPreview } from "@/components/ValidationUploadPreview";
 import { AppShell, StatusBadge, StatusToneBadge, ToneBadge } from "@/components/AppShell";
 import { useProjectName } from "@/lib/useProjectName";
 import { Modal } from "@/components/Modal";
@@ -28,7 +29,7 @@ import { readValidationRunUpdate, VALIDATION_SCOPE_MISMATCH, validationPollDelay
 import { useI18n } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 
-import { ChatModePicker } from "@/components/ChatModePicker";
+import { chatModeKey, ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
 import type { ConversationMode } from "@/lib/api";
 import { type Judgment, type AnswerEvaluation, type Translate, type ConversationEntry, documentChatReady, emptyConversationKey, validationEntries, retrievalErrorMessage } from "@/components/documentChat/documentChatModel";
@@ -424,7 +425,7 @@ export default function ChatTestPage() {
               const itemAccess = chatConversationAccess(item, currentUser?.user_id);
               return <button aria-pressed={item.id === activeConversationId} className={`chat-history-item${item.id === activeConversationId ? " active" : ""}`} onClick={() => { setHistories((current) => current.some((history) => history.id === item.id) ? current : mergeChatHistory(current, [item])); selectConversation(item); }} key={item.id} type="button">
                 <span><strong>{item.title}</strong>{matched ? <small title={matched}>{format("chatHistorySearchMatch", { question: matched })}</small> : null}<ChatHistoryAuthor name={item.created_by_display_name} isMine={itemAccess.isMine} readOnly={!itemAccess.canContinue} />
-                  <small>{format(item.message_count === 1 ? "documentChatTurnCountOne" : "documentChatTurnCountMany", { count: item.message_count })} · {formatDateTime(item.updated_at, locale)}</small></span>
+                  <small>{t(chatModeKey(item.conversation_mode))} · {format(item.message_count === 1 ? "documentChatTurnCountOne" : "documentChatTurnCountMany", { count: item.message_count })} · {formatDateTime(item.updated_at, locale)}</small></span>
               </button>;
             })}
             <ChatHistorySearchMore search={search} />
@@ -435,7 +436,7 @@ export default function ChatTestPage() {
 
         <div className="chat-conversation-panel">
           <header className="chat-conversation-header">
-            <div><strong>{detail?.document.title ?? t("documentChatTitleFallback")}</strong><small>{t("documentChatScopeHelp")}</small></div>
+            <div><strong>{detail?.document.title ?? t("documentChatTitleFallback")}</strong><small>{t(chatModeKey(activeHistory?.conversation_mode ?? draftMode))} · {t("documentChatScopeHelp")}</small></div>
             <div className="chat-conversation-header-actions">
               <button className="action-button secondary" disabled={!canContinue || queryBusy} onClick={openUploadModal} type="button"><Upload size={18} /> {t("uploadTestConversations")}</button>
               <button className="action-button secondary" disabled={!historyReady || !versionId} onClick={() => setValidationHistoryOpen(true)} type="button"><ListChecks size={18} /> {t("validationHistory")}</button>
@@ -474,7 +475,7 @@ export default function ChatTestPage() {
                 <label className="csv-upload-field"><Upload size={20} /><span><strong>{t("selectCsvFile")}</strong><small>.csv · UTF-8</small></span><input accept=".csv,text/csv" onChange={selectCsvFile} type="file" /></label>
                 {uploadFileName ? <div className="batch-file-status"><FileText size={18} /><span><strong>{uploadFileName}</strong><small>{uploadError ? localize(uploadError) : format("documentChatValidQuestionCount", { count: uploadQuestions.length })}</small></span></div> : null}
                 {uploadError ? <FeedbackMessage tone="error">{localize(uploadError)}</FeedbackMessage> : null}
-                {uploadQuestions.length ? <ol className="batch-question-preview">{uploadQuestions.slice(0, 3).map((item, index) => <li key={`${item.question}-${index}`}>{item.conversation_key ? `${format("validationScenarioTurnLabel", { key: item.conversation_key, turn: item.turn ?? 0 })}｜` : ""}{item.question}</li>)}{uploadQuestions.length > 3 ? <li>{format("projectChatMoreQuestions", { count: uploadQuestions.length - 3 })}</li> : null}</ol> : null}
+                <ValidationUploadPreview questions={uploadQuestions} />
               </div>
             )}
             <div className="modal-actions"><button className="action-button secondary" onClick={() => setUploadOpen(false)} type="button">{batchCompletedCount !== null ? t("closeDialog") : t("cancel")}</button>{batchCompletedCount === null ? <button className="action-button" disabled={!uploadQuestions.length || Boolean(uploadError) || batchCreating} onClick={confirmBatchUpload} type="button">{t("confirmUpload")}</button> : null}</div>

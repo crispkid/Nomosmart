@@ -359,7 +359,7 @@ export function liveDocumentFromSummary(document: DocumentSummary, t: Translate,
       && typeof version.active_chunk_count === "number" ? pipeline.id ?? undefined : undefined,
     updatedAt: document.updated_at,
     impactedProjects: [],
-    versions: versionRows.map((item) => ({ id: item.id, label: item.version_label, status: item.status, createdAt: item.created_at, author: item.created_by_name || t("documentMetadataUnknown"), lockVersion: item.lock_version })),
+    versions: versionRows.map((item) => ({ id: item.id, label: item.version_label, status: item.status, createdAt: item.created_at, author: item.created_by_name || t("documentMetadataUnknown"), lockVersion: item.lock_version, fileName: item.original_file_name })),
     pipeline: pipeline || detail
       ? { id: pipelineId, ...pipelineTimeFields(detail ?? pipeline ?? undefined), execution: detail?.execution ?? pipeline?.execution, status: pipelineStatus, progress: pipelineStatus === "published_active" ? 100 : pipelineProgress, currentStep: pipelineCurrentStep ? pipelineStepLabel(pipelineCurrentStep, t) : publishStageCurrentStep(pipelineStatus, t), waitingRole: publishStageWaitingRole(pipelineStatus, t), waitingStation: version?.status === "awaiting_confirmation" ? stationOfStep(detail?.current_step_name ?? pipeline?.current_step_name) : null, elapsed: "", eta: pipelineEtaForStatus(pipelineStatus, t), error: pipelineError, steps: pipelineSteps(detail, t) }
       : { status: "running", progress: 0, currentStep: t("projectImportWaitingManualExtraction"), waitingRole: "", elapsed: "", eta: "", error: "" }

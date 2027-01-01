@@ -56,6 +56,14 @@ export function ValidationItemFigures({ item }: { item: ValidationRunItem }) {
   </>;
 }
 
+/** Which documents a batch asks; a batch of a document version in progress only ever asks that version. */
+export function ValidationRunScope({ run }: { run: Pick<ValidationRunResponse, "run_scope" | "selected_document_ids"> }) {
+  const { t, format } = useI18n();
+  if (run.run_scope === "document_staging") return null;
+  const count = run.selected_document_ids.length;
+  return <span>{t("validationScope")}{t("labelColon")}{count ? format("projectChatScopeDocumentCount", { count }) : t("projectChatScopeAllShort")}</span>;
+}
+
 type Props = {
   apiFetch: ApiFetch; projectId: string; run: ValidationRunResponse; runs: ValidationRunResponse[]; canRun: boolean;
   baselineId: string | null; onBaseline: (id: string | null) => void;
@@ -126,6 +134,7 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
     <div className="validation-history-summary">
       <strong>{name}</strong>
       <span>{formatDateTime(run.created_at, locale)}</span>
+      <ValidationRunScope run={run} />
       <StatusToneBadge status={run.status} />
       <span role="status">{format("validationHistoryProgress", { completed: run.completed_count + run.failed_count, total: run.total_count })}</span>
     </div>

@@ -13,7 +13,7 @@ import { useParams } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { createProjectChatValidationRun, deleteProjectChatConversation, downloadProjectChatConversationCsv, getChatDocument, getProjectChatConversation, getProjectServingStatus, listProjectChatConversationPage, queryProjectChat, retryFailedProjectChatValidationItems, updateProjectChatFeedback, type ChatDocumentItem, type DocumentScope, type ProjectServingStatusResponse, type ValidationRunResponse } from "@/lib/api";
 import { ChatRequestEpoch, chatConversationAccess, chatScopeRevoked } from "@/lib/chatConversationAccess";
-import { ChatModePicker } from "@/components/ChatModePicker";
+import { chatModeKey, ChatModePicker } from "@/components/ChatModePicker";
 import { recordTurnContext } from "@/components/ChatTurnContextNote";
 import type { ConversationMode } from "@/lib/api";
 import { useI18n } from "@/lib/i18nClient";
@@ -595,7 +595,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
 
       <div className="chat-conversation-panel project-chat-main">
         <header className="chat-conversation-header">
-          <div><strong>{t("projectChatKnowledgeValidation")}</strong><small>{scopeIds.length ? format("projectChatCurrentScopeSummary", { count: scopeIds.length }) : t("projectChatCurrentScopeAll")}</small></div>
+          <div><strong>{t("projectChatKnowledgeValidation")}</strong><small>{t(chatModeKey(activeConversation?.mode ?? draftMode))} · {scopeIds.length ? format("projectChatCurrentScopeSummary", { count: scopeIds.length }) : t("projectChatCurrentScopeAll")}</small></div>
           <div className="chat-conversation-header-actions">
             <button className="action-button secondary" disabled={!allScopeIdsEligible || queryBusy || !canContinue} onClick={openUploadModal} type="button"><Upload size={16} /> {t("uploadTestConversations")}</button>
             <button className="action-button secondary" disabled={!authReady || !projectId} onClick={() => setValidationHistoryOpen(true)} type="button"><ListChecks size={16} /> {t("validationHistory")}</button>

@@ -300,6 +300,8 @@ export default function ApprovalDetailPage() {
     try {
       const result = await publishDocumentVersion(apiFetch, liveDetail.version.id, { lock_version: liveDetail.version.lock_version, impact_confirmed: true });
       setResult(format("approvalPublishedGeneration", { generation: result.publication_generation }));
+      const refreshed = await getApprovalTask(apiFetch, liveDetail.task.id).catch(() => null);
+      if (refreshed) setLiveDetail(refreshed);
     } catch (error) {
       setPublishError(operationalErrorMessage(error, t, format, "approvalPublishFailed"));
     } finally {

@@ -73,9 +73,12 @@ that call NomoSmart: the titles of Integration API citations, how a reply withou
 - Import: uploading a PDF completes while other documents of the project are being processed. After referencing one
   document, the new document opens and its progress keeps updating.
 - Batch validation: a CSV uploaded from a document uses its expected answers, keywords, categories and priorities. A
-  batch that was run again is compared with its original batch when you reopen it.
+  batch that was run again is compared with its original batch when you reopen it. The preview lists the questions in
+  the order they are asked, and the question scope is shown in the history and before running a batch again.
 - Review: returned and published documents show the right status, and after a reassignment the record names the person
-  who decided. Priority and source type are filtered with lists.
+  who decided. Priority and source type are filtered with lists. The publishing time is shown, and the CSV of the
+  validation conversations names the cited documents.
+- Prompts: text longer than 8,000 characters stays in the field with an explanation instead of being cut off.
 - Chat: "Needs revision" opens with the saved suggestion, and a question that is too long stays in the field with an
   explanation of the limit.
 - Service status: recent errors list only operations that failed.

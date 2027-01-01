@@ -4480,7 +4480,7 @@ small {
 
 @media (max-width: 900px) {
   .reference-picker-modal { max-height: calc(100dvh - 48px); overflow: auto; }
-  .reference-picker-layout { grid-template-columns: 1fr; max-height: 68vh; overflow-y: auto; }
+  .reference-picker-layout { grid-template-columns: 1fr; grid-auto-rows: max-content; max-height: 68vh; overflow-y: auto; }
   .reference-projects, .reference-selection-tray { max-height: 220px; border: 0; border-bottom: 1px solid var(--border); }
   .reference-projects { min-height: 200px; }
   .reference-documents { min-height: 360px; overflow: visible; }
@@ -4678,10 +4678,8 @@ small {
   display: block;
 }
 
-.project-history-state small {
-  margin-top: 3px;
-  overflow-wrap: anywhere;
-}
+.project-history-state span { overflow-wrap: anywhere; }
+.project-history-state small { margin-top: 3px; }
 
 .project-history-state.error {
   border-color: color-mix(in srgb, var(--danger) 40%, transparent);
@@ -4757,14 +4755,6 @@ small {
   font-size: 12px;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.project-history-list strong em {
-  margin-left: 5px;
-  color: var(--accent);
-  font-size: 12px;
-  font-style: normal;
-  font-weight: 600;
 }
 
 .project-history-list small {
@@ -6646,7 +6636,7 @@ small {
 .graph-explorer-inspector-title { margin-bottom: 12px; color: var(--text2); font-size: 12px; }
 .graph-explorer-inspector-title strong { font-weight: 500; }
 .graph-explorer-inspector-content,
-.graph-explorer-inspector-empty { display: grid; gap: 16px; }
+.graph-explorer-inspector-empty { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 
 .graph-explorer-inspector-subject { align-items: flex-start; gap: 12px; }
 .graph-explorer-inspector-subject > div { display: grid; gap: 2px; min-width: 0; }
@@ -6672,7 +6662,7 @@ small {
 .graph-explorer-inspector dt { flex: 0 0 auto; color: var(--text2); }
 .graph-explorer-inspector dd { min-width: 0; margin: 0; overflow-wrap: anywhere; text-align: right; font-variant-numeric: tabular-nums; }
 
-.graph-explorer-inspector-section { display: grid; gap: 6px; }
+.graph-explorer-inspector-section { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .graph-explorer-inspector h3 { margin: 0; color: var(--text2); font-size: 12px; font-weight: 500; }
 
 .graph-explorer-chunk-content {
@@ -6689,7 +6679,7 @@ small {
 }
 .graph-explorer-chunk-content:focus-visible { outline: var(--focus-ring); outline-offset: 2px; }
 
-.graph-explorer-chip-list { display: grid; gap: 4px; }
+.graph-explorer-chip-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .graph-explorer-chip-list button,
 .graph-explorer-chip-list > span {
   display: flex;
@@ -9602,7 +9592,7 @@ small {
  .settings-card > .system-section-header, .settings-card-content > .system-section-header { padding:16px; }
  .settings-save-bar { padding:16px; }
  .settings-save-bar > div { width:100%; }
- .settings-save-bar button { min-height:40px; }
+ .settings-save-bar button { min-height:44px; }
  .settings-main .system-toolbar, .settings-main .model-list-toolbar { flex-wrap:wrap; min-width:0; }
  .settings-main .system-toolbar > label { min-width:0; width:100%; }
  .settings-main .identity-settings-section { padding:16px; }
@@ -10541,7 +10531,22 @@ svg.lucide { stroke-width: 1.75; }
   .chat-mode-picker button,
   .project-serving-toggle,
   .approval-rules summary,
+  .approval-sort .app-select-trigger,
+  .role-tab,
+  .system-role-type-tabs button,
+  .system-role-status-filter button,
+  .system-role-switch,
+  .system-role-menu button,
+  .settings-field-control input,
+  .settings-main .identity-settings-section input:not([type=checkbox]),
+  .settings-search,
+  .settings-menu-trigger,
+  .settings-menu-close,
+  .report-filter-bar input,
   .ws-tab { min-height: 44px; }
+  .system-role-menu summary { width: 44px; height: 44px; }
+  .approval-route-records summary,
+  .settings-main .identity-settings-section summary { padding: 12px 0; }
   .icon-button,
   .action-button.icon-action-button,
   .model-list-pagination .icon-button,
@@ -10612,5 +10617,5 @@ svg.lucide { stroke-width: 1.75; }
 .validation-history-before { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px; border-radius: 6px; background: var(--surface2); }
 .validation-history-before p { flex: 1 1 100%; }
 .chunk-search { display: grid; gap: 4px; margin-bottom: 10px; }
-.chunk-search small { color: var(--text2); font-size: 12px; }
+.chunk-search small { color: var(--text2); font-size: 12px; overflow-wrap: anywhere; }
 .chunk-search small:empty { display: none; }

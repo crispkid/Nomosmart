@@ -11,7 +11,7 @@ import { getPipelineDetail, listDataSourceSyncRuns, listProjectReferenceSources,
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
 import type { useDocumentList } from "@/lib/useDocumentList";
-import { displayDateTime, FILE_UPLOAD_SOURCE, formatSyncDate, getReferenceSource, getSourceState, isServiceDocument, isWorkingVersion, liveDocumentFromSummary, nextVersionLabel, normalizeVersion, serviceTypeLabel, syncRunLabel, syncRunStep, versionBlocksUpdate, type DocumentItem, type VersionSwitchTarget } from "./importDocumentModel";
+import { displayDateTime, FILE_UPLOAD_SOURCE, formatSyncDate, getReferenceSource, getSourceState, isServiceDocument, isWorkingVersion, liveDocumentFromSummary, nextVersionLabel, normalizeVersion, serviceTypeLabel, sourceTypeLabel, syncRunLabel, syncRunStep, versionBlocksUpdate, type DocumentItem, type VersionSwitchTarget } from "./importDocumentModel";
 import type { ImportPageDeps } from "./pageDeps";
 
 type DocumentList = ReturnType<typeof useDocumentList>;
@@ -273,7 +273,9 @@ type ProjectVersionActions = ReturnType<typeof createProjectVersionActions>;
 export function createProjectVersionView(state: ProjectVersionState, actions: ProjectVersionActions, deps: ProjectVersionViewDeps) {
   const { syncPolling, setVersionDocumentId, updateFileInputRef, updateFileButtonRef, updateFile, versionUpdateBusy, versionUpdateError, versionUpdateNotice, versionSwitchTarget, setVersionSwitchTarget, versionSwitchReason, setVersionSwitchReason, versionSwitchBusy, versionSwitchError, referenceUpdateVersions, referenceUpdateVersionId, setReferenceUpdateVersionId, referenceUpdateOldConfirmed, setReferenceUpdateOldConfirmed, referenceUpdateLoading, versionDocument, versionReferenceSource, displayedVersions, versionDataSourceId, currentSyncRuns } = state;
   const { chooseUpdateFile, cancelFileUpdate, updateCurrentFileVersion, updateCurrentReferenceVersion, requestVersionSwitch, confirmVersionSwitch } = actions;
-  const activeVersionLabel = displayedVersions.find((version) => version.status === "active")?.label;
+  const activeVersion = displayedVersions.find((version) => version.status === "active");
+  const activeVersionLabel = activeVersion?.label;
+  const currentFileName = (activeVersion ?? displayedVersions[0])?.fileName;
   const updateBlocked = displayedVersions.some((version) => versionBlocksUpdate(version.status));
   const nextVersion = nextVersionLabel(displayedVersions.map((version) => version.label));
 
@@ -328,6 +330,7 @@ export function createProjectVersionView(state: ProjectVersionState, actions: Pr
                 <button className="action-button secondary" disabled={versionUpdateBusy} onClick={cancelFileUpdate} type="button">{t("cancel")}</button>
                 <button className="action-button" disabled={versionUpdateBusy} onClick={() => { void updateCurrentFileVersion(); }} type="button">{versionUpdateBusy ? t("projectImportSubmitting") : format("projectImportUpdateConfirmSubmit", { version: nextVersion })}</button>
               </>}>
+                <p>{t("projectImportUpdateConfirmSource")}{t("labelColon")}{[sourceTypeLabel(versionDocument, t, format), currentFileName].filter(Boolean).join(" · ")}</p>
                 <p>{t("projectImportUpdateConfirmFile")}{t("labelColon")}{updateFile.name}</p>
                 <p>{t("projectImportUpdateConfirmActive")}{t("labelColon")}{activeVersionLabel ?? t("projectImportUpdateConfirmNoActive")}</p>
                 <p>{t("projectImportUpdateConfirmNext")}{t("labelColon")}{nextVersion}</p>

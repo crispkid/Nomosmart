@@ -15,6 +15,7 @@ import type { useOperationGuard } from "../useOperationGuard";
 import type { ModelRow, PromptRow, SystemReadState } from "./modalState";
 import type { WorkspaceViewDeps } from "./viewDeps";
 import { formatDateMinute } from "@/lib/dateFormat";
+import { PROMPT_LIMIT, promptLength } from "@/lib/promptLength";
 
 type OperationGuard = ReturnType<typeof useOperationGuard>;
 
@@ -65,7 +66,7 @@ export function usePromptState() {
 
 /** System prompt management actions, created each render once workspace dependencies exist. */
 export function createPromptActions(state: PromptState, deps: PromptDeps) {
-  const { systemPrompts, setSystemPrompts, selectedPromptId, setSelectedPromptId, promptDraft, setPromptDraft, promptDraftSourceVersion, setPromptDraftSourceVersion, promptModelDraft, promptNotice, promptError, setPromptError, promptSaving, setPromptSaving, promptEditorOpen, setPromptEditorOpen, promptEditorPrompt, setPromptEditorPrompt, promptBaseline, setPromptBaseline, promptLeave, setPromptLeave, promptMessage, setPromptMessage, promptDialogRef, promptFocusRef, promptReceipt, promptMutationScope, promptIntent } = state;
+  const { systemPrompts, setSystemPrompts, selectedPromptId, setSelectedPromptId, promptDraft, setPromptDraft, promptDraftSourceVersion, setPromptDraftSourceVersion, promptNotice, promptError, setPromptError, promptSaving, setPromptSaving, promptEditorOpen, setPromptEditorOpen, promptEditorPrompt, setPromptEditorPrompt, promptBaseline, setPromptBaseline, promptLeave, setPromptLeave, promptMessage, setPromptMessage, promptDialogRef, promptFocusRef, promptReceipt, promptMutationScope, promptIntent } = state;
 
   async function refreshPrompts(current: () => boolean = () => true) {
     const { reloadSystemSection } = deps;
@@ -76,7 +77,8 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
   function requestPromptLeave(action: () => void) {
     const { promptOperation } = deps;
     if (promptSaving || promptOperation.checking) return;
-    if (promptEditorOpen && promptDraft !== promptBaseline) {
+    // A project's prompt is only read here, so an older version on screen is nothing to lose.
+    if (promptEditorOpen && promptEditorPrompt?.prompt_scope !== "project" && promptDraft !== promptBaseline) {
       promptFocusRef.current = document.activeElement as HTMLElement | null;
       setPromptLeave(() => action);
     } else action();
@@ -147,9 +149,9 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
     await runPromptMutation(() => createSystemPrompt(apiFetch, { prompt_scope: "global", model_type: modelType, content: "", is_active: false }), { kind: "create" }, "systemPromptCreated");
   }
 
-  async function createModelPrompt() {
+  async function createModelPrompt(modelId: string) {
     const { apiFetch, liveModels } = deps;
-    const model = liveModels.find(item => item.id === promptModelDraft);
+    const model = liveModels.find(item => item.id === modelId);
     if (!model || (model.type !== "Chat" && model.type !== "Judge" && model.type !== "Tagging")) return;
     const modelType = model.type;
     await runPromptMutation(() => createSystemPrompt(apiFetch, { prompt_scope: "model", model_type: modelType, model_id: model.id, content: "", is_active: false }), { kind: "create" }, "systemPromptCreated");
@@ -158,7 +160,7 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
   async function savePromptVersion() {
     const { apiFetch, t } = deps;
     const selected = systemPrompts.find(prompt => prompt.id === selectedPromptId) ?? promptEditorPrompt;
-    if (!selected || promptDraft.length > 8000 || promptDraft === promptBaseline) return;
+    if (!selected || promptLength(promptDraft) > PROMPT_LIMIT || promptDraft === promptBaseline) return;
     if (!promptDraft.trim()) { setPromptError(t("systemPromptBlankContentError")); return; }
     await runPromptMutation(() => addSystemPromptVersion(apiFetch, selected.id, { content: promptDraft, is_active: selected.is_active, change_reason: null }), { kind: "save", id: selected.id, content: promptDraft }, "systemPromptSaved");
   }
@@ -185,7 +187,7 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
     const { format } = deps;
     requestPromptLeave(() => {
       setPromptDraft(version.content); setPromptDraftSourceVersion(version.version_number);
-      setPromptMessage(format("systemPromptLoadedVersionDraft", { version: version.version_number }));
+      setPromptMessage(promptEditorPrompt?.prompt_scope === "project" ? "" : format("systemPromptLoadedVersionDraft", { version: version.version_number }));
     });
   }
 
@@ -211,25 +213,28 @@ export function createPromptActions(state: PromptState, deps: PromptDeps) {
     const canEditModels = deps.canEditModels && !projectScoped;
     const model = prompt.model_id ? liveModels.find((item) => item.id === prompt.model_id) : null;
     const promptDraftBlank = promptDraft.trim().length === 0;
+    const length = promptLength(promptDraft);
+    const historyHelp = t(projectScoped ? "systemPromptVersionReadOnlyHelp" : "systemPromptVersionAppendOnlyHelp");
     const currentPromptBlank = prompt.content.trim().length === 0;
     return (
       <div className="system-prompt-editor system-crud-form">
         {model ? <div className="system-prompt-target"><Bot size={16} /><span>{t("systemPromptTargetModel")}</span><strong>{model.name}</strong><small>{model.provider}</small></div> : null}
         {projectScoped ? <div className="system-prompt-layer-note"><Lock size={18} /><div><strong>{format("systemPromptProjectReadOnly", { name: prompt.project_name ?? prompt.project_id ?? "—" })}</strong><p>{t("systemPromptProjectReadOnlyHelp")}</p></div></div> : null}
-        {promptDraftSourceVersion ? <div className="system-prompt-layer-note"><Info size={18} /><div><strong>{format("systemPromptLoadedVersionDraft", { version: promptDraftSourceVersion })}</strong><p>{t("systemPromptVersionAppendOnlyHelp")}</p></div></div> : null}
+        {promptDraftSourceVersion ? <div className="system-prompt-layer-note"><Info size={18} /><div><strong>{format(projectScoped ? "systemPromptViewingVersion" : "systemPromptLoadedVersionDraft", { version: promptDraftSourceVersion })}</strong><p>{historyHelp}</p></div></div> : null}
         <div className="identity-form-grid">
-          <label className="identity-wide-field"><span>{t("systemPromptContent")}</span><textarea readOnly={promptBlocked || projectScoped} maxLength={8000} onChange={(event) => setPromptDraft(event.target.value)} rows={12} value={promptDraft} /><small>{format("systemPromptLength", { count: promptDraft.length, max: 8000 })}{promptDraftBlank ? ` · ${t("systemPromptBlankContentError")}` : ""}</small></label>
+          <label className="identity-wide-field"><span>{t("systemPromptContent")}</span><textarea aria-invalid={length > PROMPT_LIMIT} readOnly={promptBlocked || projectScoped} onChange={(event) => setPromptDraft(event.target.value)} rows={12} value={promptDraft} /><small>{format("systemPromptLength", { count: length, max: PROMPT_LIMIT })}{promptDraftBlank ? ` · ${t("systemPromptBlankContentError")}` : ""}</small></label>
+          {length > PROMPT_LIMIT ? <FeedbackMessage tone="error">{format("systemPromptTooLong", { count: length, max: PROMPT_LIMIT })}</FeedbackMessage> : null}
         </div>
-        <div className="system-prompt-history-heading"><div><h3>{t("systemPromptVersionHistory")}</h3><p>{t("systemPromptVersionAppendOnlyHelp")}</p></div></div>
+        <div className="system-prompt-history-heading"><div><h3>{t("systemPromptVersionHistory")}</h3><p>{historyHelp}</p></div></div>
         <DataTable rows={prompt.versions} rowKey={version => version.id} rowClassName={version => promptDraftSourceVersion === version.version_number ? "selected-row" : undefined} columns={[
           { key: "version", header: t("systemVersion"), cell: version => <button className="system-version-load-button" onClick={() => loadPromptVersionDraft(version)} type="button">{format("systemVersionValue", { version: version.version_number })}</button> },
-          { key: "length", header: t("systemLength"), cell: version => version.content.length },
+          { key: "length", header: t("systemLength"), cell: version => promptLength(version.content) },
           { key: "status", header: t("systemStatusColumn"), cell: version => <StateBadge tone={version.is_active ? "green" : "gray"}>{version.is_active ? t("systemEnabled") : t("systemDisabled")}</StateBadge> },
           { key: "time", header: t("systemTime"), cell: version => formatDateMinute(version.created_at, locale) },
-          { key: "action", header: t("systemAction"), cell: version => <button className="icon-text-button" disabled={projectScoped} onClick={() => loadPromptVersionDraft(version)} type="button">{t("systemPromptLoadVersionDraft")}</button> },
+          ...(projectScoped ? [] : [{ key: "action", header: t("systemAction"), cell: (version: PromptRow["versions"][number]) => <button className="icon-text-button" onClick={() => loadPromptVersionDraft(version)} type="button">{t("systemPromptLoadVersionDraft")}</button> }]),
         ]} />
         {!projectScoped ? <PromptWorkbench apiFetch={apiFetch} canTrial={deps.canEditModels} draft={promptDraft} draftScope={prompt.prompt_scope === "model" ? "model" : "global"} format={format} modelId={prompt.model_id} modelType={prompt.model_type} t={t} /> : null}
-        {projectScoped ? null : <footer><button className="action-button secondary" disabled={!canEditModels || promptSaving || promptBlocked || prompt.is_active || currentPromptBlank} onClick={() => { void togglePromptActive(true); }} type="button"><Check size={16} />{t("systemEnable")}</button><button className="action-button secondary" disabled={!canEditModels || promptSaving || promptBlocked || !prompt.is_active} onClick={() => { void togglePromptActive(false); }} type="button"><X size={16} />{t("systemDisable")}</button><button className="action-button" disabled={!canEditModels || promptSaving || promptBlocked || promptDraftBlank || promptDraft.length > 8000 || promptDraft === promptBaseline} onClick={() => { void savePromptVersion(); }} type="button"><Save size={16} />{t("systemPromptSaveVersion")}</button></footer>}
+        {projectScoped ? null : <footer><button className="action-button secondary" disabled={!canEditModels || promptSaving || promptBlocked || prompt.is_active || currentPromptBlank} onClick={() => { void togglePromptActive(true); }} type="button"><Check size={16} />{t("systemEnable")}</button><button className="action-button secondary" disabled={!canEditModels || promptSaving || promptBlocked || !prompt.is_active} onClick={() => { void togglePromptActive(false); }} type="button"><X size={16} />{t("systemDisable")}</button><button className="action-button" disabled={!canEditModels || promptSaving || promptBlocked || promptDraftBlank || length > PROMPT_LIMIT || promptDraft === promptBaseline} onClick={() => { void savePromptVersion(); }} type="button"><Save size={16} />{t("systemPromptSaveVersion")}</button></footer>}
       </div>
     );
   }
@@ -246,6 +251,8 @@ export function createPromptView(state: PromptState, actions: PromptActions, dep
 
   function renderPromptPanel() {
     const { canCreateModels, format, globalChatPrompt, globalJudgePrompt, globalTaggingPrompt, liveModels, modelSpecificPrompts, projectPrompts, promptBlocked, promptModelOptions, sectionReady, t } = deps;
+    // The choice can have got its prompt meanwhile; then the list offers the next model.
+    const modelChoice = (promptModelOptions.find(model => model.id === promptModelDraft) ?? promptModelOptions[0])?.id ?? "";
     return (
       <SettingsCard panel="prompts">
       <SectionHeader description={t("systemPromptsDescription")} title={t("systemPrompts")} />
@@ -261,7 +268,7 @@ export function createPromptView(state: PromptState, actions: PromptActions, dep
         </div>
       </section>
       <section className="system-prompt-area">
-        <div className="system-subsection-title"><div><h3><Bot size={18} />{t("systemPromptModelSection")}</h3><p>{t("systemPromptModelSectionHelp")}</p></div><div className="system-toolbar compact"><DropdownSelect aria-label={t("systemPromptSelectModel")} onChange={(event) => setPromptModelDraft(event.target.value)} value={promptModelDraft}>{promptModelOptions.length ? promptModelOptions.map((model) => <option key={model.id} value={model.id}>{model.name} · {model.type}</option>) : <option value="">{t("systemPromptNoModelsAvailable")}</option>}</DropdownSelect><button className="action-button secondary" disabled={!canCreateModels || !promptModelDraft || promptSaving || !sectionReady("prompts") || !sectionReady("models")} onClick={() => { void createModelPrompt(); }} type="button"><Plus size={16} />{t("systemPromptAddModel")}</button></div></div>
+        <div className="system-subsection-title"><div><h3><Bot size={18} />{t("systemPromptModelSection")}</h3><p>{t("systemPromptModelSectionHelp")}</p></div><div className="system-toolbar compact"><DropdownSelect aria-label={t("systemPromptSelectModel")} onChange={(event) => setPromptModelDraft(event.target.value)} value={modelChoice}>{promptModelOptions.length ? promptModelOptions.map((model) => <option key={model.id} value={model.id}>{model.name} · {model.type}</option>) : <option value="">{t("systemPromptNoModelsAvailable")}</option>}</DropdownSelect><button className="action-button secondary" disabled={!canCreateModels || !modelChoice || promptSaving || !sectionReady("prompts") || !sectionReady("models")} onClick={() => { void createModelPrompt(modelChoice); }} type="button"><Plus size={16} />{t("systemPromptAddModel")}</button></div></div>
         {modelSpecificPrompts.length ? <DataTable wrapClassName="system-prompt-model-table" rows={modelSpecificPrompts} rowKey={prompt => prompt.id} rowClassName={prompt => selectedPromptId === prompt.id ? "selected-row" : undefined} onRowClick={selectPrompt} columns={[
           { key: "model", header: t("systemModel"), cell: prompt => <><button className="text-link system-prompt-open" type="button" onClick={(event) => { event.stopPropagation(); selectPrompt(prompt); }} aria-label={format("systemPromptOpenForModel", { name: liveModels.find(model => model.id === prompt.model_id)?.name ?? prompt.model_id ?? "—" })}><MessageSquareText size={16} aria-hidden="true" /><strong>{liveModels.find((model) => model.id === prompt.model_id)?.name ?? prompt.model_id ?? "—"}</strong></button><small>{prompt.content_hash ?? t("systemPromptBlankHash")}</small></> },
           { key: "type", header: t("systemModelType"), cell: prompt => prompt.model_type },
