@@ -2,6 +2,7 @@
 
 import { duplicateTitleDetails, duplicateTitleMessage } from "@/lib/documentNames";
 import { useState } from "react";
+import type { CreatedKnowledgeDocument } from "@/components/KnowledgeSourceModals";
 import { ProjectReferenceModal } from "@/components/ProjectReferenceModal";
 import type { useDocumentList } from "@/lib/useDocumentList";
 import { getPipelineDetail, importProjectDocumentReferences, listProjectReferenceSources, type ReferenceSourceProjectResponse } from "@/lib/api";
@@ -14,6 +15,8 @@ type DocumentList = ReturnType<typeof useDocumentList>;
 /** Page dependencies shared with the cross-project reference actions. */
 type ReferenceSourceDeps = Pick<ImportPageDeps, "apiFetch" | "format" | "params" | "t"> & Pick<DocumentList, "setCreatedImports"> & {
   projectReady: boolean;
+  /** Opens a new document's extraction page. */
+  openDocument: (document: CreatedKnowledgeDocument) => void;
 };
 
 type ReferenceSourceState = ReturnType<typeof useReferenceSourceState>;
@@ -29,7 +32,7 @@ export function useReferenceSourceState() {
 
 /** Cross-project reference actions, created each render once page dependencies exist. */
 export function createReferenceSourceActions(state: ReferenceSourceState, deps: ReferenceSourceDeps) {
-  const { apiFetch, format, params, t, projectReady, setCreatedImports } = deps;
+  const { apiFetch, format, params, t, projectReady, setCreatedImports, openDocument } = deps;
   const { setReferenceModalOpen, setReferenceSources, setReferenceSourcesLoading, setReferenceSourcesError } = state;
 
   async function loadReferenceSources() {
@@ -62,6 +65,8 @@ export function createReferenceSourceActions(state: ReferenceSourceState, deps: 
       }
     }));
     if (created.length) setCreatedImports((current) => [...created, ...current]);
+    // REF-004: a reference opens its new document; copies stay in the list.
+    if (mode === "reference" && created.length === 1) openDocument(created[0]);
     return {
       createdCount: created.length,
       errors: response.results.filter((result) => result.status === "failed").map((result) => {

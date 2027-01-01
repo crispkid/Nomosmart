@@ -98,7 +98,7 @@ export function StationActions({ detail, viewStation, canEdit, busy, error, onCo
     <div className="station-actions" role="group" aria-label={stationName(viewStation, t)}>
       <div className="station-actions-text">
         <strong>{format("stationHeading", { station: viewStation, name: stationName(viewStation, t) })}</strong>
-        <small>{t(phase === "waiting" ? (viewStation === 3 ? "stationWaitingHelpLast" : "stationWaitingHelp") : phase === "done" ? (viewStation === 4 ? "stationDoneHelp" : "stationReadonlyNote") : phase === "running" ? "stationRunningHelp" : "stationNotReached")}</small>
+        <small>{t(phase === "waiting" ? (viewStation === 3 ? "stationWaitingHelpLast" : "stationWaitingHelp") : phase === "done" ? (viewStation === 4 ? (detail.version.status === "submission_ready" ? "stationDoneHelp" : "stationDoneLockedHelp") : reopenable ? "stationReadonlyNote" : "stationConfirmedNote") : phase === "running" ? "stationRunningHelp" : "stationNotReached")}</small>
         <StationReuseNote reuse={detail.station_reuse} station={viewStation} format={format} />
       </div>
       {phase === "waiting" && canEdit && viewStation < 4 ? (
@@ -221,7 +221,7 @@ export function ContentChecklist({ detail, onLocate, t, format }: { detail: Know
       {lowConfidence.length ? <ul className="station-check-items">{lowConfidence.slice(0, 50).map((warning, index) => (
         <li key={index}>{format("stationChecklistLowConfidenceItem", { page: warning.page ?? "-", message: warning.message ?? "" })}</li>
       ))}</ul> : <small className="field-note">{t("stationChecklistNone")}</small>}
-      <small className="field-note">{t("stationChecklistEditHint")}</small>
+      {detail.document.capabilities?.can_edit_chunks && detail.content_edit_mode && detail.content_edit_mode !== "readonly" ? <small className="field-note">{t("stationChecklistEditHint")}</small> : null}
     </div>
   );
 }

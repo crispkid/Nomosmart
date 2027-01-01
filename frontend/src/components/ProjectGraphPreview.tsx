@@ -171,7 +171,6 @@ function layerLabels(t: Translate, format: Format, locale: Locale): LayerLabels 
     tagCount: t("graphExplorerTagCount"),
     taggedAs: t("graphRelationTaggedAs"),
     tags: t("graphLegendTag"),
-    type: t("graphDetailType"),
     version: t("graphExplorerVersion"),
     versionStatus: t("graphExplorerVersionStatus")
   };

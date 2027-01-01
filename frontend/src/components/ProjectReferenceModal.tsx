@@ -41,6 +41,7 @@ export function ProjectReferenceModal({
   const { t, format, localize } = useI18n();
   const [mode, setMode] = useState<"reference" | "copy">("reference");
   const [projectId, setProjectId] = useState<string>(() => sources[0]?.id ?? "");
+  const [projectQuery, setProjectQuery] = useState("");
   const [query, setQuery] = useState("");
   const [selections, setSelections] = useState<Record<string, Selection>>({});
   const [oldRiskOpen, setOldRiskOpen] = useState(false);
@@ -48,6 +49,8 @@ export function ProjectReferenceModal({
   const [submitErrors, setSubmitErrors] = useState<string[]>([]);
   const [resultCount, setResultCount] = useState<number | null>(null);
   const activeProject = sources.find((project) => project.id === projectId) ?? sources[0];
+  const normalizedProjectQuery = projectQuery.trim().toLowerCase();
+  const listedProjects = sources.filter((project) => project.name.toLowerCase().includes(normalizedProjectQuery));
   const documents = useMemo(() => {
     const normalized = query.trim().toLowerCase();
     return (activeProject?.documents ?? []).filter((document) => {
@@ -118,7 +121,9 @@ export function ProjectReferenceModal({
           <div className="reference-picker-layout">
             <aside className="reference-projects">
               <strong>{t("referenceVisibleProjects")}</strong>
-              {sources.map((project) => (
+              <label className="reference-search"><Search size={16} /><input aria-label={t("projectsSearchLabel")} onChange={(event) => setProjectQuery(event.target.value)} placeholder={t("projectsSearchLabel")} value={projectQuery} /></label>
+              {!listedProjects.length ? <p className="field-note" role="status">{t("projectsNoMatchingProjects")}</p> : null}
+              {listedProjects.map((project) => (
                 <button className={project.id === activeProject?.id ? "active" : ""} key={project.id} onClick={() => { setProjectId(project.id); setQuery(""); }} type="button">
                   <FolderKanban size={16} />
                   <span><strong>{project.name}</strong><small>{format("referenceDocumentCount", { count: project.documents.length })}</small></span>

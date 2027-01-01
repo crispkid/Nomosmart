@@ -543,6 +543,8 @@ export default function ApiDocumentationPage() {
   function handleSectionClick(event: MouseEvent<HTMLAnchorElement>, id: string) {
     event.preventDefault();
     scrollToSection(id, true);
+    // The native jump would also move the keyboard position to the section.
+    sectionRefs.current[id]?.focus({ preventScroll: true });
   }
 
   return (
@@ -597,7 +599,7 @@ export default function ApiDocumentationPage() {
           {sections.map((section) => {
             const Icon = section.icon;
             return (
-              <div className="api-docs-section-card" id={section.id} key={section.id} ref={(node) => { sectionRefs.current[section.id] = node; }}>
+              <div className="api-docs-section-card" id={section.id} key={section.id} ref={(node) => { sectionRefs.current[section.id] = node; }} tabIndex={-1}>
                 <Panel title={t(section.title)}>
                   <section className="api-docs-section">
                   <header>

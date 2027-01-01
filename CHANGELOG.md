@@ -29,8 +29,8 @@ that call NomoSmart: the titles of Integration API citations, how a reply withou
 - Project chat and document chat: search earlier conversations by title or question.
 - Knowledge extraction: search the chunks of a document by number, title, text or tag.
 - API: the report topic `unanswered_questions` with `askable_project_ids`; the optional `q` of
-  `GET /api/v1/projects/{project_id}/chat/conversations`; `status_counts` on validation runs and `no_answer` on their
-  items; and `GET /api/v1/projects/{project_id}/documents/pipelines`, which reads the progress of up to 200 pipelines at
+  `GET /api/v1/projects/{project_id}/chat/conversations`; `status_counts` and `rerun_of_run_id` (optional when
+  creating one) on validation runs and `no_answer` on their items; `reviewer_name` on review records; and `GET /api/v1/projects/{project_id}/documents/pipelines`, which reads the progress of up to 200 pipelines at
   once.
 
 ### Changed
@@ -45,6 +45,11 @@ that call NomoSmart: the titles of Integration API citations, how a reply withou
   at most 5 seconds.
 - Reports: the no-answer rate counts unanswered questions in Traditional Chinese and in English, and every report uses
   the same definition. Answers marked as needing revision no longer count as unanswered in the overview.
+- Reports and home page: the share of answers with citations counts only answers that really contain a citation, so it
+  can be lower than before, also for past periods.
+- Reports: the date range follows the time zone of the browser, and the CSV states the time zone of its start and end.
+- Updating a document: after choosing a file you confirm its name and the new version number before the version is
+  created.
 - Answers: when the documents do not answer a question, the reply normally starts with "無法確認" for a question in
   Chinese, or with "This cannot be confirmed" for any other language, so that reports and batch validation recognize
   it. This includes replies of the Integration API; `nomosmart:answer_status` is unchanged. Replies follow the
@@ -64,6 +69,18 @@ that call NomoSmart: the titles of Integration API citations, how a reply withou
   `postgresql.pooler.enabled=true` creates it. The 0.6.5 and 0.6.6 packages lack this template.
 - Installer: when a check fails, `detail` names the cause instead of only `Traceback`.
 - Upgrade notes: how to stop and start the application under Helm.
+- Editing document content: the text you typed stays when saving fails.
+- Import: uploading a PDF completes while other documents of the project are being processed. After referencing one
+  document, the new document opens and its progress keeps updating.
+- Batch validation: a CSV uploaded from a document uses its expected answers, keywords, categories and priorities. A
+  batch that was run again is compared with its original batch when you reopen it.
+- Review: returned and published documents show the right status, and after a reassignment the record names the person
+  who decided. Priority and source type are filtered with lists.
+- Chat: "Needs revision" opens with the saved suggestion, and a question that is too long stays in the field with an
+  explanation of the limit.
+- Service status: recent errors list only operations that failed.
+- Phone layouts, keyboard use and several messages.
+- Authentication guide: the format of employee numbers in the directory.
 
 ### Dependencies
 

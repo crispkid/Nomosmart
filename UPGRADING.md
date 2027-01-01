@@ -167,6 +167,8 @@ and the migration path; use the contract shipped in that version's package.
 - **Behavior after the upgrade.**
   - The no-answer rate in reports can change, also for past periods, because unanswered questions in English now count
     and answers marked as needing revision no longer do in the overview.
+  - The share of answers with citations can be lower, also for past periods, because only answers that really contain a
+    citation count. Report dates follow the time zone of the browser, so the figures of a day can differ from before.
   - When the documents do not answer a question, the reply now normally starts with "無法確認" for a question in Chinese,
     or with "This cannot be confirmed" for any other language, in the Integration API as well
     (`nomosmart:answer_status` is unchanged). The no-answer rate, "Questions that need knowledge" and batch validation

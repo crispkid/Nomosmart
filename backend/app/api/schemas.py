@@ -953,6 +953,7 @@ class ReviewRecordResponse(ORMModel):
     id: UUID
     review_stage: str
     reviewer_id: UUID
+    reviewer_name: str | None = None
     delegated_from_user_id: UUID | None
     status: str
     comment: str | None
@@ -1829,6 +1830,8 @@ class ValidationRunCreatePayload(BaseModel):
     # CHG-486 TOPKP486-003: frozen into the run manifest; None = system settings at creation.
     retrieval_top_k: int | None = Field(default=None, ge=1, le=20)
     retrieval_top_p: float | None = Field(default=None, ge=0.1, le=1.0)
+    # The batch whose questions this one asks again: same project and scope, readable by the caller.
+    rerun_of_run_id: UUID | None = None
 
 
 class ValidationRunItemResponse(BaseModel):
@@ -1892,6 +1895,7 @@ class ValidationRunResponse(BaseModel):
     document_scope: Literal["all", "selected"] = "selected"
     execution_manifest: dict[str, Any] = Field(default_factory=dict)
     execution_manifest_hash: str
+    rerun_of_run_id: str | None = None
     max_attempts: int
     total_count: int
     completed_count: int

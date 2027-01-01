@@ -19,7 +19,7 @@ export function ApplicationAccessDenied() {
       <section aria-labelledby="application-access-denied-title" className="application-access-denied-card state-card">
         <span className="state-card-icon tone-neutral"><ShieldX aria-hidden="true" size={24} /></span>
         <h1 id="application-access-denied-title">{t("applicationAccessDeniedTitle")}</h1>
-        <FeedbackMessage tone="warning" announce>{t("applicationAccessDeniedGuidance")}</FeedbackMessage>
+        <FeedbackMessage tone="warning" announce title={t("applicationAccessDeniedGuidance")} />
       </section>
     </main>
   );

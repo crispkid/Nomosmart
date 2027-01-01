@@ -17,7 +17,7 @@ from app.db.models import ApprovalRequest, ApprovalTask, Document, DocumentVersi
 from app.db.session import get_db
 from app.domain.approval_access import eligible_manager_reviewer, owner_stage_unattended, reviewer_unavailable, unavailable_reviewer_ids
 from app.domain.notifications import resolve_review_task_notifications
-from app.domain.review_publish import MANAGER_REVIEW, OWNER_REVIEW, _notify, reject_task
+from app.domain.review_publish import MANAGER_REVIEW, OWNER_REVIEW, _notify, _version_payload, reject_task
 from app.security.context import IdentityContext, get_identity_context
 from app.security.permissions import APPROVAL_ADMINISTRATION, APPROVAL_MODULE, PermissionAction, require_permission
 from app.services.audit import add_audit
@@ -164,9 +164,9 @@ def reassign_task(
     if previous is not None:  # CHG-520 NOTIF520-001: the former reviewer's request ends here
         resolve_review_task_notifications(session, document_version_id=task.document_version_id, approval_task_id=task.id,
                                           reason="review_task_reassigned", recipient_user_ids=[previous])
-    version = session.get(DocumentVersion, task.document_version_id)
-    label = version.version_label if version else ""
-    payload_ids = {"approval_task_id": str(task.id), "document_version_id": str(task.document_version_id)}
+    version = session.get_one(DocumentVersion, task.document_version_id)
+    label = version.version_label
+    payload_ids = _version_payload(session, version, approval_task_id=str(task.id))
     _notify(session, target, task.project_id, "review.manager.pending", "待主管審核", f"文件版本 {label} 已由系統管理者改派給您審核", payload_ids)
     _notify(session, task.submitter_id, task.project_id, "review.reassigned", "審核人已改派", f"文件版本 {label} 的審核人已由系統管理者改派", payload_ids)
     add_audit(session, actor_user_id=context.user_id, action="approval.administration.reassign", resource_type="approval_task",
@@ -195,10 +195,9 @@ def return_task(
     reject_task(session=session, actor_user_id=context.user_id, task=task, lock_version=payload.lock_version,
                 comment=reason, request_id=request.state.request_id, administration=True)
     if assignee and assignee != task.submitter_id:
-        version = session.get(DocumentVersion, task.document_version_id)
+        version = session.get_one(DocumentVersion, task.document_version_id)
         _notify(session, assignee, task.project_id, "review.returned_by_administration", "審核案件已由系統管理者退回",
-                f"文件版本 {version.version_label if version else ''} 已由系統管理者退回",
-                {"approval_task_id": str(task.id), "document_version_id": str(task.document_version_id)})
+                f"文件版本 {version.version_label} 已由系統管理者退回", _version_payload(session, version, approval_task_id=str(task.id)))
     session.commit()
     session.refresh(task)
     return _task_response(session, task)

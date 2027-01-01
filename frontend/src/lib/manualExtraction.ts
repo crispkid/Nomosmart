@@ -5,8 +5,11 @@ export const FILE_EXTRACTION_OBSERVATION_LIMIT = 120;
 const activeExecutionPhases = new Set(["queued", "starting_parser", "parsing", "waiting_worker", "processing", "stopping"]);
 const terminalExecutionPhases = new Set(["completed", "failed", "cancelled", "recovery_required"]);
 
+/** Uploads, and the references and copies created from another project: all of them start processing on their own. */
+const observedSources = new Set(["file_upload", "reference", "project_copy"]);
+
 function filePipeline(document: Document): boolean {
-  return Boolean(document.isLive && document.sourceType === "file_upload"
+  return Boolean(document.isLive && observedSources.has(document.sourceType)
     && document.documentStatus !== "deleted" && document.sourceState === "pipeline");
 }
 
@@ -96,7 +99,7 @@ export function extractionRunKey(projectId: string, document: Document): string 
     ? JSON.stringify([projectId, document.id, document.latestVersionId, document.pipeline.id]) : null;
 }
 
-/** Publication/review and other source types are not file-extraction observers. */
+/** Publication/review and data service sources are not extraction observers. */
 export function observesFileExtraction(document: Document): boolean {
   return Boolean(filePipeline(document)
     && ["draft", "ready_for_extraction", "processing", "queued"].includes(document.versionStatus)

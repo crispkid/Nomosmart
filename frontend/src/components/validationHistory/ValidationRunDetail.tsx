@@ -10,12 +10,12 @@ import { FeedbackMessage } from "@/components/FeedbackMessage";
 import { Pagination } from "@/components/Pagination";
 import { retrievalErrorMessage } from "@/components/projectChat/projectChatModel";
 import { createProjectChatValidationRun, downloadProjectChatValidationRunCsv, getProjectChatValidationRun, type ApiFetch, type ValidationRunItem, type ValidationRunResponse } from "@/lib/api";
-import { formatDateMinute } from "@/lib/dateFormat";
+import { formatDateTime } from "@/lib/dateFormat";
 import { saveBlobAs } from "@/lib/download";
 import { useI18n, type TranslationKey } from "@/lib/i18nClient";
 import { operationalCodeMessage } from "@/lib/operationalMessages";
 import { useReadResource } from "@/lib/useReadResource";
-import { compareRuns, namesSeveralDocuments, rerunPayload, validationRunFinished, type ComparedItem, type ValidationChange } from "@/lib/validationComparison";
+import { compareRuns, namesSeveralDocuments, rerunPayload, runLabels, validationRunFinished, type ComparedItem, type ValidationChange } from "@/lib/validationComparison";
 import { readValidationRunUpdate, validationPollDelay } from "@/lib/validationRunPolling";
 
 const ITEMS_PER_PAGE = 50;
@@ -39,6 +39,21 @@ function ResultBadge({ item }: { item: ValidationRunItem }) {
   const { t } = useI18n();
   const [label, tone] = result(item);
   return <ToneBadge tone={tone}>{t(label)}</ToneBadge>;
+}
+
+/** Score, time and reason of one answered item; the stored reason starts with codes that say nothing to the reader. */
+export function ValidationItemFigures({ item }: { item: ValidationRunItem }) {
+  const { t, format } = useI18n();
+  const stored = item.evaluation_reason ?? "";
+  const reason = stored === "judge_not_configured" ? t("validationJudgeNotConfigured")
+    : stored.startsWith("judge_failed:") ? t("validationJudgeFailed") : stored.replace(/^judge_model:[^;]*;\s*/, "");
+  const timed = item.latency_ms !== null && item.latency_ms !== undefined;
+  const scored = item.score !== null && item.score !== undefined;
+  return <>
+    {scored || item.answer ? <p><strong>{t("validationItemScoreLabel")}</strong> {scored ? format("validationItemScore", { score: Number(item.score!.toFixed(2)) }) : t("validationItemNotScored")}</p> : null}
+    {timed ? <p><strong>{t("validationItemTimeLabel")}</strong> {format("validationItemTime", { value: (item.latency_ms! / 1000).toFixed(1) })}</p> : null}
+    {reason ? <p><strong>{t("validationEvaluationReason")}</strong> {reason}</p> : null}
+  </>;
 }
 
 type Props = {
@@ -76,6 +91,10 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
   const pageCount = Math.max(1, Math.ceil(shown.length / ITEMS_PER_PAGE));
   const currentPage = Math.min(page, pageCount);
   const finished = validationRunFinished(run);
+  const comparable = runs.filter((other) => other.id !== run.id && validationRunFinished(other));
+  // The original of a rerun may be on a page of the list that is not loaded yet.
+  if (earlier && !comparable.some((other) => other.id === earlier.id)) comparable.push(earlier);
+  const labels = runLabels(comparable, locale, t("validationHistoryUnnamed"));
   const name = run.uploaded_file_name ?? t("validationHistoryUnnamed");
 
   async function act(kind: "rerun" | "download", action: () => Promise<void>) {
@@ -106,7 +125,7 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
     </div>
     <div className="validation-history-summary">
       <strong>{name}</strong>
-      <span>{formatDateMinute(run.created_at, locale)}</span>
+      <span>{formatDateTime(run.created_at, locale)}</span>
       <StatusToneBadge status={run.status} />
       <span role="status">{format("validationHistoryProgress", { completed: run.completed_count + run.failed_count, total: run.total_count })}</span>
     </div>
@@ -118,7 +137,8 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
     <label className="validation-history-compare"><span>{t("validationCompareWith")}</span>
       <DropdownSelect onChange={(event) => { setPage(1); setFilter("all"); onBaseline(event.target.value || null); }} value={baselineId ?? ""}>
         <option value="">{t("validationCompareNone")}</option>
-        {runs.filter((other) => other.id !== run.id && validationRunFinished(other)).map((other) => <option key={other.id} value={other.id}>{`${formatDateMinute(other.created_at, locale)} · ${other.uploaded_file_name ?? t("validationHistoryUnnamed")}`}</option>)}
+        {comparable.map((other) => <option key={other.id} value={other.id}>{labels.get(other.id)}</option>)}
+        {baselineId && !labels.has(baselineId) ? <option value={baselineId}>{t("validationCompareOriginal")}</option> : null}
       </DropdownSelect>
     </label>
     {baselineId && baseline.status === "loading" ? <p role="status">{t("loadingData")}</p> : null}
@@ -143,7 +163,7 @@ export function ValidationRunDetail({ apiFetch, projectId, run: listed, runs, ca
             {item.expected_answer ? <p><strong>{t("validationExpectedAnswer")}</strong> {item.expected_answer}</p> : null}
             {item.answer ? <ChatResponseEvidence answer={item.answer} answerFallback={t("projectChatNoBackendAnswer")} citations={item.citations} citationsLabel={t("citations")} idPrefix={`validation-history-${item.id}`} noCitationsLabel={t("projectChatNoVerifiableCitation")} />
               : <p>{item.status === "error" ? localize(operationalCodeMessage(item.error_code, t, format, "projectChatRetrievalFailed")) : t("validationNoAnswerYet")}</p>}
-            {item.evaluation_reason ? <p><strong>{t("validationEvaluationReason")}</strong> {item.evaluation_reason}</p> : null}
+            <ValidationItemFigures item={item} />
             {earlier ? <div className="validation-history-before"><strong>{t("validationEarlierAnswer")}</strong> {before ? <><ResultBadge item={before} /><p>{before.answer ?? t("validationNoAnswerYet")}</p></> : t("validationNotInEarlier")}</div> : null}
           </div>
         </details></li>;

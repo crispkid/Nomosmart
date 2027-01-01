@@ -7,11 +7,11 @@ from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import ARRAY, Integer, Text, and_, cast, func, select
 from sqlalchemy.orm import Session
 
 from app.core.errors import AppError
-from app.db.models import Chunk, Document
+from app.db.models import ChatRecord, Chunk, Document
 
 
 _CITATION_MARKER = re.compile(r"\[(\d+)\]")
@@ -34,6 +34,14 @@ _PERSISTED_CITATION_FIELDS = {
     "source_mapping",
     "index_name",
 }
+
+
+def cites_a_source():
+    """SQL condition: the answer has a citation marker that refers to one of its sources, as compact_citation_view reads
+    it. Sources that were found but not cited do not count. Nine digits keep the cast within an integer."""
+    marker = func.regexp_matches(ChatRecord.answer, r"\[0*([1-9][0-9]{0,8})\]", "g", type_=ARRAY(Text)).column_valued("marker")
+    return and_(ChatRecord.reference_count > 0,
+                select(marker).where(cast(marker[1], Integer) <= ChatRecord.reference_count).correlate(ChatRecord).exists())
 
 
 @dataclass(frozen=True)

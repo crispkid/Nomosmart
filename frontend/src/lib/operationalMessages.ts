@@ -105,7 +105,10 @@ const codeTranslationKeys: Partial<Record<string, TranslationKey>> = {
   runtime_secret_reference_denied: "systemCredentialReferenceDenied",
   legacy_model_credential_forbidden: "systemLegacyCredentialForbidden",
   permission_denied: "apiForbidden",
-  project_archived: "apiConflict",
+  project_archived: "projectArchivedNotice",
+  active_manifest_required: "projectChatActiveManifestRequired",
+  document_update_working_version_exists: "documentUpdateWorkingVersionExists",
+  input_too_long: "chatQuestionTooLong",
   project_model_configuration_required: "projectsModelConfigurationRequired",
   project_model_pair_required: "projectsModelPairRequired",
   // CHG-510 TAGM510-003 / PRMT510-002 / PMOD510-004: Tagging model, project prompt and model-in-use errors.

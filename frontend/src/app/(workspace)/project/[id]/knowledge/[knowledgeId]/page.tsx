@@ -28,6 +28,7 @@ import { KnowledgeDetailReads, KnowledgeReadinessBudget, acceptsKnowledgeRead, c
 import { confirmStation, createStationRevision, deleteKnowledgeChunk, getDocumentVersionSubmissionEvidence, getKnowledgeDetail, reopenStation, retryPipelineStep, type KnowledgeDetailResponse } from "@/lib/api";
 import { t as translate } from "@/lib/i18n";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
+import { submittedVersionKey } from "@/lib/submissionReadiness";
 import { useI18n } from "@/lib/i18nClient";
 import { useReadResource } from "@/lib/useReadResource";
 import { markdownArtifactReasonKey, sourceSelectionGroupsForChunks, sourceSelectionScrollBehavior } from "@/lib/markdownSourceMapping";
@@ -52,6 +53,7 @@ export default function KnowledgePage() {
   const [liveDetail, setLiveDetail] = useState<KnowledgeDetailResponse | null>(null);
   const [renameOpen, setRenameOpen] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const [loadFailure, setLoadFailure] = useState<unknown>(null);
   const [loadedRoute, setLoadedRoute] = useState<string | null>(null);
   const userId = currentUser?.user_id ?? "";
   const routeKey = JSON.stringify([userId, params.id, params.knowledgeId]);
@@ -108,7 +110,8 @@ export default function KnowledgePage() {
   const currentActiveStation = activeStation(liveDetail);
   // CHG-447 FIX447-002: at stations 1-3 the next stage waits for the four confirmations, not for artifacts.
   const stationsPending = stationMode && typeof liveDetail?.current_station === "number" && liveDetail.current_station >= 1 && liveDetail.current_station <= 3;
-  const nextStageBlockedKey = stationsPending ? "knowledgeDetailStationsPending" : liveDetail?.next_stage_block_reason === "chunks_required" ? "knowledgeDetailChunksRequired" : "knowledgeDetailArtifactsNotReady";
+  const submittedKey = submittedVersionKey(liveDetail?.version.status);
+  const nextStageBlockedKey = submittedKey ? submittedKey : stationsPending ? "knowledgeDetailStationsPending" : liveDetail?.next_stage_block_reason === "chunks_required" ? "knowledgeDetailChunksRequired" : "knowledgeDetailArtifactsNotReady";
   const viewStation: StationNumber = !stationMode ? 4 : pickedStation && pickedStation <= (currentActiveStation ?? 4) ? pickedStation : currentActiveStation ?? 4;
   useEffect(() => {
     if (!chunkMenu) return;
@@ -202,6 +205,7 @@ export default function KnowledgePage() {
     }
     if (readinessKey && readinessBudget.exhausted(readinessKey)) setStoppedReadiness(readinessKey);
     setLoadError(true);
+    setLoadFailure(error);
   }
 
   useEffect(() => () => { detailReads.cancel(); }, [detailReads, routeKey, canObserve]);
@@ -260,6 +264,7 @@ export default function KnowledgePage() {
       if (lease.active()) {
         if (isPollingAuthorizationFailure(error)) setDeniedReadRoute(routeKey);
         setLoadError(true);
+        setLoadFailure(error);
       }
     } finally {
       setManualReadKey((current) => current === readinessKey ? null : current);
@@ -566,7 +571,7 @@ export default function KnowledgePage() {
   const breadcrumb = [{ label: t("dashboard"), href: "/projects" }, { label: projectName ?? t("breadcrumbProjectFallback"), href: projectHref }, { label: documentTitle }];
   if (!canObserve || deniedReadRoute === routeKey || loadedRoute !== routeKey) return <AppShell breadcrumb={breadcrumb} title={t("knowledgeDetailTitle")}>
     <div className={loadError ? "review-banner warning" : "review-banner"} role="status">{loadError ? <AlertTriangle size={20} /> : <Loader2 className="spin" size={20} />}
-      <span>{t(loadError ? "apiGenericError" : "loadingData")}</span>
+      <span>{loadError ? operationalErrorMessage(loadFailure, t, format, "apiGenericError") : t("loadingData")}</span>
     </div>
   </AppShell>;
 
@@ -683,7 +688,7 @@ export default function KnowledgePage() {
           <>
           {!loading && !loadError && markdownSourceText && physicalPagesUnknown ? <small className="field-note" role="status">{t("ocrNativeDocumentPrecision")}</small> : null}
           <div className={`article-viewer article-viewer-${documentView}`} onContextMenu={openChunkMenu} onKeyDown={openChunkMenuFromKeyboard} onKeyUp={() => captureManualSelection(documentView)} onMouseUp={(event) => { if (event.button === 0) { setChunkMenu(null); captureManualSelection(documentView); } }} ref={articleViewerRef}>
-            {loading ? <div className="empty-state compact">{t("notificationLoading")}</div> : loadError ? <div className="empty-state compact">{t("notificationError")}</div> : markdownSourceText ? (
+            {loading ? <div className="empty-state compact">{t("loadingData")}</div> : loadError ? <div className="empty-state compact">{operationalErrorMessage(loadFailure, t, format, "apiGenericError")}</div> : markdownSourceText ? (
               documentView === "original" ? <ContinuousDocumentViewer source={markdownSourceText} selectionGroups={selectedSourceGroups} sourceActionLabel={t("documentReadingSourceAction")} onSelectRange={selectSourceRange} /> :
               <div className="article-markdown"><CanonicalMarkdownSource chunks={displayChunks} onSelectChunkIds={selectMarkdownChunks} selectedChunkIds={selectedChunkIds} source={markdownSourceText} /></div>
             ) : <div className="empty-state compact">{t(markdownArtifactReasonKey(liveDetail?.markdown_artifact_reason_code))}</div>}
@@ -714,11 +719,11 @@ export default function KnowledgePage() {
       </div>
 
       {readinessPending ? <KnowledgeReadinessNotice stopped={readinessStopped || deniedReadRoute === routeKey}
-        busy={manualReadBusy} canRetry={canObserve && deniedReadRoute !== routeKey} onRetry={() => void recheckReadinessOnce()} /> :
-      <div className={liveDetail?.next_stage_allowed ? "review-banner knowledge-ready-bar" : "review-banner warning knowledge-ready-bar"}>
-        {liveDetail?.next_stage_allowed ? <CheckCircle2 size={20} /> : <AlertTriangle size={20} />}
-        <span>{liveDetail?.chat_access?.mode === "published" ? t("knowledgePublishedChat") : liveDetail?.next_stage_allowed ? t("knowledgeDetailReviewReady") : t(nextStageBlockedKey)}</span>
-      </div>}
+        busy={manualReadBusy} canRetry={canObserve && deniedReadRoute !== routeKey} onRetry={() => void recheckReadinessOnce()} /> : liveDetail ?
+      <div className={liveDetail.next_stage_allowed ? "review-banner knowledge-ready-bar" : "review-banner warning knowledge-ready-bar"}>
+        {liveDetail.next_stage_allowed ? <CheckCircle2 size={20} /> : <AlertTriangle size={20} />}
+        <span>{liveDetail.chat_access?.mode === "published" ? t("knowledgePublishedChat") : liveDetail.next_stage_allowed && !submittedKey ? t("knowledgeDetailReviewReady") : t(nextStageBlockedKey)}</span>
+      </div> : null}
 
       {reopenTarget && liveDetail ? <StationReopenDialog busy={stationBusy} chunkCount={liveDetail.active_chunk_count} error={stationError} format={format} onCancel={() => setReopenTarget(null)}
         onConfirm={() => void runStationAction(() => reopenStation(apiFetch, params.id, liveDetail.document.id, liveDetail.version.id, reopenTarget, liveDetail.version.lock_version)).then(done => { if (done) setReopenTarget(null); })} station={reopenTarget} t={t} /> : null}

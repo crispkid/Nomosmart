@@ -273,6 +273,7 @@ const statusLabelKeys: Record<string, TranslationKey> = {
   publishing: "statusPublishing",
   production_indexing: "statusProductionIndexing",
   graph_syncing: "statusGraphSyncing",
+  published: "statusPublished",
   published_active: "statusPublishedActive",
   completed: "statusCompleted",
   waiting_action: "statusWaitingAction",
@@ -281,6 +282,7 @@ const statusLabelKeys: Record<string, TranslationKey> = {
   active: "statusActive",
   inactive: "statusInactive",
   deleted: "statusDeleted",
+  rejected: "statusReviewRejected",
   review_rejected: "statusReviewRejected"
 };
 
@@ -292,7 +294,7 @@ export function statusLabel(status: string, t: (key: TranslationKey) => string):
 
 export function StatusBadge({ status }: { status: string }) {
   const { t } = useI18n();
-  const tone = ["failed", "review_rejected", "deleted"].includes(status) ? "error" : ["completed", "approved", "published_active", "active", "submission_ready", "publish_ready", "skipped"].includes(status) ? "success" : status === "inactive" || !statusLabelKeys[status] ? "warning" : "info";
+  const tone = ["failed", "rejected", "review_rejected", "deleted"].includes(status) ? "error" : ["completed", "approved", "published", "published_active", "active", "submission_ready", "publish_ready", "skipped"].includes(status) ? "success" : status === "inactive" || !statusLabelKeys[status] ? "warning" : "info";
   const Icon = feedbackIcons[tone];
   return <span className={`status-badge feedback-status-badge feedback-${tone}`}><Icon size={16} aria-hidden="true" />{statusLabel(status, t)}</span>;
 }
@@ -306,8 +308,8 @@ export function ToneBadge({ tone, children, className }: { tone: BadgeTone; chil
 
 /** CHG-495 WP2: the StatusBadge tones as a ToneBadge (soft badge with a dot). */
 function statusBadgeTone(status: string): BadgeTone {
-  if (["failed", "review_rejected", "deleted"].includes(status)) return "danger";
-  if (["completed", "approved", "published_active", "active", "submission_ready", "publish_ready", "skipped"].includes(status)) return "accent";
+  if (["failed", "rejected", "review_rejected", "deleted"].includes(status)) return "danger";
+  if (["completed", "approved", "published", "published_active", "active", "submission_ready", "publish_ready", "skipped"].includes(status)) return "accent";
   return status === "inactive" || !statusLabelKeys[status] ? "amber" : "info";
 }
 

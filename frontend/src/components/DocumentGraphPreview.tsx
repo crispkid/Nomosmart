@@ -8,7 +8,7 @@
  * Node x/y below are only seed positions; useGraphLayout computes the final layout.
  */
 import { GraphExplorer, type GraphExplorerEdge, type GraphExplorerNode } from "@/components/GraphExplorer";
-import { chunkGraphTitle, type DocumentGraphChunk, type DocumentGraphTag } from "@/lib/documentGraph";
+import { chunkGraphTitle, graphChunkTags, graphTagKey, type DocumentGraphChunk, type DocumentGraphTag } from "@/lib/documentGraph";
 import { useI18n } from "@/lib/i18nClient";
 
 type DocumentGraphPreviewProps = {
@@ -26,22 +26,8 @@ function chunkNodeId(chunkId: string) {
   return `chunk-${chunkId.toLowerCase().replaceAll(/[^a-z0-9-]/g, "-")}`;
 }
 
-// Tags merge into one node by id when present, else by case-insensitive trimmed text,
-// so a chunk tag and a document tag with the same identity share a node.
-function tagKey(tag: DocumentGraphTag | string) {
-  if (typeof tag !== "string" && tag.id.trim()) return `id:${tag.id.trim()}`;
-  const text = typeof tag === "string" ? tag : tag.text;
-  return `text:${text.trim().toLowerCase()}`;
-}
-
 function tagNodeId(key: string) {
   return `tag-${key.toLowerCase().replaceAll(/[^a-z0-9-]/g, "-")}`;
-}
-
-// Prefers tag details (with ids and source); plain tag strings are the fallback.
-function chunkTags(chunk: DocumentGraphChunk): DocumentGraphTag[] {
-  if (chunk.tagDetails?.length) return chunk.tagDetails.filter((tag) => tag.text.trim());
-  return chunk.tags.filter((tag) => tag.trim()).map((tag) => ({ id: "", text: tag }));
 }
 
 const DOCUMENT_CENTER = { x: 530, y: 372 };
@@ -125,10 +111,7 @@ export function DocumentGraphPreview({ layoutScope, layoutBinding,
       contentType: chunk.type,
       id,
       kind: "chunk",
-      meta: [
-        { label: t("graphDetailSource"), value: chunk.sourceLabel },
-        { label: t("graphExplorerContentType"), value: t(chunk.type === "image" ? "graphContentImage" : chunk.type === "table" ? "graphContentTable" : chunk.type === "chart" ? "graphContentChart" : "graphContentText") }
-      ],
+      meta: [{ label: t("graphDetailSource"), value: chunk.sourceLabel }],
       semanticLayer: 3,
       subtitle: chunk.sourceLabel,
       technicalId: chunk.id,
@@ -137,8 +120,8 @@ export function DocumentGraphPreview({ layoutScope, layoutBinding,
       y: point.y
     });
     edges.push({ id: `document-${id}`, label: t("graphRelationChunked"), relation: "contains", source: "document", target: id });
-    chunkTags(chunk).forEach((tag) => {
-      const key = tagKey(tag);
+    graphChunkTags(chunk).forEach((tag) => {
+      const key = graphTagKey(tag);
       const current = tagMap.get(key) ?? { chunkIds: new Set<string>(), documentLevel: false, tag, points: [] };
       current.chunkIds.add(chunk.id);
       current.points.push({ angle, ...point });
@@ -149,7 +132,7 @@ export function DocumentGraphPreview({ layoutScope, layoutBinding,
 
   documentTags.forEach((tag, index) => {
     if (!tag.text.trim()) return;
-    const key = tagKey(tag);
+    const key = graphTagKey(tag);
     const angle = arcAngle(index, Math.max(1, documentTags.length), -132, -48);
     const point = boundedPoint(polarPoint(DOCUMENT_CENTER, 318, angle));
     const current = tagMap.get(key) ?? { chunkIds: new Set<string>(), documentLevel: false, tag, points: [] };

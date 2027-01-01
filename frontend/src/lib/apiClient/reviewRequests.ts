@@ -247,7 +247,7 @@ export async function deleteProjectChatConversation(apiFetch: ApiFetch, projectI
 export async function updateProjectChatFeedback(apiFetch: ApiFetch, projectId: string, recordId: string, payload: { evaluation: "correct" | "needs_revision" | "not_evaluated"; revision_suggestion?: string | null }) {
   return apiJson<ProjectChatRecordResponse>(apiFetch, `/projects/${projectId}/chat/records/${recordId}/feedback`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
 }
-export async function createProjectChatValidationRun(apiFetch: ApiFetch, projectId: string, payload: { uploaded_file_name?: string | null; scope_mode: "published" | "document_staging"; selected_document_version_ids?: string[] | null; questions: { input_item_id?: string | null; question: string; expected_answer?: string | null; expected_keywords?: string[]; selected_document_ids?: string[] | null; category?: string | null; priority?: string | null; conversation_key?: string | null; turn?: number | null }[]; retrieval_top_k?: number; retrieval_top_p?: number }) {
+export async function createProjectChatValidationRun(apiFetch: ApiFetch, projectId: string, payload: { uploaded_file_name?: string | null; rerun_of_run_id?: string | null; scope_mode: "published" | "document_staging"; selected_document_version_ids?: string[] | null; questions: { input_item_id?: string | null; question: string; expected_answer?: string | null; expected_keywords?: string[]; selected_document_ids?: string[] | null; category?: string | null; priority?: string | null; conversation_key?: string | null; turn?: number | null }[]; retrieval_top_k?: number; retrieval_top_p?: number }) {
   return apiJson<ValidationRunResponse>(apiFetch, `/projects/${projectId}/chat/validation-runs`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) });
 }
 export async function getProjectChatValidationRun(apiFetch: ApiFetch, projectId: string, runId: string, signal?: AbortSignal) {
@@ -288,6 +288,7 @@ export async function downloadReportCsv(apiFetch: ApiFetch, params: ReportQueryP
   const query = reportQuery(params);
   return apiBlob(apiFetch, `/reports/export.csv?${query}`);
 }
+/** A report day is the user's own day, so the local time carries the browser's UTC offset (the API reads a time without one as UTC). */
 function localDateTime(date: string, time: string) {
   const offset = -new Date(`${date}T${time}`).getTimezoneOffset();
   const sign = offset >= 0 ? "+" : "-";
@@ -303,7 +304,6 @@ export type ReportApprovalStatsResponse = {
 };
 export async function getReportApprovalStats(apiFetch: ApiFetch, params: Pick<ReportQueryParams, "dateFrom" | "dateTo" | "projectId" | "scope">, signal?: AbortSignal) {
   const query = new URLSearchParams();
-  // The endpoint compares with timezone-aware times, so the local dates carry the browser's UTC offset.
   if (params.dateFrom) query.set("date_from", localDateTime(params.dateFrom, "00:00:00"));
   if (params.dateTo) query.set("date_to", localDateTime(params.dateTo, "23:59:59"));
   if (params.projectId && params.projectId !== "all") query.set("project_id", params.projectId);
@@ -312,8 +312,8 @@ export async function getReportApprovalStats(apiFetch: ApiFetch, params: Pick<Re
 }
 function reportQuery(params: ReportQueryParams & { locale?: string }) {
   const query = new URLSearchParams({ topic: params.topic });
-  if (params.dateFrom) query.set("date_from", `${params.dateFrom}T00:00:00`);
-  if (params.dateTo) query.set("date_to", `${params.dateTo}T23:59:59`);
+  if (params.dateFrom) query.set("date_from", localDateTime(params.dateFrom, "00:00:00"));
+  if (params.dateTo) query.set("date_to", localDateTime(params.dateTo, "23:59:59"));
   if (params.projectId && params.projectId !== "all") query.set("project_id", params.projectId);
   if (params.scope) query.set("scope", params.scope);
   if (params.page) query.set("page", String(params.page));

@@ -9,6 +9,7 @@ CHG-363／PROTAUTH-001..012。一般登入選 **OIDC** 或 **LDAP／Windows AD**
 - 一個真正的目錄管理群組，首次安裝時將它映射至 system-admin。請填群組固定 ID，不是群組名稱。
 - OIDC 模式另需 issuer、client ID、明確的用戶端驗證方式，以及可驗證的 auth_time／重新登入能力。需要密鑰時，由受限 Secret 提供。
 - OIDC claim 必須能對上目錄固定 ID；或由管理員明確綁定 issuer＋sub 到已同步的人員。員工編號只有在企業保證唯一、不重用時才能作共同欄位。
+- 員工編號的格式：以大寫 `Z` 開頭，總長最多 10 個字元，例如 `Z12345`；沒有員工編號的帳號可以留空。搜尋範圍內只要有一個帳號不符合，整次目錄同步就會停止並顯示 `directory_employee_id_invalid`，第一次部署也會停在這裡。請先在目錄修正，或把 bootstrap 設定的員工編號欄位改成符合格式的屬性。
 
 一般 LDAP、AD、OIDC 範例分別在 deploy/docker/auth-bootstrap.example.json、auth-bootstrap.ad.example.json、auth-bootstrap.oidc.example.json。它們只有示範值；替換來源 UUID、主機、DN、CA reference 和管理群組 ID。既有來源 UUID／類型在初始化後不能任意更換。
 

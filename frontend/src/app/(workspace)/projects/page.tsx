@@ -5,9 +5,10 @@ import { DropdownSelect } from "@/components/DropdownSelect";
 
 import { FeedbackField, FeedbackMessage } from "@/components/FeedbackMessage";
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Modal } from "@/components/Modal";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { AlertTriangle, Archive, ArrowRight, ArrowUpDown, BrainCircuit, Tags, ExternalLink, FileCheck2, Files, FileText, FolderKanban, Layers, LoaderCircle, MoreHorizontal, Plus, RefreshCw, Search, Settings, SlidersHorizontal, UserRound, Workflow, X } from "lucide-react";
+import { AlertTriangle, Archive, ArrowRight, ArrowUpDown, BrainCircuit, Tags, ExternalLink, FileCheck2, Files, FileText, FolderKanban, Layers, LoaderCircle, MoreHorizontal, Plus, RefreshCw, Search, Settings, UserRound, Workflow, X } from "lucide-react";
 import { AppShell, ForbiddenState, ToneBadge, type BadgeTone } from "@/components/AppShell";
 import { WorkspaceTabList, workspaceTabIds } from "@/components/WorkspaceTabList";
 import { useAuth } from "@/components/AuthProvider";
@@ -21,7 +22,8 @@ import { useI18n } from "@/lib/i18nClient";
 import { operationalErrorMessage } from "@/lib/operationalMessages";
 import { modelPairKey, pairedEmbeddingModelIds } from "@/lib/modelPairing";
 import { formatList } from "@/lib/listFormat";
-import { archiveImpactForTarget, defaultProjectModelIds } from "@/lib/projectCreation";
+import { archiveImpactForTarget, defaultProjectModelIds, PROJECT_NAME_LIMIT, projectNameLength } from "@/lib/projectCreation";
+import { activeProjectFilterCount, noProjectFilters, ProjectFilterControl, type ProjectFilters } from "./ProjectFilterControl";
 
 const tabs = [
   { id: "active", labelKey: "projectsTabAll" },
@@ -29,8 +31,6 @@ const tabs = [
 ] as const;
 
 const PROJECT_PAGE_SIZE = 12;
-type ProjectRoleFilter = "owner" | "editor" | "viewer";
-type ProjectModelFilter = "all" | "complete" | "incomplete";
 type ProjectSort = "updated_desc" | "updated_asc" | "name_asc" | "name_desc";
 // CHG-495 M09: status chips beside the tabs. "Deactivated" is the derived status of archived projects (D495-08),
 // so its chip opens the archived tab; the other chips filter the project list with `derived_status=`.
@@ -45,7 +45,8 @@ export default function ProjectsPage() {
   const canView = can("Menu", "KnowledgeProjects", "view");
   const canCreate = can("Menu", "KnowledgeProjects", "create");
   const canManageModels = can("System", "AI", "view"); // CHG-513: the link to model settings needs view on the System AI area.
-  const [activeTab, setActiveTab] = useState<"active" | "archived">("active");
+  const requestedTab = useSearchParams().get("tab");
+  const [activeTab, setActiveTab] = useState<"active" | "archived">(requestedTab === "archived" ? "archived" : "active");
   // UIFIX552-003: list tabs follow the approval workbench pattern (roving tabIndex, arrow/Home/End keys, tab ↔ panel ids).
   const tabGroupId = useId();
   const listTabIds = workspaceTabIds(tabGroupId, activeTab);
@@ -65,13 +66,7 @@ export default function ProjectsPage() {
   const [retryingArchiveId, setRetryingArchiveId] = useState<string | null>(null);
   const [searchInput, setSearchInput] = useState("");
   const [query, setQuery] = useState("");
-  const [filterOpen, setFilterOpen] = useState(false);
-  const [roleFilters, setRoleFilters] = useState<ProjectRoleFilter[]>([]);
-  const [draftRoleFilters, setDraftRoleFilters] = useState<ProjectRoleFilter[]>([]);
-  const [modelFilter, setModelFilter] = useState<ProjectModelFilter>("all");
-  const [draftModelFilter, setDraftModelFilter] = useState<ProjectModelFilter>("all");
-  const [pdfFilter, setPdfFilter] = useState<"all" | ProjectResponse["pdf_model_state"]>("all");
-  const [draftPdfFilter, setDraftPdfFilter] = useState<"all" | ProjectResponse["pdf_model_state"]>("all");
+  const [filters, setFilters] = useState<ProjectFilters>(noProjectFilters);
   const [projectSort, setProjectSort] = useState<ProjectSort>("updated_desc");
   const [statusFilter, setStatusFilter] = useState<ProjectStatusFilter>("all");
   const [menuProjectId, setMenuProjectId] = useState<string | null>(null);
@@ -81,9 +76,9 @@ export default function ProjectsPage() {
   const [description, setDescription] = useState("");
   // OPT424-035: the project page and the model list are read resources. The project read is bound to
   // the tab, search, filters, sort and page; a page beyond the last one moves to the last page.
-  const projectQuery = useMemo(() => ({ status: activeTab, q: query, roles: roleFilters, modelState: modelFilter === "all" ? undefined : modelFilter,
-    pdfModelState: pdfFilter === "all" ? undefined : pdfFilter, derivedStatus: activeTab === "active" && statusFilter !== "all" ? [statusFilter] : undefined,
-    sort: projectSort, offset: (page - 1) * PROJECT_PAGE_SIZE, limit: PROJECT_PAGE_SIZE }), [activeTab, query, roleFilters, modelFilter, pdfFilter, statusFilter, projectSort, page]);
+  const projectQuery = useMemo(() => ({ status: activeTab, q: query, roles: filters.roles, modelState: filters.model === "all" ? undefined : filters.model,
+    pdfModelState: filters.pdf === "all" ? undefined : filters.pdf, derivedStatus: activeTab === "active" && statusFilter !== "all" ? [statusFilter] : undefined,
+    sort: projectSort, offset: (page - 1) * PROJECT_PAGE_SIZE, limit: PROJECT_PAGE_SIZE }), [activeTab, query, filters, statusFilter, projectSort, page]);
   const readProjects = useCallback((signal: AbortSignal) => listProjectsPage(apiFetch, { ...projectQuery, signal }), [apiFetch, projectQuery]);
   const projectsRead = useReadResource<ProjectListPage>(readProjects, projectQuery, canView, {
     onData: (result) => {
@@ -130,7 +125,6 @@ export default function ProjectsPage() {
   const [llmModelId, setLlmModelId] = useState("");
   const [embeddingModelId, setEmbeddingModelId] = useState("");
   const [ocrModelId, setOcrModelId] = useState("");
-  const filterControlRef = useRef<HTMLDivElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -140,24 +134,6 @@ export default function ProjectsPage() {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [searchInput]);
-
-  useEffect(() => {
-    if (!filterOpen) return;
-    function handlePointerDown(event: PointerEvent) {
-      if (event.target instanceof Node && !filterControlRef.current?.contains(event.target)) setFilterOpen(false);
-    }
-    function handleKeyDown(event: KeyboardEvent) {
-      if (event.key !== "Escape") return;
-      setFilterOpen(false);
-      window.requestAnimationFrame(() => filterButtonRef.current?.focus());
-    }
-    document.addEventListener("pointerdown", handlePointerDown);
-    document.addEventListener("keydown", handleKeyDown);
-    return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [filterOpen]);
 
   const modelStateLabel = (active: boolean) => active ? t("systemEnabled") : t("systemDisabled");
   const errorMessage = (operationalError: ApiError | Error | null, fallbackKey?: "apiGenericError") => operationalErrorMessage(operationalError, t, format, fallbackKey);
@@ -194,10 +170,14 @@ export default function ProjectsPage() {
   const createDisabledDescription = !canCreate ? t("apiForbidden") : creating ? t("projectsCreating") : t("projectsCreateSelectModels");
   const createReasonId = createDisabled ? readinessIsReason ? "project-model-readiness" : "project-create-disabled-reason" : undefined;
 
+  const nameLength = projectNameLength(name);
+  const nameTooLong = nameLength > PROJECT_NAME_LIMIT;
+  const nameError = nameTooLong ? format("projectsNameTooLong", { max: PROJECT_NAME_LIMIT, count: nameLength }) : nameInvalid ? t("projectsNameRequired") : null;
+
   async function submitProject() {
     if (creating) return;
     setCreateError(null);
-    if (!name.trim()) {
+    if (!name.trim() || nameTooLong) {
       setNameInvalid(true);
       nameInputRef.current?.focus();
       return;
@@ -332,39 +312,13 @@ export default function ProjectsPage() {
     };
   }, [menuProjectId]);
 
-  function openFilters() {
-    setDraftRoleFilters(roleFilters);
-    setDraftModelFilter(modelFilter);
-    setDraftPdfFilter(pdfFilter);
-    setFilterOpen(true);
-  }
-
-  function toggleDraftRole(role: ProjectRoleFilter) {
-    setDraftRoleFilters((current) => current.includes(role) ? current.filter((value) => value !== role) : [...current, role]);
-  }
-
-  function applyFilters() {
-    setRoleFilters(draftRoleFilters);
-    setModelFilter(draftModelFilter);
-    setPdfFilter(draftPdfFilter);
+  function applyFilters(next: ProjectFilters) {
+    setFilters(next);
     setPage(1);
-    setFilterOpen(false);
     window.requestAnimationFrame(() => filterButtonRef.current?.focus());
   }
 
-  function clearFilters() {
-    setDraftRoleFilters([]);
-    setDraftModelFilter("all");
-    setDraftPdfFilter("all");
-    setPdfFilter("all");
-    setRoleFilters([]);
-    setModelFilter("all");
-    setPage(1);
-    setFilterOpen(false);
-    window.requestAnimationFrame(() => filterButtonRef.current?.focus());
-  }
-
-  const activeFilterCount = roleFilters.length + (modelFilter === "all" ? 0 : 1) + (pdfFilter === "all" ? 0 : 1);
+  const activeFilterCount = activeProjectFilterCount(filters);
   const totalPages = Math.max(1, Math.ceil(totalProjects / PROJECT_PAGE_SIZE));
   const resultFirst = totalProjects ? (page - 1) * PROJECT_PAGE_SIZE + 1 : 0;
   const resultLast = Math.min(page * PROJECT_PAGE_SIZE, totalProjects);
@@ -395,7 +349,7 @@ export default function ProjectsPage() {
     setSearchInput("");
     setQuery("");
     setStatusFilter("all");
-    clearFilters();
+    applyFilters(noProjectFilters);
   }
 
   const createButton = <button className="action-button project-create-trigger" aria-describedby={!canCreate ? "project-create-unavailable" : undefined} disabled={!canCreate} onClick={openCreate} type="button">
@@ -428,15 +382,7 @@ export default function ProjectsPage() {
             <input aria-label={t("projectsSearchLabel")} onChange={(event) => setSearchInput(event.target.value)} placeholder={t("projectsSearchPlaceholder")} type="search" value={searchInput} />
             {searchInput ? <button aria-label={t("projectsClearSearch")} className="project-search-clear" onClick={() => setSearchInput("")} type="button"><X size={16} /></button> : null}
           </label>
-          <div className="project-filter-control" ref={filterControlRef}>
-            <button aria-expanded={filterOpen} className={activeFilterCount ? "action-button secondary project-tool-button active" : "action-button secondary project-tool-button"} onClick={() => filterOpen ? setFilterOpen(false) : openFilters()} ref={filterButtonRef} type="button"><SlidersHorizontal size={16} />{t("projectsFilter")}{activeFilterCount ? <span>{activeFilterCount}</span> : null}</button>
-            {filterOpen ? <section aria-label={t("projectsFilter")} className="project-filter-popover">
-              <fieldset><legend>{t("projectsRoleFilter")}</legend>{(["owner", "editor", "viewer"] as ProjectRoleFilter[]).map((role) => <label key={role}><input checked={draftRoleFilters.includes(role)} onChange={() => toggleDraftRole(role)} type="checkbox" /><span>{t(`projectsRole_${role}`)}</span></label>)}</fieldset>
-              <fieldset><legend>{t("projectsModelFilter")}</legend>{(["all", "complete", "incomplete"] as ProjectModelFilter[]).map((state) => <label key={state}><input checked={draftModelFilter === state} name="project-model-filter" onChange={() => setDraftModelFilter(state)} type="radio" /><span>{t(`projectsModelFilter_${state}`)}</span></label>)}</fieldset>
-              <label><span>{t("projectsPdfFilter")}</span><DropdownSelect onChange={(event) => setDraftPdfFilter(event.target.value as typeof draftPdfFilter)} value={draftPdfFilter}><option value="all">{t("projectsModelFilter_all")}</option>{(["configured", "not_configured", "invalid"] as const).map((state) => <option key={state} value={state}>{t(`projectsPdfModel_${state}`)}</option>)}</DropdownSelect></label>
-              <footer><button className="text-link" onClick={clearFilters} type="button">{t("projectsClearFilters")}</button><button className="action-button" onClick={applyFilters} type="button">{t("projectsApplyFilters")}</button></footer>
-            </section> : null}
-          </div>
+          <ProjectFilterControl buttonRef={filterButtonRef} filters={filters} onApply={applyFilters} />
           <label className="project-sort-control"><ArrowUpDown aria-hidden="true" size={16} /><span className="sr-only">{t("projectsSortLabel")}</span><DropdownSelect aria-label={t("projectsSortLabel")} onChange={(event) => { setProjectSort(event.target.value as ProjectSort); setPage(1); }} value={projectSort}><option value="updated_desc">{t("projectsSortUpdatedDesc")}</option><option value="updated_asc">{t("projectsSortUpdatedAsc")}</option><option value="name_asc">{t("projectsSortNameAsc")}</option><option value="name_desc">{t("projectsSortNameDesc")}</option></DropdownSelect></label>
         </section>
 
@@ -489,7 +435,12 @@ export default function ProjectsPage() {
                       <button aria-expanded={menuProjectId === project.id} aria-haspopup="menu" aria-label={format("projectsMoreActions", { name: project.name })} className="ws-icon-button" onClick={() => setMenuProjectId((current) => current === project.id ? null : project.id)} type="button"><MoreHorizontal aria-hidden="true" size={16} /></button>
                       {menuProjectId === project.id ? <div className="project-card-menu-list" role="menu">
                         <Link href={`/project/${project.id}/import`} role="menuitem"><ExternalLink aria-hidden="true" size={16} />{t("projectsOpenProject")}</Link>
-                        <button className="project-archive-action" onClick={() => { setMenuProjectId(null); void openArchive(project); }} role="menuitem" type="button"><Archive aria-hidden="true" size={16} />{t("projectsArchiveMenuItem")}</button>
+                        <button className="project-archive-action" onClick={(event) => {
+                          // The menu item disappears; the dialog returns focus to the control that has it when it opens.
+                          event.currentTarget.closest("[data-project-menu]")?.querySelector("button")?.focus();
+                          setMenuProjectId(null);
+                          void openArchive(project);
+                        }} role="menuitem" type="button"><Archive aria-hidden="true" size={16} />{t("projectsArchiveMenuItem")}</button>
                       </div> : null}
                     </div> : null}
                     {!archived ? <Link className="action-button secondary project-enter-action" href={`/project/${project.id}/import`}>{t("projectsOpenProject")}<ArrowRight aria-hidden="true" size={16} /></Link> : null}
@@ -524,7 +475,7 @@ export default function ProjectsPage() {
               </div> : null}
               <div className="create-project-scroll">
 	                <div className="create-project-grid">
-	                  <section className="create-section"><div className="create-section-title"><FileText size={18} /><h3>{t("projectsBasicInfo")}</h3></div><div className="form-grid"><label><span id="project-name-label">{t("projectsName")} <span aria-hidden="true" className="project-create-required">*</span></span><input aria-labelledby="project-name-label" aria-describedby={nameInvalid ? "project-name-error" : undefined} aria-invalid={nameInvalid || undefined} name="project-name" onChange={event => { setName(event.target.value); if (event.target.value.trim()) setNameInvalid(false); }} placeholder={t("projectsNamePlaceholder")} ref={nameInputRef} required value={name} />{nameInvalid ? <FeedbackField id="project-name-error">{t("projectsNameRequired")}</FeedbackField> : null}</label><label className="wide">{t("systemDescription")}<textarea onChange={(event) => setDescription(event.target.value)} placeholder={t("projectsDescriptionPlaceholder")} value={description} /></label></div></section>
+	                  <section className="create-section"><div className="create-section-title"><FileText size={18} /><h3>{t("projectsBasicInfo")}</h3></div><div className="form-grid"><label><span id="project-name-label">{t("projectsName")} <span aria-hidden="true" className="project-create-required">*</span></span><input aria-labelledby="project-name-label" aria-describedby={nameError ? "project-name-error" : undefined} aria-invalid={Boolean(nameError) || undefined} name="project-name" onChange={event => { setName(event.target.value); if (event.target.value.trim() && projectNameLength(event.target.value) <= PROJECT_NAME_LIMIT) setNameInvalid(false); }} placeholder={t("projectsNamePlaceholder")} ref={nameInputRef} required value={name} />{nameError ? <FeedbackField id="project-name-error">{nameError}</FeedbackField> : null}</label><label className="wide">{t("systemDescription")}<textarea onChange={(event) => setDescription(event.target.value)} placeholder={t("projectsDescriptionPlaceholder")} value={description} /></label></div></section>
 	                  <section className="create-section"><div className="create-section-title"><FileText size={18} /><h3>{t("projectsOcrModel")}</h3></div><div className="model-option-grid">{activeOcrModels.map((model) => <label className={model.id === ocrModelId ? "model-option selected" : "model-option"} key={model.id}><input checked={model.id === ocrModelId} name="ocr-model" onChange={() => setOcrModelId(model.id)} type="radio" /><strong>{model.name}</strong><small>{model.provider} · OCR · {modelStateLabel(model.is_active)}</small></label>)}{!activeOcrModels.length ? <p className="field-note">{t("projectsNoOcrModel")}</p> : null}</div></section>
 	                  <section className="create-section"><div className="create-section-title"><BrainCircuit size={18} /><h3>{t("projectsLlmModel")}</h3></div><div className="model-option-grid">{activeChatModels.map((model) => <label className={model.id === llmModelId ? "model-option selected" : "model-option"} key={model.id}><input checked={model.id === llmModelId} name="llm-model" onChange={() => setLlmModelId(model.id)} type="radio" /><strong>{model.name}</strong><small>{model.provider} · {model.model_type} · {modelStateLabel(model.is_active)}</small></label>)}{!activeChatModels.length ? <p className="field-note">{t("projectsNoChatModel")}</p> : null}</div></section>
 	                  <section className="create-section"><div className="create-section-title"><Workflow size={18} /><h3>{t("projectsEmbeddingModel")}</h3></div><p className="field-note">{selectedLlmModel ? t("projectsEmbeddingPairHelp") : t("projectsEmbeddingModelSelectLlmHelp")}</p><div className="model-option-grid">{pairedEmbeddingModels.map((model) => <label className={model.id === effectiveEmbeddingModelId ? "model-option selected" : "model-option"} key={model.id}><input checked={model.id === effectiveEmbeddingModelId} name="embedding-model" onChange={() => setEmbeddingModelId(model.id)} type="radio" /><strong>{model.name}</strong><small>{model.provider} · Embedding · {modelStateLabel(model.is_active)}</small></label>)}{!activeEmbeddingModels.length ? <p className="field-note">{t("projectsNoEmbeddingModel")}</p> : null}{activeEmbeddingModels.length && !pairedEmbeddingModels.length ? <p className="field-note">{t("projectsNoPairedEmbeddingModel")}</p> : null}</div></section>

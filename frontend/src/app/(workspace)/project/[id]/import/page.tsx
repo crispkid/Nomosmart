@@ -27,7 +27,8 @@ import { useDocumentList } from "@/lib/useDocumentList";
 import { useDocumentPipelinePolling } from "@/lib/useDocumentPipelinePolling";
 import { useTerminalChunkCounts } from "@/lib/useTerminalChunkCounts";
 import { extractionRunKey, FILE_EXTRACTION_OBSERVATION_LIMIT, ManualExtractionStarts, observationDelay, PipelineObservationOwnership } from "@/lib/manualExtraction";
-import { applyPipelineDetail, FILE_UPLOAD_SOURCE, joinDisplayList, relocalizeDocument, withPipelineSteps, type Translate, isReviewLockedVersionStatus, mapPipelineStatus, pipelineSteps, UPLOAD_EXTRACTION_GATE_INITIAL_DELAY_MS, UPLOAD_EXTRACTION_GATE_POLL_INTERVAL_MS, pipelineReachedExtractionGate, pipelineFailedBeforeExtractionGate, pipelineWaitingStation, liveDocumentFromSummary, serviceDocumentFromResponse, type DocumentItem } from "@/components/projectImport/importDocumentModel";
+import { applyPipelineDetail, FILE_UPLOAD_SOURCE, joinDisplayList, relocalizeDocument, withPipelineSteps, type Translate, isReviewLockedVersionStatus, mapPipelineStatus, pipelineSteps, UPLOAD_EXTRACTION_GATE_INITIAL_DELAY_MS, UPLOAD_EXTRACTION_GATE_POLL_INTERVAL_MS, pipelineReachedExtractionGate, pipelineFailedBeforeExtractionGate, pipelineWaitingStation, liveDocumentFromSummary, projectReadFailure, serviceDocumentFromResponse, type DocumentItem } from "@/components/projectImport/importDocumentModel";
+import { ArchivedProjectState } from "@/components/projectImport/ArchivedProjectState";
 import { DocumentPipelineCard } from "@/components/projectImport/DocumentPipelineCard";
 import { ProjectDocumentSection } from "@/components/projectImport/ProjectDocumentSection";
 import { useDocumentPages } from "@/components/projectImport/useDocumentPages";
@@ -90,6 +91,7 @@ function ProjectImportPage() {
   const [renameTarget, setRenameTarget] = useState<DocumentItem | null>(null);
   const [titleRead, setTitleRead] = useState<{ fetch: typeof apiFetch; route: string } | null>(null);
   const [projectAccessState, setProjectAccess] = useState<"loading" | "granted" | "denied" | "error">("loading");
+  const [projectArchived, setProjectArchived] = useState(false);
   const documentList = useDocumentList();
   const { allDocuments, visibleDocuments, createdImports, setLiveDocuments, setCreatedImports, updateUploadedDocumentSnapshots, acceptExtractionReceipt, updatePipelineSnapshots, updateTerminalChunkCount } = documentList;
   const [manualStartPending, setManualStartPending] = useState<Record<string, boolean>>({});
@@ -117,13 +119,16 @@ function ProjectImportPage() {
   const projectRead = useReadResource(readProject, `${params.id}:${currentUser?.user_id ?? ""}`, true, {
     onData: ([projectRow, members]) => {
       setProject(projectRow);
+      setProjectArchived(false);
       setTitleRead({ fetch: apiFetch, route: params.id });
       setProjectAccess("granted");
       setProjectMembersRef.current(members);
     },
     onError: (error) => {
       setProject(null);
-      setProjectAccess((error as ApiError).status === 401 || (error as ApiError).status === 403 ? "denied" : "error");
+      const failure = projectReadFailure(error as ApiError);
+      setProjectArchived(failure === "archived");
+      setProjectAccess(failure === "denied" ? "denied" : "error");
     },
   });
   const projectAccess = projectRead.status === "loading" ? "loading" : projectAccessState;
@@ -219,6 +224,8 @@ function ProjectImportPage() {
   const projectVersionState = useProjectVersionState({ apiFetch, format, params, t, allDocuments, syncRunsByDataSource, setSyncRunsByDataSource, setSyncRunLoading });
   const { setVersionDocumentId } = projectVersionState;
 
+  const canUpdateSource = projectReady && project?.capabilities.can_update_source === true;
+  const canUpdateReference = projectReady && project?.capabilities.can_create_reference === true;
   const canSyncSource = projectReady && project?.capabilities.can_sync_source === true;
   const dataSourceSyncActions = createDataSourceSyncActions(dataSourceSyncState, { apiFetch, canSyncSource, format, locale, params, t, projectReady, setCreatedImports, setLiveDocuments });
   const { refreshDataSourceSyncRuns, syncNow } = dataSourceSyncActions;
@@ -265,12 +272,15 @@ function ProjectImportPage() {
     } finally { lease.release(); }
   }
 
+  /** UPNAV488-001: a run paused at a station opens that station, like the progress card link. */
+  function openDocument(documentId: string, station?: number | null) {
+    router.push(`/project/${params.id}/knowledge/${documentId}${station ? `?station=${station}` : ""}`);
+  }
+
   function addUploadedDocuments(documents: CreatedKnowledgeDocument[], autoExtractionId?: string) {
     updateUploadedDocumentSnapshots(documents);
     if (!autoExtractionId) return;
-    // UPNAV488-001: a run paused at a station opens that station, like the progress card link.
-    const station = documents.find((document) => document.id === autoExtractionId)?.pipeline.waitingStation;
-    router.push(`/project/${params.id}/knowledge/${autoExtractionId}${station ? `?station=${station}` : ""}`);
+    openDocument(autoExtractionId, documents.find((document) => document.id === autoExtractionId)?.pipeline.waitingStation);
   }
 
   function openUploadModal(files: File[] = []) {
@@ -321,7 +331,8 @@ function ProjectImportPage() {
     return serviceDocumentFromResponse(response, t);
   }
 
-  const referenceSourceActions = createReferenceSourceActions(referenceSourceState, { apiFetch, format, params, t, projectReady, setCreatedImports });
+  const referenceSourceActions = createReferenceSourceActions(referenceSourceState, { apiFetch, format, params, t, projectReady, setCreatedImports,
+    openDocument: (document) => openDocument(document.id, document.pipeline.waitingStation) });
   const { loadReferenceSources } = referenceSourceActions;
 
   async function startManualExtraction(documentId: string) {
@@ -477,7 +488,7 @@ function ProjectImportPage() {
     }
   }
 
-  const projectVersionActions = createProjectVersionActions(projectVersionState, { apiFetch, format, params, t, projectReady, canEditLifecycle, refreshDocuments, setCreatedImports, setLiveDocuments });
+  const projectVersionActions = createProjectVersionActions(projectVersionState, { apiFetch, format, params, t, projectReady, canEditLifecycle, canUpdateSource, canUpdateReference, refreshDocuments, setCreatedImports, setLiveDocuments });
 
   const statusChangeActions = createStatusChangeActions(statusChangeState, { apiFetch, format, params, t, canEditLifecycle, notify, onDeleted: () => { void documentPages.refreshCounts(); }, setCreatedImports, setLiveDocuments });
   const { requestStatusChange } = statusChangeActions;
@@ -485,20 +496,20 @@ function ProjectImportPage() {
 
   const { renderReferenceModal } = createReferenceSourceView(referenceSourceState, referenceSourceActions);
   const { renderStatusChangeModal } = createStatusChangeView(statusChangeState, statusChangeActions, { localize, t });
-  const { renderProjectVersionModals } = createProjectVersionView(projectVersionState, projectVersionActions, { canEditLifecycle, canSyncSource, format, locale, localize, syncRunLoading, refreshDataSourceSyncRuns, syncNow, t });
+  const { renderProjectVersionModals } = createProjectVersionView(projectVersionState, projectVersionActions, { canEditLifecycle, canUpdateSource, canUpdateReference, canSyncSource, format, locale, localize, syncRunLoading, refreshDataSourceSyncRuns, syncNow, t });
   const { renderProjectPermissionPanel } = createProjectPermissionView(projectPermissionState, projectPermissionActions, { canManageProjectPermissions, currentUser, format, locale, project, t });
   const projectTitle = project?.name ?? t("projectImportFallbackProjectTitle");
   // CHG-514 PROLE514-004: the graph and chat tabs follow the member's role template (older servers omit the chat key).
   const canViewGraph = project?.capabilities?.can_view_graph !== false;
   // FIX532-002: a project the backend refuses (403 project_scope_denied, or 401) shows only the permission state.
   const projectDenied = projectAccess === "denied";
-  const canChatTest = !projectDenied && project?.capabilities?.can_chat_test !== false;
+  const canChatTest = !projectDenied && !projectArchived && project?.capabilities?.can_chat_test !== false;
   const visibleTabs = projectTabs.filter((tab) => (tab !== "members" || canManageProjectPermissions) && (tab !== "graph" || canViewGraph) && (tab !== "chat" || canChatTest));
   const documentCount = (name: keyof DocumentCounts) => documentCounts ? formatCount(documentCounts[name], locale) : documentPages.countsStatus === "error" ? "—" : "…";
   const ownerNames = projectReady ? (project?.owners ?? []).map((owner) => owner.display_name).filter(Boolean) : [];
   const headerSummary = projectReady && project ? [
     ownerNames.length ? format("projectDetailOwners", { names: joinDisplayList(ownerNames, locale) }) : null,
-    format("projectDetailDocuments", { count: formatCount(project.document_count, locale) }),
+    format("projectDetailDocuments", { count: formatCount(documentCounts?.total ?? project.document_count, locale) }),
     format("projectDetailChunks", { count: formatCount(project.chunk_count ?? 0, locale) }),
   ].filter(Boolean).join(" · ") : undefined;
   return (
@@ -514,7 +525,7 @@ function ProjectImportPage() {
         {canChatTest ? <Link className="action-button" href={tabHref("chat")} scroll={false}><MessageSquareText size={16} /> {t("projectStartChat")}</Link> : null}
       </div>}
     >
-      <div className="project-import-page">{projectDenied ? <ForbiddenState /> : <>
+      <div className="project-import-page">{projectDenied ? <ForbiddenState /> : projectArchived ? <ArchivedProjectState t={t} /> : <>
       <nav aria-label={t("projectTabsLabel")} className="ws-tabs project-tabs">
         {visibleTabs.map((tab) => <Link aria-current={activeTab === tab ? "page" : undefined} className="ws-tab" href={tabHref(tab)} key={tab} scroll={false}>
           {t(projectTabLabels[tab])}
@@ -556,6 +567,7 @@ function ProjectImportPage() {
             projectId={params.id}
             projectAccess={projectAccess}
             canStartExtraction={canStartExtraction}
+            canRetryExtraction={projectReady && project?.capabilities.can_start_extraction === true}
             canEditLifecycle={canEditLifecycle}
             terminalCounts={terminalCounts}
             elapsedEnabled={elapsedEnabled}

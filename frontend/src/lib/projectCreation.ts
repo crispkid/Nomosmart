@@ -29,3 +29,10 @@ export function defaultProjectModelIds(models: AIModelResponse[]): ProjectModelD
 export function archiveImpactForTarget(target: { id: string } | null, impact: ProjectArchiveImpactResponse | null): ProjectArchiveImpactResponse | null {
   return target && impact && impact.project_id === target.id ? impact : null;
 }
+
+/** The API's limit on a project name, counted in characters as the backend counts them. */
+export const PROJECT_NAME_LIMIT = 255;
+
+export function projectNameLength(name: string): number {
+  return [...name.trim()].length;
+}

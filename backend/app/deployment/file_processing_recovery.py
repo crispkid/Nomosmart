@@ -89,12 +89,15 @@ def read_policy_snapshot(session):
 
 
 def check_scope(session, scope: RecoveryScope, actor: UUID, *, lock: bool):
+    if lock:
+        # The project comes before the policy, as in uploads and processing (see allocate_document_code).
+        session.scalar(select(Project.id).where(Project.id == scope.project_id).with_for_update())
     policy = load_policy(session, lock=True) if lock else read_policy_snapshot(session)
     if (actor != scope.actor_id or policy.deployment_id != scope.deployment_id
             or policy.revision != scope.policy_revision or policy.settings.content_hash != scope.policy_sha256):
         raise policy_error("file_processing_recovery_scope_stale")
     if lock:
-        # All file-processing writers first serialize on the singleton policy.
+        # All file-processing writers serialize on the singleton policy before the pools.
         _pool(session, "document")
         _pool(session, "parser")
 

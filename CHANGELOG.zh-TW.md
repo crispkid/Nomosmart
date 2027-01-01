@@ -21,13 +21,16 @@
 - 報表：「待補知識的問題」列出沒有答案，或回答標為需修正的問題與被問次數。專案負責人看得到自己的專案，可看全系統報表的人看得到全部。「重新提問」會開啟該專案的問答並填好問題。
 - 專案問答與文件問答：可用標題或問題搜尋以前的對話。
 - 知識萃取檢視：可用編號、標題、內文或標籤搜尋這份文件的切片。
-- API：報表主題 `unanswered_questions` 與 `askable_project_ids`；`GET /api/v1/projects/{project_id}/chat/conversations` 的選填參數 `q`；驗證批次的 `status_counts` 與每題的 `no_answer`；`GET /api/v1/projects/{project_id}/documents/pipelines` 可一次讀取最多 200 個處理流程的進度。
+- API：報表主題 `unanswered_questions` 與 `askable_project_ids`；`GET /api/v1/projects/{project_id}/chat/conversations` 的選填參數 `q`；驗證批次的 `status_counts`、`rerun_of_run_id`（建立時選填）與每題的 `no_answer`；簽核紀錄的 `reviewer_name`；`GET /api/v1/projects/{project_id}/documents/pipelines` 可一次讀取最多 200 個處理流程的進度。
 
 ### 變更
 
 - **整合 API：**`url_citation` 的 `title` 改為引用文件的名稱。之前是引用內容的前 24 個字，這段文字仍在 `nomosmart:citation` 的 `title`。同一份文件的多個引用標題相同。
 - **就緒檢查：**`/api/v1/ready/serving` 不再包含 `neo4j`。Neo4j 停止時，登入、提問與匯入照常使用，Kubernetes 也會讓後端 Pod 繼續服務；圖譜畫面與發布在 Neo4j 恢復前，會在 15 秒內回 503，查詢服務名稱變慢時也一樣。等待 Neo4j 的圖譜同步不再耽擱同一個專案的發布與上傳。`/api/v1/ready` 維持完整檢查；兩者的每一項檢查最多 5 秒。
 - 報表：無答案率同時計算繁體中文與英文沒有答案的提問，各報表定義一致；總覽不再把標為需修正的回答算成沒有答案。
+- 報表與首頁：有引用率只計算回答裡真的附有引用的提問，所以可能比之前低，過去的期間也一樣。
+- 報表：日期範圍以瀏覽器的時區計算，CSV 的起日與迄日會寫出時區。
+- 更新文件：選好檔案後先確認檔名與新的版號，才會建立版本。
 - 回答：文件無法回答問題時，中文提問的回覆通常以「無法確認」開頭，其他語言通常以「This cannot be confirmed」開頭，報表與批次驗證才認得出來。整合 API 的回覆也一樣，`nomosmart:answer_status` 不變。文件與提問的語言不同時，回答更能跟著提問的語言。
 - 服務狀態：分頁讀取時顯示上次圖譜同步記錄的狀態，不再每次讀取都和 Neo4j 比對。圖譜畫面仍會比對。
 - Compose：入口服務（edge）每 2 秒重新查詢 Backend 與 Frontend 的位址，容器更換後不需重新啟動就能跟上。自訂的 `EDGE_IMAGE` 必須以官方 nginx 1.27.3 以上版本為基底。
@@ -39,6 +42,14 @@
 - 安裝包：Helm chart 補上 CloudNativePG 連線池的範本，`postgresql.pooler.enabled=true` 會建立連線池。0.6.5 與 0.6.6 的安裝包缺少這個範本。
 - 安裝工具：檢查失敗時，`detail` 顯示真正的原因，不再只有 `Traceback`。
 - 升級說明：補上 Helm 部署停止與啟動應用程式的方法。
+- 編輯文件內容：儲存失敗時保留已輸入的文字。
+- 匯入：同一個專案正在處理文件時，上傳 PDF 照常完成。引用單一文件後會前往新文件，並持續更新進度。
+- 批次驗證：從文件上傳的 CSV 會使用預期答案、關鍵字、分類與優先級。重新開啟重跑的批次時，預設和原本的批次比較。
+- 簽核：已退回與已發布的文件顯示正確狀態；改派後，紀錄顯示實際決定的人。優先級與來源類型改用選單篩選。
+- 問答：再次開啟「需修正」時帶入已儲存的建議；問題太長時保留文字並說明上限。
+- 服務狀態：最近錯誤只列出沒有成功的操作。
+- 手機版面、鍵盤操作與多處提示文字。
+- 登入文件：補上目錄員工編號的格式。
 
 ### 相依套件
 

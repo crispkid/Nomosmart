@@ -36,6 +36,7 @@ from app.db.session import get_db
 from app.domain.report_policy import ReportScopePolicy
 from app.domain import report_summary_cache
 from app.domain.answer_gaps import UNANSWERED_QUESTIONS_TOPIC, no_answer, unanswered_questions
+from app.domain.chat_citations import cites_a_source
 from app.domain import approval_insights as _insights
 from app.security.context import IdentityContext, get_identity_context
 from app.security.permissions import MENU_KNOWLEDGE_PROJECTS, PermissionAction, has_menu_permission
@@ -762,7 +763,7 @@ def _count_new_documents(session: Session, project_ids: set[UUID] | None, date_f
 
 def _recent_chats(session: Session, project_ids: set[UUID] | None, date_from: datetime, date_to: datetime) -> tuple[int, int]:
     query = _chat_filters(
-        select(func.count(), func.count().filter(ChatRecord.reference_count > 0)), project_ids, date_from, date_to)
+        select(func.count(), func.count().filter(cites_a_source())), project_ids, date_from, date_to)
     total, cited = session.execute(query).one()
     return int(total or 0), int(cited or 0)
 
@@ -1411,10 +1412,7 @@ def _system_overview_rows(session: Session, project_ids: set[UUID] | None, date_
                 case((no_answer(), 1), else_=0)
             ).label("no_answer_count"),
             func.sum(
-                case(
-                    (ChatRecord.reference_count > 0, 1),
-                    else_=0,
-                )
+                case((cites_a_source(), 1), else_=0)
             ).label("cited_count"),
         ),
         project_ids,
@@ -1629,10 +1627,7 @@ def _rag_quality_rows(session: Session, project_ids: set[UUID] | None, date_from
                 case((no_answer(), 1), else_=0)
             ).label("no_answer_count"),
             func.sum(
-                case(
-                    (ChatRecord.reference_count > 0, 1),
-                    else_=0,
-                )
+                case((cites_a_source(), 1), else_=0)
             ).label("cited_count"),
             func.sum(
                 case((ChatRecord.evaluation == "correct", 1), else_=0)

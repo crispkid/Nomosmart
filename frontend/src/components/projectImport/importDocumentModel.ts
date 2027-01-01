@@ -51,6 +51,23 @@ export function isWorkingVersion(status: string) {
   return status === "processing" || status === "submission_ready" || status === "pending_manager_review" || status === "pending_owner_review" || status === "approved";
 }
 
+/** The backend refuses a replacement file while a version in one of these states exists. */
+export function versionBlocksUpdate(status: string) {
+  return isWorkingVersion(status) || status === "quarantine" || status === "queued" || status === "awaiting_confirmation";
+}
+
+/** The label the backend gives a replacement file: the next major version. */
+export function nextVersionLabel(labels: readonly string[]) {
+  const majors = labels.map((label) => Number(/^v?(\d+)/i.exec(label)?.[1] ?? 0));
+  return `v${Math.max(0, ...majors) + 1}.0`;
+}
+
+/** What the page shows when the project could not be read. */
+export function projectReadFailure(error: ApiError): "denied" | "archived" | "error" {
+  if (error.status === 401 || error.status === 403) return "denied";
+  return error.code === "project_archived" ? "archived" : "error";
+}
+
 export function isReviewLockedVersionStatus(status: string) {
   return status === "pending_manager_review" || status === "pending_owner_review" || status === "approved";
 }

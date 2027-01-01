@@ -660,7 +660,7 @@
   .service-progress-shell .service-stepper li:not(:last-child)::after { top: 15px; left: 35px; right: -3px; }
   .service-progress-shell .step-copy { padding-right: 3px; }
   .service-progress-shell .step-copy small { font-size: 12px; }
-  .service-progress-shell .step-copy strong { font-size: 12px; }
+  .service-progress-shell .step-copy strong { overflow: visible; font-size: 12px; white-space: normal; }
   .service-protocol-pill { justify-self: end; min-height: 30px; }
 }
 
@@ -4381,7 +4381,7 @@ small {
   color: var(--text2);
 }
 
-.reference-search input { width: 100%; border: 0; outline: 0; }
+.reference-search input { width: 100%; border: 0; background: transparent; outline: 0; }
 /* CHG-538 FOCUS538-001: the search field shows the focus ring when its borderless input has keyboard focus. */
 .reference-search:has(input:focus-visible) { border-color: var(--accent); outline: var(--focus-ring); outline-offset: 1px; }
 .reference-document-list { display: grid; align-content: start; gap: 8px; overflow-y: auto; }
@@ -4479,9 +4479,10 @@ small {
  .reference-result small{ margin-top: 3px; color: var(--text2); }
 
 @media (max-width: 900px) {
-  .reference-picker-modal { max-height: none; }
+  .reference-picker-modal { max-height: calc(100dvh - 48px); overflow: auto; }
   .reference-picker-layout { grid-template-columns: 1fr; max-height: 68vh; overflow-y: auto; }
   .reference-projects, .reference-selection-tray { max-height: 220px; border: 0; border-bottom: 1px solid var(--border); }
+  .reference-projects { min-height: 200px; }
   .reference-documents { min-height: 360px; overflow: visible; }
   .reference-document-list { max-height: 300px; }
   .reference-selection-tray { border-top: 1px solid var(--border); border-bottom: 0; }
@@ -6748,6 +6749,8 @@ small {
   .graph-explorer-left,
   .document-graph-modal .graph-explorer-left,
   .project-graph-tab .graph-explorer-left { height: auto; overflow: visible; }
+  .document-graph-modal > .graph-explorer,
+  .project-graph-tab .graph-explorer { overflow-y: auto; }
   .graph-explorer-canvas { flex: none; height: 420px; min-height: 420px; }
   .graph-explorer-inspector,
   .document-graph-modal .graph-explorer-inspector,
@@ -9345,7 +9348,7 @@ small {
 .feedback-notification-readall:hover:not(:disabled) { background: var(--surface2); }
 .feedback-notification-readall:disabled { color: var(--text3); cursor: not-allowed; }
 .feedback-notification-close { width: 36px; height: 36px; color: var(--text2); }
-.feedback-notification-tabs { display: flex; gap: 4px; margin: 0 8px; border-bottom: 1px solid var(--border); overflow-x: auto; }
+.feedback-notification-tabs { display: flex; flex: 0 0 auto; gap: 4px; margin: 0 8px; border-bottom: 1px solid var(--border); overflow-x: auto; }
 .feedback-notification-tabs button { flex: 0 0 auto; min-height: 42px; padding: 0 12px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text2); font: inherit; cursor: pointer; }
 .feedback-notification-tabs [aria-selected="true"] { border-bottom-color: var(--accent); color: var(--accent-ink); font-weight: 500; }
 .feedback-notification-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 12px; }
@@ -9618,6 +9621,7 @@ small {
 .settings-main .system-table td:first-child strong { min-width:120px; overflow-wrap:anywhere; }
 /* CHG-495 WP2: at phone width settings tables become stacked rows (label above value); the permission matrix keeps its own scroll. */
 @media (max-width: 640px) {
+ .settings-main > .text-link { white-space:normal; text-align:left; }
  .settings-main .system-table { min-width:0; }
  .settings-main .system-table thead { position:absolute; width:1px; height:1px; overflow:hidden; clip-path:inset(50%); white-space:nowrap; }
  .settings-main .system-table, .settings-main .system-table tbody, .settings-main .system-table tr, .settings-main .system-table td, .settings-main .system-table tbody th { display:block; width:auto; }
@@ -9823,7 +9827,12 @@ small {
   .ws-shell { flex-direction: column; }
   .ws-shell .main { padding: 20px 16px 24px; flex: 1; }
   .ws-shell .topbar h1 { font-size: 22px; }
-  .ws-mobile-header .feedback-notification-panel { position: fixed; top: 64px; right: 12px; left: 12px; width: auto; }
+  /* The panel ends above the bottom tab bar (57px + max(8px, safe area)). */
+  .ws-mobile-header .feedback-notification-panel { position: fixed; top: 64px; right: 12px; left: 12px; width: auto; max-height: calc(100dvh - 64px - 65px - max(8px, env(safe-area-inset-bottom))); }
+  .ws-brand, .ws-segmented button, .reference-mode-tabs button, .reference-version-options button, .answer-judgment button { min-height: 44px; }
+  .feedback-notification-tabs button { min-width: 44px; }
+  /* A link or control reached with Tab is not left under the bottom tab bar. */
+  html { scroll-padding-bottom: calc(65px + max(8px, env(safe-area-inset-bottom))); }
 }
 
 /* CHG-495 WP2 home (UIRD-005, M07, M08; keep K050–K055). */
@@ -10063,7 +10072,8 @@ small {
 .project-settings-form { display: grid; gap: 14px; }
 .project-settings-form label { display: grid; gap: 6px; color: var(--text); font-size: 13px; font-weight: 500; }
 .project-settings-form textarea { min-height: 96px; resize: vertical; }
-.project-settings-actions { display: flex; align-items: center; justify-content: flex-end; gap: 12px; }
+.project-settings-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; }
+.project-import-page .project-settings-actions .action-button { flex: 0 0 auto; overflow-wrap: normal; }
 .project-settings-saved { display: inline-flex; align-items: center; gap: 6px; color: var(--accent-ink); font-size: 13px; }
 .project-settings-list { display: grid; gap: 0; margin: 0; }
 .project-settings-list > div { display: grid; grid-template-columns: 140px minmax(0, 1fr); gap: 12px; padding: 10px 0; border-top: 1px solid var(--border); }
@@ -10565,6 +10575,16 @@ svg.lucide { stroke-width: 1.75; }
 .validation-history-filter { flex-wrap: wrap; align-items: center; }
 .validation-history-filter button { flex: 1 1 auto; white-space: nowrap; }
 .validation-history-filter > span { padding: 0 12px; color: var(--text2); font-size: 13px; }
+@media (max-width: 640px) {
+  .validation-history-modal .system-table { min-width: 0; }
+  .validation-history-modal .system-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .validation-history-modal :is(.system-table, tbody, tr, td, tbody th) { display: block; width: auto; }
+  .validation-history-modal .system-table tr { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .validation-history-modal .system-table tbody tr:last-child { border-bottom: 0; }
+  .validation-history-modal .system-table :is(td, tbody th) { padding: 3px 0; border: 0; background: none; overflow-wrap: anywhere; white-space: normal; text-align: left; }
+  .validation-history-modal .system-table :is(td, tbody th)[data-label]:not(:first-child) { display: grid; grid-template-columns: 88px minmax(0, 1fr); column-gap: 12px; align-items: start; justify-items: start; }
+  .validation-history-modal .system-table :is(td, tbody th)[data-label]:not(:first-child)::before { content: attr(data-label); grid-column: 1; grid-row: 1 / span 4; color: var(--text3); font-size: 12px; font-weight: 500; line-height: 20px; }
+}
 .validation-history-items { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .validation-history-items li { border: 1px solid var(--border); border-radius: 6px; }
 .validation-history-items summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; min-height: 40px; padding: 8px 12px; cursor: pointer; font-size: 13px; }

@@ -137,8 +137,12 @@ def _retrieval_component(session: Session, checked_at: datetime) -> OperationCom
     return OperationComponentStatus(name="retrieval.index", status=status, detail_code=detail, checked_at=checked_at, metrics={"active_manifests": total, "index_ready": ready})
 
 
+# An operation that is running or has ended normally is not an error.
+_NOT_AN_ERROR = ("success", "started", "processing", "completed")
+
+
 def _recent_errors(session: Session) -> list[OperationRecentError]:
-    rows = list(session.scalars(select(AuditLog).where(AuditLog.result != "success").order_by(desc(AuditLog.created_at)).limit(10)))
+    rows = list(session.scalars(select(AuditLog).where(AuditLog.result.not_in(_NOT_AN_ERROR)).order_by(desc(AuditLog.created_at)).limit(10)))
     errors: list[OperationRecentError] = []
     for row in rows:
         summary: dict[str, Any] = row.summary or {}

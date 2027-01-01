@@ -11,9 +11,13 @@ from app.db.models import Document, Project
 def allocate_document_code(session: Session, project_id: UUID) -> str:
     # Acquire before autoflush; a previous allocation in this transaction may
     # still be pending. Never commit here: the new row must keep the same lock.
+    # NO KEY UPDATE: allocations and project status changes still wait for each
+    # other, but rows that only reference the project do not. Processing holds
+    # such a row when it asks for the file-processing policy, so take this lock
+    # before load_policy(): waiting here while holding the policy can deadlock.
     with session.no_autoflush:
         status = session.scalar(
-            select(Project.status).where(Project.id == project_id).with_for_update()
+            select(Project.status).where(Project.id == project_id).with_for_update(key_share=True)
         )
     if status is None:
         raise AppError("project_not_found", "Project was not found", status_code=404)

@@ -24,7 +24,7 @@ import { useReadResource } from "@/lib/useReadResource";
 import { readValidationRunUpdate } from "@/lib/validationRunPolling";
 import { operationalCodeMessage, operationalErrorMessage } from "@/lib/operationalMessages";
 
-import { conversationFromHistory, isUuid, keepsValidationRunOnUpload, newConversationId, parseValidationQuestionsCsv, retrievalErrorMessage, sameScopeIds, validationItemMessage, validationItemsByInput, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
+import { conversationFromHistory, isUuid, keepsValidationRunOnUpload, newConversationId, parseValidationQuestionsCsv, questionTooLong, retrievalErrorMessage, sameScopeIds, validationItemMessage, validationItemsByInput, type CsvValidationQuestion, type Entry, type Judgment, type ProjectConversation } from "./projectChat/projectChatModel";
 import { ProjectChatBatchUploadDialog } from "./projectChat/ProjectChatBatchUploadDialog";
 import { ProjectChatDocumentScope } from "./projectChat/ProjectChatDocumentScope";
 import { ProjectChatEntryPair } from "./projectChat/ProjectChatEntryPair";
@@ -63,6 +63,8 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
   const [uploadQuestions, setUploadQuestions] = useState<CsvValidationQuestion[]>([]);
   const [uploadError, setUploadError] = useState("");
   const [uploadDragging, setUploadDragging] = useState(false);
+  const [batchCreating, setBatchCreating] = useState(false);
+  const batchCreateInFlight = useRef(false);
   const [batchCompletedCount, setBatchCompletedCount] = useState<number | null>(null);
   const [activeValidationRun, setActiveValidationRun] = useState<ValidationRunResponse | null>(null);
   const [validationConversationId, setValidationConversationId] = useState<string | null>(null);
@@ -371,6 +373,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
     event.preventDefault();
     if (!question.trim() || !allScopeIdsEligible || queryBusy || !canContinue) return;
     const scope = scopeEpoch.current.capture();
+    const selection = selectionEpoch.current.capture();
     const now = Date.now();
     const text = question.trim();
     const localConversationId = activeConversation?.id ?? newConversationId();
@@ -416,6 +419,8 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
       if (!scopeEpoch.current.isCurrent(scope)) return;
       if (discardRevokedScope(error)) return;
       setConversations((current) => current.map((conversation) => conversation.id === localConversationId ? { ...conversation, entries: conversation.entries.map((entry) => entry.id === now ? { ...entry, loading: false, error: retrievalErrorMessage(error, t, format) } : entry), updatedAt: Date.now() } : conversation));
+      // A question that is too long can only be asked again once it is shortened.
+      if (questionTooLong(error) && selectionEpoch.current.isCurrent(selection)) setQuestion(text);
     }
   }
 
@@ -481,13 +486,15 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
 
   async function confirmBatchUpload() {
     // CHG-520 VAL520-006: an invalid K / P stops the upload instead of silently using the project defaults.
-    if (!uploadQuestions.length || uploadError || queryBusy || !canContinue || retrievalValues.invalid) return;
+    if (!uploadQuestions.length || uploadError || queryBusy || !canContinue || retrievalValues.invalid || batchCreateInFlight.current) return;
     const scope = scopeEpoch.current.capture();
     const selection = selectionEpoch.current.capture();
     const started = Date.now();
     const localConversationId = newConversationId();
     const localScopeIds = [...scopeIds];
     if (params?.id && allScopeIdsFormal && allScopeIdsEligible) {
+      batchCreateInFlight.current = true;
+      setBatchCreating(true);
       try {
         const run = await createProjectChatValidationRun(apiFetch, params.id, { uploaded_file_name: uploadFileName || null, scope_mode: "published", selected_document_version_ids: localScopeIds.length ? localScopeIds : null, questions: uploadQuestions, retrieval_top_k: retrievalValues.top_k, retrieval_top_p: retrievalValues.top_p });
         if (!scopeEpoch.current.isCurrent(scope)) return;
@@ -510,6 +517,9 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         if (discardRevokedScope(error)) return;
         setUploadError(retrievalErrorMessage(error, t, format));
         return;
+      } finally {
+        batchCreateInFlight.current = false;
+        setBatchCreating(false);
       }
     }
     setUploadError(t("projectChatBatchLiveScopeRequired"));
@@ -545,6 +555,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
       if (!scopeEpoch.current.isCurrent(scope)) return;
       setConversations((current) => current.map((item) => item.id === conversationId ? { ...item,
         judgments: { ...item.judgments, [entry.id]: evaluation },
+        entries: item.entries.map((known) => known.id === entry.id ? { ...known, revisionSuggestion: updated.revision_suggestion } : known),
         history: item.history ? { ...item.history, records: item.history.records.map((record) => record.id === updated.id ? updated : record) } : undefined,
       } : item));
       if (selectionEpoch.current.isCurrent(selection)) setRevisionEntryId(null);
@@ -606,7 +617,7 @@ export function ProjectChatTest({ fixedVersionId }: { fixedVersionId?: string })
         <form aria-busy={queryBusy} className="chat-composer" onSubmit={submit}><label htmlFor="project-chat-question">{t("askQuestion")}</label><div><textarea disabled={!canContinue || queryBusy} id="project-chat-question" onChange={(event) => setQuestion(event.target.value)} onKeyDown={submitOnEnter} placeholder={t("projectChatQuestionPlaceholder")} rows={2} value={question} /><button aria-label={queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")} className="action-button" disabled={!canContinue || !question.trim() || !allScopeIdsEligible || queryBusy || retrievalValues.invalid} type="submit"><Send size={16} /> {queryBusy ? t("chatWaitingForAnswer") : t("sendQuestion")}</button></div></form>
       </div>
     </section>
-    {uploadOpen ? <ProjectChatBatchUploadDialog activeValidationRun={activeValidationRun} batchCompletedCount={batchCompletedCount} canRetryFailedValidation={canRetryFailedValidation} confirmBatchUpload={confirmBatchUpload} downloadQuestionTemplate={downloadQuestionTemplate} dropUploadFile={dropUploadFile} retrievalInvalid={retrievalValues.invalid} retryFailedValidationItems={retryFailedValidationItems} scopeIds={scopeIds} selectUploadFile={selectUploadFile} setUploadDragging={setUploadDragging} setUploadOpen={setUploadOpen} uploadDragging={uploadDragging} uploadError={uploadError} uploadFileName={uploadFileName} uploadQuestions={uploadQuestions} validationFinished={validationFinished} /> : null}
+    {uploadOpen ? <ProjectChatBatchUploadDialog activeValidationRun={activeValidationRun} batchCompletedCount={batchCompletedCount} canRetryFailedValidation={canRetryFailedValidation} confirmBatchUpload={confirmBatchUpload} creating={batchCreating} downloadQuestionTemplate={downloadQuestionTemplate} dropUploadFile={dropUploadFile} retrievalInvalid={retrievalValues.invalid} retryFailedValidationItems={retryFailedValidationItems} scopeIds={scopeIds} selectUploadFile={selectUploadFile} setUploadDragging={setUploadDragging} setUploadOpen={setUploadOpen} uploadDragging={uploadDragging} uploadError={uploadError} uploadFileName={uploadFileName} uploadQuestions={uploadQuestions} validationFinished={validationFinished} /> : null}
     {validationHistoryOpen && projectId ? <ValidationHistoryDialog apiFetch={apiFetch} canRun={draftUsable && fixedScopeReady} onClose={() => setValidationHistoryOpen(false)} onError={discardRevokedScope} projectId={projectId} /> : null}
     {revisionEntryId !== null ? <Modal onEscape={() => setRevisionEntryId(null)} aria-labelledby="project-chat-revision-title" className="modal-panel chat-small-modal"><div className="modal-header"><div><p className="eyebrow">{t("answerNeedsRevision")}</p><h2 id="project-chat-revision-title">{t("revisionSuggestion")}</h2></div><button aria-label={t("close")} className="icon-button" onClick={() => setRevisionEntryId(null)} type="button"><X size={18} /></button></div><form className="revision-suggestion-form" onSubmit={(event) => { event.preventDefault(); if (!revisionText.trim() || !access.canEvaluate) return; const target = entries.find((entry) => entry.id === revisionEntryId); if (target) void persistFeedback(target, "revision"); }}><textarea aria-label={t("revisionSuggestion")} onChange={(event) => setRevisionText(event.target.value)} placeholder={t("revisionPlaceholder")} required value={revisionText} /><div className="modal-actions"><button className="action-button secondary" onClick={() => setRevisionEntryId(null)} type="button">{t("cancel")}</button><button className="action-button" disabled={!revisionText.trim()} type="submit">{t("saveSuggestion")}</button></div></form></Modal> : null}
     {deleteTargetId ? <Modal onEscape={() => { if (!deleteBusy) setDeleteTargetId(null); }} aria-labelledby="project-chat-delete-title" className="modal-panel chat-small-modal"><div className="modal-header"><div><p className="eyebrow">{t("projectChatDeleteConversationEyebrow")}</p><h2 id="project-chat-delete-title">{t("projectChatDeleteConversationTitle")}</h2></div><button aria-label={t("close")} className="icon-button" disabled={deleteBusy} onClick={() => setDeleteTargetId(null)} type="button"><X size={18} /></button></div><div className="delete-confirmation-body"><Trash2 size={20} /><p>{t("projectChatDeleteConversationHelp")}</p>{deleteError ? <FeedbackField>{localize(deleteError)}</FeedbackField> : null}</div><div className="modal-actions"><button className="action-button secondary" disabled={deleteBusy} onClick={() => setDeleteTargetId(null)} type="button">{t("cancel")}</button><button className="action-button danger" disabled={deleteBusy} onClick={() => { void confirmDeleteConversation(); }} type="button"><Trash2 size={16} /> {deleteBusy ? t("projectChatDeletingConversation") : t("projectChatConfirmDeleteConversation")}</button></div></Modal> : null}
