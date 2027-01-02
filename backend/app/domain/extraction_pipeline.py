@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from app.domain.tag_store import get_or_create_project_tag, get_or_create_project_tags
 
 from app.core.config import Settings, get_settings
+from app.core.dependency_log import OPENSEARCH, report_failure
 from app.core.errors import AppError
 from app.db.models import AIModel, AIModelUsageEvent, Chunk, ChunkTag, Document, DocumentVersion, DocumentVersionTag, EmbeddingProfile, OutboxEvent, PipelineRun, PipelineRunStep, Project, Tag
 from app.domain.vector_checksum import vectors_equal
@@ -148,7 +149,6 @@ class StagingEvidenceError(AppError):
 # CHG-520 IDX520-001: a large document is written in several `_bulk` requests, each well under OpenSearch's
 # default 100 MB request limit; a `_bulk` waits for the refresh, so it gets a longer timeout than other requests.
 BULK_MAX_BYTES = 8 * 1024 * 1024
-BULK_TIMEOUT_SECONDS = 60
 
 
 def bulk_batches(entries: list[tuple[str, str]], document_ids: list[str], *, max_bytes: int = BULK_MAX_BYTES):
@@ -174,9 +174,20 @@ def validate_staging_bulk_result(payload: object, *, index: str, document_ids: l
                          error_code="opensearch_staging_write_failed", message="OpenSearch staging write failed")
 
 
+def _bulk_error_type(payload: dict) -> str | None:
+    """OpenSearch's error type of the first refused item (a fixed word, never its reason text)."""
+    for entry in payload.get("items") or []:
+        error = (entry.get("index") or {}).get("error") if isinstance(entry, dict) else None
+        if isinstance(error, dict):
+            return error.get("type")
+    return None
+
+
 def validate_bulk_result(payload: object, *, index: str, document_ids: list[str], error_code: str, message: str) -> None:
     """Shared by the staging and published writers (CHG-516 FIX516-002): every item must be indexed."""
     def reject() -> None:
+        if isinstance(payload, dict) and payload.get("errors"):
+            report_failure(OPENSEARCH, "_bulk", code=_bulk_error_type(payload), category="rejected")
         raise AppError(error_code, message, status_code=502)
 
     if not isinstance(payload, dict) or payload.get("errors") is not False:
@@ -269,18 +280,18 @@ class LiveOpenSearchStagingIndexAdapter:
                             json.dumps(_staging_chunk_document(project, document, version, chunk, vector, profile, ref), ensure_ascii=False)))
         for refresh, body, batch_ids in with_refresh(bulk_batches(entries, document_ids)):
             payload = self.request("POST", f"{base}/_bulk{refresh}", body,
-                                   content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
+                                   content_type="application/x-ndjson", read_json=True)
             validate_staging_bulk_result(payload, index=index, document_ids=batch_ids)
 
     def request(self, method: str, url: str, body: bytes = b"", *, content_type: str = "application/json",
-                allow_missing: bool = False, read_json: bool = False, timeout: float = 5) -> object:
+                allow_missing: bool = False, read_json: bool = False, timeout: float | None = None) -> object:
         """One staging request through the shared OpenSearch client, with the staging error codes."""
         return opensearch_client.request(self.settings, method, url, body, errors=opensearch_client.STAGING_ERRORS,
                                          content_type=content_type, allow_missing=allow_missing, read_json=read_json,
                                          timeout=timeout)
 
     def _request(self, method: str, url: str, body: bytes, *, context: ssl.SSLContext | None = None, content_type: str,
-                 allow_missing: bool = False, read_json: bool = False, timeout: float = 5) -> object:
+                 allow_missing: bool = False, read_json: bool = False, timeout: float | None = None) -> object:
         """Former entry point kept for its test callers; `context` is ignored (the shared client owns TLS)."""
         return self.request(method, url, body, content_type=content_type, allow_missing=allow_missing,
                             read_json=read_json, timeout=timeout)
@@ -298,7 +309,7 @@ class LiveOpenSearchStagingIndexAdapter:
         # CHG-615 FIXSTG615-001: an index another worker has just created answers 503 until its primary shards are
         # active, so wait for them (yellow or better) before any read or write. OpenSearch answers 408 when the wait
         # times out, which fails the write as before.
-        self.request("GET", f"{base}/_cluster/health/{index}?wait_for_status=yellow&timeout=30s", timeout=35)
+        self.request("GET", f"{base}/_cluster/health/{index}?wait_for_status=yellow&timeout={self.settings.dependency_timeout_seconds - 5}s")
         self._verify_vector_mapping(base, index, profile)
 
     def verify_existing_chunks(self, *, project: Project, document: Document, version: DocumentVersion,
@@ -329,7 +340,7 @@ class LiveOpenSearchStagingIndexAdapter:
         def read(path: str, payload: dict) -> dict:
             try:
                 with opensearch_client.open_request(self.settings, "POST", f"{base}/{index}/{path}",
-                                                    json.dumps(payload).encode(), timeout=5) as response:
+                                                    json.dumps(payload).encode()) as response:
                     result = json.loads(response.read().decode("utf-8"))
                 if not isinstance(result, dict):
                     raise ValueError("invalid_index_evidence")
@@ -372,7 +383,7 @@ class LiveOpenSearchStagingIndexAdapter:
 
     def _verify_vector_mapping(self, base: str, index: str, profile: EmbeddingProfile) -> None:
         try:
-            with opensearch_client.open_request(self.settings, "GET", f"{base}/{index}/_mapping", timeout=5) as response:
+            with opensearch_client.open_request(self.settings, "GET", f"{base}/{index}/_mapping") as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except (OSError, ValueError) as exc:
             reason = "transport" if isinstance(exc, OSError) else "invalid_response"

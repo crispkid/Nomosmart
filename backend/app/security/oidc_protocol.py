@@ -30,6 +30,7 @@ from fastapi import Request, Response
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from app.core.dependency_log import OIDC, report_failure
 from app.core.errors import AppError
 from app.db.models import AuthenticationIdentity, AuthLoginFlow, IdentitySetting, User
 from app.security.auth_configuration import configuration, read_secret, seal, unseal
@@ -56,6 +57,10 @@ def metadata(request: Request, setting: IdentitySetting) -> dict:
     return metadata_for_settings(request.app.state.settings, setting)
 
 
+def _status(error: Exception) -> int | None:
+    return error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+
+
 def metadata_for_settings(settings, setting: IdentitySetting) -> dict:
     """Fetch the provider's discovery document and check it before use.
 
@@ -76,6 +81,7 @@ def metadata_for_settings(settings, setting: IdentitySetting) -> dict:
             response.raise_for_status()
             document = response.json()
     except (httpx.HTTPError, ValueError, OSError) as exc:
+        report_failure(OIDC, "discovery", exc, status=_status(exc))
         raise AppError("identity_provider_unavailable", "OIDC service is unavailable", status_code=503) from exc
     if not isinstance(document, dict) or document.get("issuer") != config.issuer:
         raise AppError("identity_discovery_invalid", "OIDC issuer did not match the configured issuer", status_code=422)
@@ -205,6 +211,10 @@ def consume_flow(request: Request, session: Session, *, state: str, code: str) -
                     claims[config.mapping_claim] = attributes[config.mapping_claim]
             return row, setting, claims
     except (AuthlibBaseError, httpx.HTTPError, jwt.PyJWTError, ValueError, TypeError, KeyError) as exc:
+        refusal = getattr(exc, "error", None) if isinstance(exc, AuthlibBaseError) else None
+        # An expired or reused code, or a token that fails NomoSmart's own checks, is a refused sign-in, not a failed service.
+        if isinstance(exc, httpx.HTTPError) or (refusal and refusal != "invalid_grant"):
+            report_failure(OIDC, stage, exc, status=_status(exc), code=refusal)
         error = AppError("oidc_authentication_failed", "OIDC sign-in could not be verified", status_code=401)
         error.auth_stage = stage
         raise error from exc

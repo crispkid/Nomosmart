@@ -176,6 +176,9 @@ backend:
     OPENSEARCH_USERNAME: nomosmart
     OPENSEARCH_VERIFY_TLS: "true"
     OPENSEARCH_INDEX_PREFIX: nomosmart
+    # Seconds one operation waits for PostgreSQL (connecting), Redis, S3, OpenSearch or Neo4j (10-300). When it is
+    # over, the page shows a short error and the log has a dependency_failed entry with the cause.
+    NOMOSMART_DEPENDENCY_TIMEOUT_SECONDS: "30"
     # CHG-579 REPLICA579-001: auto = 0 replicas on one data node, 1 on two or more; or a number 0-9.
     OPENSEARCH_INDEX_REPLICAS: auto
     # CHG-604: primary shards of each new search index (1-1024); fixed once the index exists.

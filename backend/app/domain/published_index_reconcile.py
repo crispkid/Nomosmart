@@ -73,14 +73,14 @@ def delete_other_versions(adapter, settings: Settings, document_id: UUID, keep_v
         query["bool"]["must_not"] = [{"term": {"document_version_id": str(keep_version_id)}}]
     adapter.request("POST", f"{settings.opensearch_url.rstrip('/')}/{published_index_pattern(settings)}"
                             "/_delete_by_query?conflicts=proceed&refresh=true&allow_no_indices=true",
-                    json.dumps({"query": query}).encode(), allow_missing=True, read_json=True, timeout=60)
+                    json.dumps({"query": query}).encode(), allow_missing=True, read_json=True)
 
 
 def delete_version_documents(adapter, settings: Settings, version_id: UUID) -> None:
     query = {"bool": {"filter": [{"term": {"index_scope": "published"}}, {"term": {"document_version_id": str(version_id)}}]}}
     adapter.request("POST", f"{settings.opensearch_url.rstrip('/')}/{published_index_pattern(settings)}"
                             "/_delete_by_query?conflicts=proceed&refresh=true&allow_no_indices=true",
-                    json.dumps({"query": query}).encode(), allow_missing=True, read_json=True, timeout=60)
+                    json.dumps({"query": query}).encode(), allow_missing=True, read_json=True)
 
 
 def version_document_count(adapter, settings: Settings, index: str, version_id: UUID) -> int:
@@ -167,7 +167,7 @@ def _delete_orphans(session_factory, adapter, settings: Settings) -> None:
         body: dict = {"size": 0, "aggs": {"docs": {"composite": {"size": 500, "sources": [
             {"document_id": {"terms": {"field": "document_id"}}}], **({"after": after} if after else {})}}}}
         result = adapter.request("POST", f"{base}/{pattern}/_search?allow_no_indices=true", json.dumps(body).encode(),
-                                 allow_missing=True, read_json=True, timeout=60)
+                                 allow_missing=True, read_json=True)
         buckets = ((result or {}).get("aggregations") or {}).get("docs") or {}
         keys = [bucket["key"]["document_id"] for bucket in buckets.get("buckets") or []]
         if not keys:

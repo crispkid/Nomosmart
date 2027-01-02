@@ -26,6 +26,13 @@ SAFE_EXTRA_KEYS = (
     "worker_id",
     "worker_task",
     "readiness_checks",
+    "dependency",
+    "category",
+    "operation",
+    "exception_type",
+    "cause_type",
+    "upstream_status",
+    "upstream_code",
     "idempotency",
 )
 

@@ -13,7 +13,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, brief_neo4j_waits
+from app.core.config import Settings
 from app.core.errors import AppError, error_code
 from app.db.models import ActiveVersionManifest, Chunk, Document, DocumentVersion, GraphSyncJob, OutboxEvent, Project, ProjectOwner
 from app.domain.notifications import emit_notification_event, resolve_business_notifications
@@ -113,22 +113,17 @@ def execute_graph_sync_job(session: Session, *, settings: Settings, job_id: UUID
     job.error_message = None
     session.commit()
 
-    for last_attempt in (False, True):
-        try:
-            # GRAPHLOCK640-001: publishing and uploads in this project wait for the project row, so an unavailable
-            # Neo4j is waited for before it is locked. The locked work gives up early and waits here once more.
-            Neo4jProjectionStore(settings).wait_until_available()
-            with brief_neo4j_waits():
-                result = _synchronize_claimed(session, settings, project_id, job_id, claim_token)
-        except Exception as exc:
-            session.rollback()
-            if not last_attempt and isinstance(exc, AppError) and exc.code == "graph_projection_not_ready":
-                continue
-            _record_failure(session, project_id, job_id, claim_token, exc)
-            return
-        if result is None:
-            return
-        break
+    try:
+        # GRAPHLOCK640-001: publishing and uploads in this project wait for the project row, so Neo4j is asked before the
+        # row is locked. DEPTIME642-002: one round; an unavailable Neo4j fails the job, and Retry runs it again.
+        Neo4jProjectionStore(settings).wait_until_available()
+        result = _synchronize_claimed(session, settings, project_id, job_id, claim_token)
+    except Exception as exc:
+        session.rollback()
+        _record_failure(session, project_id, job_id, claim_token, exc)
+        return
+    if result is None:
+        return
 
     completed = session.scalar(select(GraphSyncJob).where(GraphSyncJob.id == job_id).with_for_update())
     if completed is None or completed.claim_token != claim_token:

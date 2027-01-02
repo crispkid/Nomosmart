@@ -7,6 +7,8 @@ import os
 import re
 import ssl
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from urllib.parse import quote, urljoin, urlparse
@@ -16,6 +18,7 @@ from xml.sax.saxutils import escape
 import httpx
 
 from app.core.config import Settings
+from app.core.dependency_log import S3, report_failure, report_status
 from app.core.errors import AppError
 from app.domain.document_imports import ObjectStorage, StoredObject
 from app.domain.upload_content import UploadContent, as_content
@@ -80,26 +83,45 @@ def _shared_client(key: tuple, verify: bool | ssl.SSLContext) -> httpx.Client:
         return client
 
 
+# An explicit configuration is a customer's own storage (data sources) or a deployment tool; it does not follow the
+# dependency timeout (DEPTIME642-001).
+EXPLICIT_TIMEOUT_SECONDS = 30
+
+
 class S3ObjectStorage(ObjectStorage):
-    def __init__(self, settings: Settings | S3ClientConfig) -> None:
+    """`dependency` is the name the failure log uses (DEPLOG642-001): the system's storage, or an external source."""
+
+    def __init__(self, settings: Settings | S3ClientConfig, *, dependency: str = S3) -> None:
+        self._dependency = dependency
         if isinstance(settings, S3ClientConfig):
             # An explicit configuration (data sources, probes) keeps one-shot connections: it is not a shared setting.
             self.config, self.object_prefix, self._http = settings, "", httpx
+            self._timeout: float = EXPLICIT_TIMEOUT_SECONDS
         else:
             tls_key, verify = _settings_tls(settings)
             self.config = S3ClientConfig.from_settings(settings)
             self.object_prefix = settings.s3_object_prefix
             self._http = _shared_client(tls_key, verify)
+            self._timeout = settings.dependency_timeout_seconds
 
     def _send(self, method: str, url: str, **kwargs) -> httpx.Response:
-        if self._http is httpx:
-            return httpx.request(method, url, verify=self.config.verify_tls, **kwargs)
-        return self._http.request(method, url, **kwargs)
+        with self._stream(method, url, **kwargs) as response:
+            response.read()
+            return response
 
-    def _stream(self, method: str, url: str, **kwargs):
-        if self._http is httpx:
-            return httpx.stream(method, url, verify=self.config.verify_tls, **kwargs)
-        return self._http.stream(method, url, **kwargs)
+    @contextmanager
+    def _stream(self, method: str, url: str, *, timeout: float | None = None, **kwargs) -> Iterator[httpx.Response]:
+        """One request; a failure is logged once. A caller with its own `timeout` is a readiness probe with its own log."""
+        verify = {"verify": self.config.verify_tls} if self._http is httpx else {}
+        try:
+            with self._http.stream(method, url, timeout=self._timeout if timeout is None else timeout, **verify, **kwargs) as response:
+                if timeout is None:
+                    report_status(self._dependency, method.lower(), response.status_code)
+                yield response
+        except httpx.HTTPError as exc:
+            if timeout is None:
+                report_failure(self._dependency, method.lower(), exc)
+            raise
 
     def put_object(self, *, bucket: str, key: str, body: bytes | UploadContent, content_type: str | None) -> StoredObject:
         if self.object_prefix and not key.startswith(self.object_prefix):
@@ -115,7 +137,7 @@ class S3ObjectStorage(ObjectStorage):
         headers = self._signed_headers("PUT", url, b"", now, content_type, payload_hash=source.sha256, content_length=source.size)
         try:
             # Only response headers are needed. Never buffer an untrusted S3 error body.
-            with self._stream("PUT", url, content=source.chunks(), headers=headers, timeout=30) as response:
+            with self._stream("PUT", url, content=source.chunks(), headers=headers) as response:
                 status, etag = response.status_code, response.headers.get("etag")
         except httpx.HTTPError as exc:
             raise AppError("s3_upload_failed", "S3 upload failed", status_code=503) from exc
@@ -141,11 +163,11 @@ class S3ObjectStorage(ObjectStorage):
             if max_bytes is None:
                 # Preserve existing unlimited callers; native OCR always supplies
                 # its validated effective cap and uses the streaming branch.
-                response = self._send("GET", url, headers=headers, timeout=30)
+                response = self._send("GET", url, headers=headers)
                 check_status(response.status_code)
                 body, metadata = response.content, response.headers
             else:
-                with self._stream("GET", url, headers=headers, timeout=30) as response:
+                with self._stream("GET", url, headers=headers) as response:
                     check_status(response.status_code)
                     metadata = response.headers
                     length = metadata.get("content-length")
@@ -167,7 +189,7 @@ class S3ObjectStorage(ObjectStorage):
         url = self._object_url(bucket, key)
         headers = self._signed_headers("DELETE", url, b"", datetime.now(UTC), None)
         try:
-            response = self._send("DELETE", url, headers=headers, timeout=30)
+            response = self._send("DELETE", url, headers=headers)
         except httpx.HTTPError as exc:
             raise AppError("s3_delete_failed", "S3 object deletion failed", status_code=503) from exc
         if response.status_code not in {200, 202, 204, 404}:
@@ -189,7 +211,7 @@ class S3ObjectStorage(ObjectStorage):
             headers["content-md5"] = base64.b64encode(hashlib.md5(body, usedforsecurity=False).digest()).decode("ascii")
             requests += 1
             try:
-                with self._stream("POST", url, content=body, headers=headers, timeout=60) as response:
+                with self._stream("POST", url, content=body, headers=headers) as response:
                     status = response.status_code
                     payload = bytearray()
                     for part in response.iter_bytes():
@@ -209,7 +231,7 @@ class S3ObjectStorage(ObjectStorage):
         url = self._object_url(bucket, key)
         headers = self._signed_headers("HEAD", url, b"", datetime.now(UTC), None)
         try:
-            response = self._send("HEAD", url, headers=headers, timeout=15)
+            response = self._send("HEAD", url, headers=headers)
         except httpx.HTTPError as exc:
             raise AppError("s3_object_check_failed", "S3 object readiness check failed", status_code=503) from exc
         if response.status_code == 404:
@@ -219,7 +241,7 @@ class S3ObjectStorage(ObjectStorage):
         length = response.headers.get("content-length")
         return response.headers.get("etag"), int(length) if length and length.isdigit() else None
 
-    def bucket_status(self, bucket: str, *, timeout: float = 15) -> str:
+    def bucket_status(self, bucket: str, *, timeout: float | None = None) -> str:
         url = urljoin(self.config.endpoint_url.rstrip("/") + "/", f"{quote(bucket, safe='')}/")
         now = datetime.now(UTC)
         headers = self._signed_headers("HEAD", url, b"", now, None)
@@ -242,7 +264,7 @@ class S3ObjectStorage(ObjectStorage):
         url = urljoin(self.config.endpoint_url.rstrip("/") + "/", f"{quote(bucket, safe='')}/")
         headers = self._signed_headers("PUT", url, b"", datetime.now(UTC), None)
         try:
-            response = self._send("PUT", url, headers=headers, content=b"", timeout=15)
+            response = self._send("PUT", url, headers=headers, content=b"")
         except httpx.HTTPError as exc:
             raise AppError("s3_bucket_create_failed", "S3 bucket creation failed", status_code=503) from exc
         if response.status_code not in {200, 201, 204, 409}:

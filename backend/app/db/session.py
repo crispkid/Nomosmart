@@ -7,6 +7,7 @@ from sqlalchemy import Engine, create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
+from app.core.dependency_log import POSTGRESQL, report_failure
 
 
 def database_session_options(statement_timeout_ms: int, idle_in_transaction_timeout_ms: int) -> str:
@@ -28,6 +29,34 @@ def transaction_timeout_statements(statement_timeout_ms: int, idle_in_transactio
     return statements
 
 
+def _connect_args(timeout_seconds: int, options: str) -> dict:
+    return {"connect_timeout": timeout_seconds, **({"options": options} if options else {})}
+
+
+# SQLSTATE classes that mean PostgreSQL itself failed: connection, sign-in, resources, shutdown, system and internal errors,
+# and a query stopped by its time limit. Conflicts, constraints and lock refusals are part of normal work.
+_DATABASE_FAILURES = ("08", "28", "53", "57", "58", "XX")
+
+
+def _connection_category(message: str) -> str:
+    """psycopg2 reports a failed connection as text only. The text decides the category and is never logged."""
+    if "timeout expired" in message:
+        return "timeout"
+    if "authentication failed" in message or "pg_hba.conf" in message or "role \"" in message:
+        return "authentication"
+    return "unreachable"
+
+
+def _report_database_failure(context) -> None:
+    """DEPLOG642-001: log a lost or refused connection and a failing server; never the statement or its parameters."""
+    if context.is_pre_ping:
+        return  # the pool replaces the connection; the operation itself has not failed
+    code = getattr(context.original_exception, "pgcode", None) or ""
+    if context.connection is None or context.is_disconnect or code.startswith(_DATABASE_FAILURES):
+        report_failure(POSTGRESQL, "connect" if context.connection is None else "query", context.original_exception,
+                       category=None if code else _connection_category(str(context.original_exception)))
+
+
 @lru_cache(maxsize=1)
 def get_engine() -> Engine:
     settings = get_settings()
@@ -40,8 +69,9 @@ def get_engine() -> Engine:
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
         pool_timeout=settings.db_pool_timeout_seconds,
-        connect_args={"options": options} if options else {},
+        connect_args=_connect_args(settings.dependency_timeout_seconds, options),
     )
+    event.listen(engine, "handle_error", _report_database_failure)
     statements = transaction_timeout_statements(settings.db_statement_timeout_ms,
                                                 settings.db_idle_in_transaction_timeout_ms) if pooled else []
     if statements:
@@ -66,8 +96,10 @@ def get_direct_engine() -> Engine:
     if not url:
         return get_engine()
     options = database_session_options(settings.db_statement_timeout_ms, settings.db_idle_in_transaction_timeout_ms)
-    return create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=2, pool_timeout=settings.db_pool_timeout_seconds,
-                         connect_args={"options": options} if options else {})
+    engine = create_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=2, pool_timeout=settings.db_pool_timeout_seconds,
+                           connect_args=_connect_args(settings.dependency_timeout_seconds, options))
+    event.listen(engine, "handle_error", _report_database_failure)
+    return engine
 
 
 def get_direct_session_factory() -> sessionmaker[Session]:

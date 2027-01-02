@@ -10,6 +10,7 @@ import time
 
 import httpx
 
+from app.core.dependency_log import AI_MODEL, report_failure, report_status
 from app.core.errors import AppError
 from app.domain.ocr_timeout_policy import OCRRequestWindow, diagnostic_error, safe_provider_error
 from app.integrations.provider_http import current_retry, parse_retry_after, provider_tls
@@ -104,6 +105,7 @@ async def _request(url: str, headers: dict[str, str], content: bytes,
                             error = AppError("ocr_adapter_provider_rejected", "OCR adapter provider rejected the request",
                                              status_code=502, details=details)
                             error.ocr_diagnostics = {"error_kind": "provider_rejected", "phase": "response", "attempted": True}
+                            report_status(AI_MODEL, "ocr", response.status_code, code=details.get("code") or details.get("type"), normal=frozenset())
                             # The provider's Retry-After wait, used by the retry policy.
                             error.retry_after = parse_retry_after(response.headers.get("Retry-After"))  # CHG-529
                             raise error
@@ -124,6 +126,7 @@ async def _request(url: str, headers: dict[str, str], content: bytes,
                     window.check(attempted=True)
                     return payload
             except (httpx.HTTPError, TimeoutError, OSError, ValueError, UnicodeError) as exc:
+                report_failure(AI_MODEL, "ocr", exc)
                 kind, phase = classify_transport_error(exc, window)
                 error = diagnostic_error("ocr_adapter_unavailable", "OCR adapter endpoint is unavailable",
                                          kind=kind, phase=phase, attempted=attempted)
@@ -133,6 +136,7 @@ async def _request(url: str, headers: dict[str, str], content: bytes,
         raise
     except Exception as exc:
         # Also bound client construction/close failures; do not lose earlier paid pages.
+        report_failure(AI_MODEL, "ocr", exc)
         kind, phase = classify_transport_error(exc, window)
         raise diagnostic_error("ocr_adapter_unavailable", "OCR adapter endpoint is unavailable",
                                kind=kind, phase=phase, attempted=attempted) from None

@@ -27,6 +27,8 @@ from typing import Any, Iterator
 
 import httpx
 
+from app.core.dependency_log import AI_MODEL, report_failure, report_status
+
 logger = logging.getLogger(__name__)
 
 
@@ -230,6 +232,15 @@ def provider_async_client(verify_tls: bool) -> httpx.AsyncClient:
     return client
 
 
+_OPERATIONS = ("embed", "rerank")
+
+
+def model_operation(url: str) -> str:
+    """What the failure log calls a model request; the address itself can hold a key or a private name."""
+    path = url.split("?", 1)[0].rsplit("/", 1)[-1].lower()
+    return next((name for name in _OPERATIONS if name in path), "chat")
+
+
 def post_provider_json(url: str, body: dict[str, Any], *, headers: dict[str, str] | None, timeout_seconds: float, verify_tls: bool) -> Any:
     """POST a JSON body and return the decoded JSON response, raising the two provider error types.
 
@@ -264,10 +275,13 @@ def _post_once(url: str, body: dict[str, Any], *, headers: dict[str, str] | None
             timeout=timeout_seconds,
         )
     except (httpx.TransportError, TimeoutError, OSError) as exc:
+        report_failure(AI_MODEL, model_operation(url), exc)
         raise ProviderUnavailableError(str(type(exc).__name__)) from exc
     if not response.is_success:
+        report_status(AI_MODEL, model_operation(url), response.status_code, normal=frozenset())
         raise ProviderRejectedError(response.status_code, parse_retry_after(response.headers.get("Retry-After")))
     try:
         return json.loads(response.content.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        report_failure(AI_MODEL, model_operation(url), exc)
         raise ProviderUnavailableError("invalid_json") from exc

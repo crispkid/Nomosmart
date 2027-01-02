@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
-from contextvars import ContextVar
 from functools import lru_cache
 import hashlib
 from ipaddress import IPv4Network, IPv6Network, ip_network
@@ -138,6 +136,8 @@ class Settings(MigrationProbeSettings):
     frontend_app_origin: str = "http://127.0.0.1:3000"
 
     database_url: SecretStr = SecretStr("postgresql+psycopg2://postgres:postgres@127.0.0.1:5432/nomosmart")
+    # DEPTIME642-001: how long one operation waits for PostgreSQL (connecting), Redis, S3, OpenSearch or Neo4j.
+    dependency_timeout_seconds: int = Field(default=30, ge=10, le=300, validation_alias="NOMOSMART_DEPENDENCY_TIMEOUT_SECONDS")
     # CHG-614 DIRECT614-001: a direct PostgreSQL connection for work that keeps session state (the index-layout upgrade's
     # advisory lock) when DATABASE_URL points at a transaction-mode pooler. Empty means "use DATABASE_URL".
     database_direct_url: SecretStr = Field(default=SecretStr(""), validation_alias="NOMOSMART_DATABASE_DIRECT_URL")
@@ -628,42 +628,32 @@ _SHARED_NEO4J_DRIVERS: dict[tuple, Any] = {}
 _SHARED_NEO4J_LOCK = threading.Lock()
 
 
-# GRAPHDOWN635-002: an API request gives up on an unavailable Neo4j within 15 seconds: at most one attempt (4), the
-# retry window (4), a pause that began inside it (up to 1.2; the pauses do not grow) and one last attempt (4). An idle
-# connection is checked before use, because a server that stopped answering would otherwise hold the request until the
-# operating system gives up. A query that is running is not cut off.
-API_NEO4J_LIMITS = {"max_transaction_retry_time": 4, "retry_delay_multiplier": 1.0, "connection_timeout": 2,
-                    "connection_acquisition_timeout": 4, "liveness_check_timeout": 0}
-_BRIEF_NEO4J_WAITS: ContextVar[bool] = ContextVar("brief_neo4j_waits", default=False)
+def neo4j_limits(settings: Settings) -> dict[str, float]:
+    """DEPTIME642-002: API requests and background work give up on an unavailable Neo4j within the dependency timeout.
 
-
-@contextmanager
-def brief_neo4j_waits():
-    """GRAPHLOCK640-001: background work uses the short limits of API requests while it holds rows that requests wait for."""
-    token = _BRIEF_NEO4J_WAITS.set(True)
-    try:
-        yield
-    finally:
-        _BRIEF_NEO4J_WAITS.reset(token)
+    At most one attempt, the retry window, a pause that began inside it (up to 1.2 seconds; the pauses do not grow) and one
+    last attempt: three quarters and a little. The short retry stays because concurrent writes need it while Neo4j works.
+    An idle connection is checked before use, because a server that stopped answering would otherwise hold the work until
+    the operating system gives up.
+    """
+    quarter = settings.dependency_timeout_seconds / 4
+    return {"max_transaction_retry_time": quarter, "retry_delay_multiplier": 1.0, "connection_timeout": quarter,
+            "connection_acquisition_timeout": quarter, "liveness_check_timeout": 0}
 
 
 def shared_neo4j_driver(settings: Settings):
     """Process-wide application driver; a driver owns a connection pool.
 
     Keyed by process id so forked workers never reuse a parent's sockets, and by
-    the credential digest so a settings change gets a new driver. API requests use
-    a driver with short limits; background jobs keep the driver's own retry time unless they hold locks
-    (`brief_neo4j_waits`).
+    the credential digest so a settings change gets a new driver.
     """
-    from app.core.middleware import REQUEST_METHOD
-
-    brief = REQUEST_METHOD.get() is not None or _BRIEF_NEO4J_WAITS.get()
     credential = hashlib.sha256(settings.neo4j_password.get_secret_value().encode("utf-8")).hexdigest()
-    key = (os.getpid(), settings.neo4j_uri, settings.neo4j_username.get_secret_value(), credential, settings.neo4j_ca_cert_path, brief)
+    key = (os.getpid(), settings.neo4j_uri, settings.neo4j_username.get_secret_value(), credential, settings.neo4j_ca_cert_path,
+           settings.dependency_timeout_seconds)
     with _SHARED_NEO4J_LOCK:
         driver = _SHARED_NEO4J_DRIVERS.get(key)
         if driver is None:
-            driver = create_neo4j_driver(settings, **(API_NEO4J_LIMITS if brief else {}))
+            driver = create_neo4j_driver(settings, **neo4j_limits(settings))
             _SHARED_NEO4J_DRIVERS[key] = driver
         return driver
 

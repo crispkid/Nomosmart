@@ -6,9 +6,13 @@ import threading
 from urllib.parse import unquote, urlsplit
 
 from redis import Redis
+from redis.backoff import NoBackoff
+from redis.exceptions import ConnectionError as RedisConnectionError, RedisError
+from redis.retry import Retry
 from redis.sentinel import Sentinel
 
 from app.core.config import Settings
+from app.core.dependency_log import REDIS, report_failure
 
 
 def sentinel_endpoints(value: str) -> tuple[tuple[str, int], ...]:
@@ -31,20 +35,40 @@ def _database_from_url(url: str) -> int:
     return int(path or "0")
 
 
+class ReportingRedis(Redis):
+    """The application's client: a command that fails is logged once (DEPLOG642-001) and raised as before."""
+
+    def execute_command(self, *args, **options):
+        try:
+            return super().execute_command(*args, **options)
+        except RedisError as exc:
+            report_failure(REDIS, str(args[0]).split(" ")[0].lower(), exc)
+            raise
+
+
+def _reconnect_once() -> Retry:
+    """A dropped idle connection is replaced once; a Redis that does not answer is not asked again (DEPTIME642-001)."""
+    return Retry(NoBackoff(), 1, supported_errors=(RedisConnectionError,))
+
+
 def redis_client(
     settings: Settings,
     *,
     url: str | None = None,
     database: int | None = None,
     decode_responses: bool = False,
-    socket_timeout: float = 2,
+    socket_timeout: float | None = None,
+    redis_class: type[Redis] = Redis,
 ) -> Redis:
+    """A Redis client; each operation waits at most `socket_timeout`, the dependency timeout unless a probe passes its own."""
     connection_url = url or settings.redis_url.get_secret_value()
+    socket_timeout = settings.dependency_timeout_seconds if socket_timeout is None else socket_timeout
     if settings.redis_ha_mode != "sentinel":
-        return Redis.from_url(
+        return redis_class.from_url(
             connection_url,
             socket_connect_timeout=socket_timeout,
             socket_timeout=socket_timeout,
+            retry=_reconnect_once(),
             decode_responses=decode_responses,
         )
 
@@ -71,11 +95,13 @@ def redis_client(
         password=password,
         socket_connect_timeout=socket_timeout,
         socket_timeout=socket_timeout,
+        retry=_reconnect_once(),
         decode_responses=decode_responses,
         **tls,
     )
     return sentinel.master_for(
         settings.redis_sentinel_master_name,
+        redis_class=redis_class,
         db=selected_database,
     )
 
@@ -90,7 +116,6 @@ def shared_redis_client(
     url: str | None = None,
     database: int | None = None,
     decode_responses: bool = False,
-    socket_timeout: float = 2,
 ) -> Redis:
     """Process-wide Redis client for hot paths; its connection pool is reused across calls (OPT424-019).
 
@@ -108,10 +133,10 @@ def shared_redis_client(
         settings.redis_sentinel_password.get_secret_value(),
         settings.redis_tls_ca_cert_path,
     )).encode("utf-8")).hexdigest()
-    key = (os.getpid(), digest, database, decode_responses, socket_timeout)
+    key = (os.getpid(), digest, database, decode_responses, settings.dependency_timeout_seconds)
     with _SHARED_REDIS_LOCK:
         client = _SHARED_REDIS_CLIENTS.get(key)
         if client is None:
-            client = redis_client(settings, url=url, database=database, decode_responses=decode_responses, socket_timeout=socket_timeout)
+            client = redis_client(settings, url=url, database=database, decode_responses=decode_responses, redis_class=ReportingRedis)
             _SHARED_REDIS_CLIENTS[key] = client
         return client

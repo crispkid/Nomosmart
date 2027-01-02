@@ -210,7 +210,7 @@ def ref_delete(adapter, ref: str, *, project_id: UUID, version_id: UUID) -> None
     query = {"bool": {"filter": target_filters(ref) + [{"term": {"project_id": str(project_id)}},
                                                        {"term": {"document_version_id": str(version_id)}}]}}
     result = adapter.request("POST", _url(adapter, index) + "/_delete_by_query?conflicts=proceed&refresh=true",
-                             json.dumps({"query": query}).encode(), allow_missing=True, read_json=True, timeout=60)
+                             json.dumps({"query": query}).encode(), allow_missing=True, read_json=True)
     if result is not None and (not isinstance(result, dict) or result.get("timed_out") is not False or result.get("failures")):
         raise AppError("staging_retention_unconfirmed", "Staging cleanup is unconfirmed", status_code=503)
 

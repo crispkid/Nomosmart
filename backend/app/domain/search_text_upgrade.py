@@ -42,8 +42,7 @@ UPGRADE_SCRIPT = (
 def _request(settings: Settings, method: str, path: str, payload: dict | None = None, *, allow_missing: bool = False) -> dict:
     body = json.dumps(payload).encode("utf-8") if payload is not None else b""
     result = opensearch_client.request(settings, method, f"{settings.opensearch_url.rstrip('/')}{path}", body,
-                                       errors=opensearch_client.STAGING_ERRORS, allow_missing=allow_missing, read_json=True,
-                                       timeout=30)
+                                       errors=opensearch_client.STAGING_ERRORS, allow_missing=allow_missing, read_json=True)
     return result if isinstance(result, dict) else {}
 
 

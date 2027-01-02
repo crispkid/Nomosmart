@@ -56,7 +56,7 @@
   "chatEditorArchiveDenied": "專案編輯者不能封存專案或重試封存清理。",
   "chatNewOwnConversation": "新增自己的對話",
   "chatHistoryLoadMore": "載入更多對話",
-  "graphProjectionNotReady": "知識圖譜還沒完成同步，暫時無法顯示。專案負責人或系統管理員可以到「服務狀態」查看。",
+  "graphProjectionNotReady": "知識圖譜暫時無法顯示，請稍後再試。",
   "graphVersionTruncatedStatus": "最多顯示 {limit} 個授權範圍內的節點，此預覽已截斷。",
   "knowledgeDetailPublishedTagsReadonly": "已發布版本的標籤為唯讀；如需修改，請建立新修訂，並重新完成簽核與發布。",
   "home": "首頁",

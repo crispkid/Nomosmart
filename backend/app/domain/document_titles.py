@@ -36,7 +36,6 @@ BATCH = 500
 DRAIN_SECONDS = 8.0  # D613-05: within the 10-second default tick
 CANDIDATES = 50  # D613-04: more hits than this that do not settle the match leave the reference unresolved
 MAX_SUBSTRING_KEY = 200  # D613-04: longer keys are matched only by "a name contains the key"
-SEARCH_TIMEOUT = 5.0
 ERRORS = opensearch_client.OpenSearchErrors(
     ("document_title_index_failed", "Document title index operation failed", 502),
     ("document_title_index_unavailable", "Document title index is unavailable", 503),
@@ -86,7 +85,7 @@ def ensure_index(settings: Settings) -> None:
         return
     try:
         opensearch_client.request(settings, "PUT", _url(settings, f"/{name}"), json.dumps(_definition(settings)).encode("utf-8"),
-                                  errors=ERRORS, timeout=30)
+                                  errors=ERRORS)
     except AppError:
         if not _exists(settings, name):  # another worker may have created it first
             raise
@@ -94,7 +93,7 @@ def ensure_index(settings: Settings) -> None:
 
 def _exists(settings: Settings, name: str) -> bool:
     try:
-        with opensearch_client.open_request(settings, "HEAD", _url(settings, f"/{name}"), timeout=SEARCH_TIMEOUT):
+        with opensearch_client.open_request(settings, "HEAD", _url(settings, f"/{name}")):
             return True
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -155,7 +154,7 @@ def drain(session_factory, settings: Settings | None = None, *, budget_seconds: 
                 lines.append(json.dumps(entry(document, document.id in published), ensure_ascii=False))
         result = opensearch_client.request(settings, "POST", _url(settings, "/_bulk?refresh=wait_for"),
                                            ("\n".join(lines) + "\n").encode("utf-8"), errors=ERRORS,
-                                           content_type="application/x-ndjson", read_json=True, timeout=60)
+                                           content_type="application/x-ndjson", read_json=True)
         done = []
         for row, item in zip(queued, (result or {}).get("items") or [], strict=False):
             action, outcome = next(iter(item.items()))
@@ -181,7 +180,7 @@ def _search(settings: Settings, query: dict, size: int, *, source: bool = False)
     body = {"size": size, "track_total_hits": CANDIDATES + 1, "_source": ["title"] if source else False, "query": query}
     result = opensearch_client.request(settings, "POST", _url(settings, f"/{index_name(settings)}/_search"),
                                        json.dumps(body, ensure_ascii=False).encode("utf-8"), errors=ERRORS,
-                                       allow_missing=True, read_json=True, timeout=SEARCH_TIMEOUT)
+                                       allow_missing=True, read_json=True)
     if not isinstance(result, dict):  # the index does not exist yet: every document is still queued
         return [], 0
     hits = (result.get("hits") or {})

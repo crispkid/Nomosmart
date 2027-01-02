@@ -13,6 +13,7 @@ from urllib.parse import urlparse, urlunsplit
 
 import httpx
 
+from app.core.dependency_log import EXTERNAL_SOURCE, report_failure, report_status
 from app.core.errors import AppError
 from app.integrations.s3_storage import RemoteObject
 
@@ -36,6 +37,7 @@ class HTTPRemoteSourceClient:
             # follow_redirects=False: a redirect target has not been checked.
             with httpx.Client(verify=verify_tls, timeout=timeout_seconds, follow_redirects=False, trust_env=False) as client:
                 with client.stream("GET", pinned_url, headers=request_headers, extensions={"sni_hostname": sni_hostname}) as response:
+                    report_status(EXTERNAL_SOURCE, "get", response.status_code)
                     if 300 <= response.status_code < 400:
                         raise AppError("http_redirect_not_allowed", "HTTP/API source redirects are not allowed", status_code=422)
                     if response.status_code == 404:
@@ -57,8 +59,10 @@ class HTTPRemoteSourceClient:
                         body.extend(chunk)
                     return RemoteObject(body=bytes(body), etag=response.headers.get("etag"), content_type=response.headers.get("content-type"), content_length=content_length if content_length is not None else len(body))
         except httpx.TimeoutException as exc:
+            report_failure(EXTERNAL_SOURCE, "get", exc)
             raise AppError("connection_timeout", "HTTP/API source timed out", status_code=503) from exc
         except httpx.HTTPError as exc:
+            report_failure(EXTERNAL_SOURCE, "get", exc)
             raise AppError("connection_failed", "HTTP/API source fetch failed", status_code=503) from exc
 
     def probe(
@@ -86,9 +90,12 @@ class HTTPRemoteSourceClient:
                 else:
                     status_code = response.status_code
         except httpx.TimeoutException as exc:
+            report_failure(EXTERNAL_SOURCE, "connection_test", exc)
             raise AppError("connection_timeout", "HTTP/API source timed out", status_code=503) from exc
         except httpx.HTTPError as exc:
+            report_failure(EXTERNAL_SOURCE, "connection_test", exc)
             raise AppError("connection_failed", "HTTP/API source connection failed", status_code=503) from exc
+        report_status(EXTERNAL_SOURCE, "connection_test", status_code)
         _validate_http_status(status_code)
         return status_code
 
@@ -127,6 +134,7 @@ def _resolved_addresses(hostname: str) -> list[ipaddress.IPv4Address | ipaddress
         try:
             addresses = [ipaddress.ip_address(result[4][0]) for result in socket.getaddrinfo(hostname, None, proto=socket.IPPROTO_TCP)]
         except OSError as exc:
+            report_failure(EXTERNAL_SOURCE, "name_lookup", exc)
             raise AppError("http_source_dns_failed", "HTTP/API source host could not be resolved", status_code=422) from exc
     return list(dict.fromkeys(addresses))
 
