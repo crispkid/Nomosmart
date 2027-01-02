@@ -12,6 +12,18 @@ image digests and known limitations.
 
 ## [Unreleased]
 
+### Added
+
+- `NOMOSMART_DEPENDENCY_TIMEOUT_SECONDS` (default 30, 10–300): how long one operation waits for PostgreSQL
+  (connecting), Redis, S3, OpenSearch or Neo4j.
+- The service log names the connected software and the cause when an operation with it fails (`dependency_failed`).
+
+### Changed
+
+- When Neo4j is unavailable, graph pages and publishing answer 503 within that time (0.6.7: 15 seconds), and a graph
+  synchronization ends as failed; Retry completes it when Neo4j is back.
+- A graph that cannot be shown says so in one short sentence.
+
 ## [0.6.7]
 
 Database migration target: **095** (new migration V095, which only adds an index). Three answers change for programs

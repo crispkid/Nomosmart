@@ -17,6 +17,7 @@ import http.client
 import io
 import json
 import os
+import re
 import ssl
 import threading
 import urllib.error
@@ -28,6 +29,7 @@ from dataclasses import dataclass
 import httpx
 
 from app.core.config import Settings
+from app.core.dependency_log import NORMAL_ANSWERS, OPENSEARCH, report_failure, report_status
 from app.core.errors import AppError
 
 _LOCK = threading.Lock()
@@ -101,7 +103,8 @@ def _headers(settings: Settings, content_type: str) -> dict[str, str]:
 class Response:
     """A successful streamed answer; ``read(n)`` stops after n bytes like ``urllib``'s response."""
 
-    def __init__(self, response: httpx.Response) -> None:
+    def __init__(self, response: httpx.Response, operation: str) -> None:
+        self._operation = operation
         self.status = response.status_code
         self.headers = response.headers
         self._parts = response.iter_bytes()
@@ -120,6 +123,7 @@ class Response:
                     break
                 self._buffer.extend(part)
         except httpx.HTTPError as exc:
+            report_failure(OPENSEARCH, self._operation, exc)
             raise urllib.error.URLError(type(exc).__name__) from exc
         data, self._buffer = bytes(self._buffer[:size]), self._buffer[size:]
         return data
@@ -139,10 +143,30 @@ class Response:
             return
 
 
+def _operation(method: str, url: str) -> str:
+    """The API name of a request (`_bulk`, `_search`), or its method; never an index, an id or a query."""
+    path = url.split("?", 1)[0]
+    return next((part for part in reversed(path.split("/")) if re.fullmatch(r"_[a-z_]+", part)), method.lower())
+
+
+def _report_refusal(operation: str, status: int, body: bytes) -> None:
+    """Log OpenSearch's error type (a fixed word such as `mapper_parsing_exception`), never its reason text."""
+    try:
+        code = json.loads(body)["error"]["type"]
+    except (ValueError, KeyError, TypeError):
+        code = None
+    if code != "resource_already_exists_exception":
+        report_status(OPENSEARCH, operation, status, code=code, normal=NORMAL_ANSWERS)
+
+
 @contextmanager
 def open_request(settings: Settings, method: str, url: str, body: bytes = b"", *,
-                 content_type: str = "application/json", timeout: float = 10) -> Iterator[Response]:
-    """Send one request with the service account. Non-2xx raises HTTPError; transport failures raise URLError."""
+                 content_type: str = "application/json", timeout: float | None = None) -> Iterator[Response]:
+    """Send one request with the service account. Non-2xx raises HTTPError; transport failures raise URLError.
+
+    It waits for the dependency timeout (DEPTIME642-001); only tests and tools pass their own `timeout`."""
+    operation = _operation(method, url)
+    timeout = settings.dependency_timeout_seconds if timeout is None else timeout
     try:
         with client(settings).stream(method, url, content=body, headers=_headers(settings, content_type), timeout=timeout) as response:
             if not 200 <= response.status_code < 300:
@@ -151,14 +175,16 @@ def open_request(settings: Settings, method: str, url: str, body: bytes = b"", *
                     payload.extend(part)
                     if len(payload) >= _ERROR_BODY_LIMIT:
                         break
+                _report_refusal(operation, response.status_code, bytes(payload))
                 headers = http.client.HTTPMessage()
                 for name, value in response.headers.items():
                     headers[name] = value
                 raise urllib.error.HTTPError(url, response.status_code, response.reason_phrase, headers, io.BytesIO(bytes(payload)))
-            wrapped = Response(response)
+            wrapped = Response(response, operation)
             yield wrapped
             wrapped.drain()
     except httpx.HTTPError as exc:
+        report_failure(OPENSEARCH, operation, exc)
         raise urllib.error.URLError(type(exc).__name__) from exc
     except httpx.InvalidURL as exc:
         raise urllib.error.URLError("InvalidURL") from exc
@@ -166,7 +192,7 @@ def open_request(settings: Settings, method: str, url: str, body: bytes = b"", *
 
 def request(settings: Settings, method: str, url: str, body: bytes = b"", *, errors: OpenSearchErrors,
             content_type: str = "application/json", allow_existing_index: bool = False, allow_missing: bool = False,
-            read_json: bool = False, timeout: float = 10) -> object:
+            read_json: bool = False, timeout: float | None = None) -> object:
     """One request with the adapters' rules: JSON body when asked, 404 (and 400 for an existing index) when allowed."""
     try:
         with open_request(settings, method, url, body, content_type=content_type, timeout=timeout) as response:

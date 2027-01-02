@@ -10,6 +10,7 @@ from fastapi import Request
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.responses import Response
 
+from app.core.dependency_log import REQUEST_ID
 from app.core.errors import unhandled_error_response
 
 
@@ -30,6 +31,7 @@ class RequestIdMiddleware(BaseHTTPMiddleware):
         request_id = request_id_from(request.headers.get("X-Request-Id"))
         request.state.request_id = request_id
         REQUEST_METHOD.set(request.method.upper())
+        REQUEST_ID.set(request_id)
         started = time.perf_counter()
         try:
             response = await call_next(request)

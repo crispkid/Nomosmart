@@ -13,6 +13,7 @@ import httpx
 from app.api.schemas import ProjectChatCitation
 from app.core.config import Settings, get_settings
 from app.integrations.provider_http import ProviderRejectedError, ProviderUnavailableError, post_provider_json, provider_async_client, verify_tls_setting
+from app.core.dependency_log import AI_MODEL, report_failure, report_status
 from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel
@@ -181,6 +182,7 @@ async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, st
         client = provider_async_client(_verify_tls(config))
         async with client.stream("POST", url, json=body, headers=headers, timeout=_timeout(config)) as response:
             if response.status_code >= 400:
+                report_status(AI_MODEL, "chat", response.status_code, normal=frozenset())
                 raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
             async for line in response.aiter_lines():
                 if not line.startswith("data:"):
@@ -191,6 +193,7 @@ async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, st
                 try:
                     payload = json.loads(raw)
                 except json.JSONDecodeError as exc:
+                    report_failure(AI_MODEL, "chat", exc)
                     raise AppError("model_stream_invalid", "Chat Model stream returned invalid JSON", status_code=502) from exc
                 text, usage = _stream_payload(protocol, payload)
                 if text or usage:
@@ -198,6 +201,7 @@ async def _stream_sse_json(url: str, body: dict[str, Any], headers: dict[str, st
     except AppError:
         raise
     except (httpx.HTTPError, TimeoutError) as exc:
+        report_failure(AI_MODEL, "chat", exc)
         raise AppError("model_provider_unavailable", "Chat Model provider is unavailable", status_code=503) from exc
 
 
@@ -208,6 +212,7 @@ async def _stream_ndjson(url: str, body: dict[str, Any], headers: dict[str, str]
         client = provider_async_client(_verify_tls(config))
         async with client.stream("POST", url, json=body, headers=headers, timeout=_timeout(config)) as response:
             if response.status_code >= 400:
+                report_status(AI_MODEL, "chat", response.status_code, normal=frozenset())
                 raise AppError("model_invocation_failed", "Chat Model provider rejected the request", status_code=502, details={"status_code": response.status_code})
             async for line in response.aiter_lines():
                 if not line.strip():
@@ -215,6 +220,7 @@ async def _stream_ndjson(url: str, body: dict[str, Any], headers: dict[str, str]
                 try:
                     payload = json.loads(line)
                 except json.JSONDecodeError as exc:
+                    report_failure(AI_MODEL, "chat", exc)
                     raise AppError("model_stream_invalid", "Chat Model stream returned invalid JSON", status_code=502) from exc
                 message = payload.get("message") if isinstance(payload.get("message"), dict) else {}
                 usage = _ollama_usage(payload) if payload.get("done") else None
@@ -224,6 +230,7 @@ async def _stream_ndjson(url: str, body: dict[str, Any], headers: dict[str, str]
     except AppError:
         raise
     except (httpx.HTTPError, TimeoutError) as exc:
+        report_failure(AI_MODEL, "chat", exc)
         raise AppError("model_provider_unavailable", "Chat Model provider is unavailable", status_code=503) from exc
 
 

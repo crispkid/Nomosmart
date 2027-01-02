@@ -11,6 +11,16 @@
 
 ## [未發佈]
 
+### 新增
+
+- `NOMOSMART_DEPENDENCY_TIMEOUT_SECONDS`（預設 30，可設 10–300）：每次操作等待 PostgreSQL（建立連線）、Redis、S3、OpenSearch 或 Neo4j 的秒數。
+- 與周邊軟體的操作失敗時，服務的紀錄檔會寫明是哪個軟體與原因（`dependency_failed`）。
+
+### 變更
+
+- Neo4j 無法使用時，圖譜畫面與發布會在上述時間內回 503（0.6.7 為 15 秒），圖譜同步會結束為失敗；Neo4j 恢復後按重試即可完成。
+- 圖譜無法顯示時，畫面只顯示一句簡短的說明。
+
 ## [0.6.7]
 
 資料庫移轉目標：**095**（新增移轉 V095，只新增一個索引）。對呼叫 NomoSmart 的程式，有三個回應改變：整合 API 引用的標題、沒有答案時回覆的開頭，以及 `/api/v1/ready/serving` 檢查的項目。升級前請閱讀 [UPGRADING.zh-TW.md](UPGRADING.zh-TW.md) 的 0.6.7 說明。

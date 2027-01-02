@@ -970,7 +970,7 @@ def _opensearch_search(index_name: str, body: dict) -> dict:  # pragma: no cover
     settings = get_settings()
     try:
         with opensearch_client.open_request(settings, "POST", f"{settings.opensearch_url.rstrip('/')}/{index_name}/_search",
-                                            json.dumps(body).encode("utf-8"), timeout=10) as response:
+                                            json.dumps(body).encode("utf-8")) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -988,7 +988,7 @@ def _opensearch_msearch(index_name: str, bodies: list[dict]) -> list[dict]:
     payload = "".join(json.dumps({}) + "\n" + json.dumps(body) + "\n" for body in bodies).encode("utf-8")
     try:
         with opensearch_client.open_request(settings, "POST", f"{settings.opensearch_url.rstrip('/')}/{index_name}/_msearch",
-                                            payload, timeout=10, content_type="application/x-ndjson") as response:
+                                            payload, content_type="application/x-ndjson") as response:
             data = json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
         if exc.code == 404:

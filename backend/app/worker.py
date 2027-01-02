@@ -7,12 +7,15 @@ from threading import Event, Thread
 from uuid import UUID, uuid4
 
 from kombu import Queue
+from kombu.exceptions import OperationalError as BrokerError
+from redis.exceptions import RedisError
 from celery import Celery
 from app.services.directory_schedule import DirectoryDailySchedule
 from celery.signals import heartbeat_sent, worker_ready
 from sqlalchemy import or_, select
 
 from app.core.config import get_settings
+from app.core.dependency_log import REDIS, report_failure
 from app.worker_heartbeat import heartbeat_file, touch as touch_worker_heartbeat
 from app.core.errors import AppError, error_code
 from app.db.models import DataConnection, DataSyncRun, Document, DocumentVersion, IdentitySyncRun, OutboxEvent, PipelineRun, Project, ValidationRun
@@ -61,6 +64,8 @@ if settings.redis_ha_mode == "sentinel":
         "ssl_ca_certs": settings.redis_tls_ca_cert_path,
         "ssl_cert_reqs": "required",
         "ssl_check_hostname": True,
+        "socket_timeout": settings.dependency_timeout_seconds,
+        "socket_connect_timeout": settings.dependency_timeout_seconds,
     }
     celery_app.conf.broker_transport_options = {
         "master_name": settings.redis_sentinel_master_name,
@@ -75,6 +80,9 @@ if settings.redis_ha_mode != "sentinel":
     # Late-acked tasks running longer than this are redelivered by Redis.
     celery_app.conf.broker_transport_options = {**celery_app.conf.broker_transport_options,
         "visibility_timeout": settings.celery_visibility_timeout_seconds}
+# DEPTIME642-001: without a limit, sending a task to a Redis that does not answer never ends.
+celery_app.conf.broker_transport_options = {**celery_app.conf.broker_transport_options,
+    "socket_timeout": settings.dependency_timeout_seconds, "socket_connect_timeout": settings.dependency_timeout_seconds}
 SHORT_TASKS = (
     "app.worker.record_runtime_heartbeat",
     "app.worker.queue_scheduled_directory_sync_v2",
@@ -268,6 +276,11 @@ def recover_stale_project_archives() -> None:
         recover_stale_project_archive_runs(session)
 
 
+def report_broker_failure(error: Exception) -> None:
+    if isinstance(error, (BrokerError, RedisError, OSError)):
+        report_failure(REDIS, "publish_task", error)
+
+
 @celery_app.task(name="app.worker.dispatch_outbox")
 def dispatch_outbox() -> None:
     factory = get_session_factory()
@@ -307,6 +320,7 @@ def dispatch_outbox() -> None:
                     args.append(str((event.payload or {}).get("lease_token") or ""))
                 task.apply_async(args=args, task_id=task_id)
             except Exception as exc:
+                report_broker_failure(exc)
                 event.status = "pending"
                 event.available_at = now + timedelta(seconds=min(300, 2 ** min(event.attempts, 8)))
                 event.last_error = type(exc).__name__
@@ -399,7 +413,8 @@ def dispatch_document_outbox(factory) -> None:
         try:
             run_document_extraction.apply_async(args=[str(dispatch.run_id), str(dispatch.task_id),
                 str(dispatch.generation)], task_id=str(dispatch.broker_task_id))
-        except Exception:  # Ambiguous broker response: retain same durable task, never re-claim it.
+        except Exception as exc:  # Ambiguous broker response: retain same durable task, never re-claim it.
+            report_broker_failure(exc)
             logger.warning("file_processing_dispatch_unconfirmed", exc_info=True, extra={"worker_task": "dispatch_outbox"})
             with factory.begin() as session:
                 event = session.get(OutboxEvent, event_id, with_for_update=True)

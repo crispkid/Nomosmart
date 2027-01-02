@@ -10,6 +10,7 @@ from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
+from app.core.dependency_log import EXTERNAL_SOURCE
 from app.core.encryption import EnvelopeCipher
 from app.core.errors import AppError
 from app.db.models import DataConnection, DataSyncRun, Document, DocumentVersion, OutboxEvent, Project
@@ -382,7 +383,7 @@ def _s3_connection_storage(settings: Settings, connection: DataConnection) -> S3
         secret_key=secret_key,
         verify_tls=verify_tls,
         session_token=str(raw.get("session_token") or "").strip() or None,
-    ))
+    ), dependency=EXTERNAL_SOURCE)
 
 
 def _connection_credential_json(settings: Settings, connection: DataConnection) -> dict[str, object]:

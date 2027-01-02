@@ -336,11 +336,11 @@ def inspect_cleanup(session, settings, scope, context):
 
 
 def require_empty_candidate_graph(settings, version_id):
-    from app.core.config import shared_neo4j_driver
     from app.domain.graph_lookup import VERSION_NODES
     from app.domain.graph_reconciliation import NODES_BY_ID_QUERY
+    from app.integrations.neo4j_session import neo4j_session
     # CHG-525 GRAPHPERF525-003: reuse the process-wide driver.
-    with shared_neo4j_driver(settings).session(database=settings.neo4j_database, default_access_mode="READ") as graph:
+    with neo4j_session(settings, default_access_mode="READ") as graph:
         # CHG-627 GRAPHREAD627-001: indexed lookups per graph label.
         if (graph.run(f"CALL {{ {VERSION_NODES} }} RETURN elementId(n) AS key LIMIT 1", vid=str(version_id)).single()
                 or graph.run(NODES_BY_ID_QUERY, ids=[str(version_id)]).peek()):

@@ -17,6 +17,7 @@ from ldap3.core.exceptions import LDAPException
 from ldap3.utils.conv import escape_filter_chars
 
 from app.core.config import Settings
+from app.core.dependency_log import LDAP, report_failure
 from app.core.errors import AppError
 from app.security.auth_configuration import DirectoryConfiguration
 from app.security.auth_network import trusted_ca, resolve_endpoint
@@ -85,6 +86,11 @@ def _object_id(attributes: dict[str, Any], name: str) -> str:
         raise AppError("directory_snapshot_invalid", "Directory object identifier is invalid", status_code=422) from exc
 
 
+def _report(error: LDAPException, operation: str) -> None:
+    code = getattr(error, "result", None)
+    report_failure(LDAP, operation, error, code=code, category="authentication" if code in {8, 48, 49, 50} else None)
+
+
 class LdapDirectory:
     def __init__(self, settings: Settings, config: DirectoryConfiguration, bind_password: str):
         if not bind_password:
@@ -109,14 +115,20 @@ class LdapDirectory:
             try:
                 conn.open()
                 if parsed.scheme == "ldap" and (not self.config.start_tls or not conn.start_tls()):
+                    report_failure(LDAP, "start_tls")
                     raise AppError("directory_tls_failed", "Directory TLS negotiation failed", status_code=503)
                 if not conn.bind():
+                    if not user_dn:
+                        report_failure(LDAP, "bind", code=conn.result.get("result"), category="authentication")
                     raise AppError("invalid_credentials" if user_dn else "directory_bind_failed", "Directory authentication was rejected", status_code=401 if user_dn else 503)
                 connected = conn
                 break
             except LDAPException as exc:
                 conn.unbind()
-                if getattr(exc, "result", None) == 49:
+                rejected = getattr(exc, "result", None) == 49
+                if not (rejected and user_dn):  # a person's wrong password is a refused sign-in
+                    _report(exc, "connect" if getattr(exc, "result", None) is None else "bind")
+                if rejected:
                     raise AppError("invalid_credentials" if user_dn else "directory_bind_failed", "Directory authentication was rejected", status_code=401 if user_dn else 503) from exc
             except AppError:
                 conn.unbind()
@@ -126,6 +138,7 @@ class LdapDirectory:
         try:
             yield connected
         except LDAPException as exc:
+            _report(exc, "search")
             raise AppError("directory_read_failed", "Directory data could not be read completely", status_code=503) from exc
         finally:
             connected.unbind()

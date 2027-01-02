@@ -338,6 +338,10 @@
                 "people_and_groups"
               ]
             },
+            "NOMOSMART_DEPENDENCY_TIMEOUT_SECONDS": {
+              "type": "string",
+              "pattern": "^([1-9][0-9]|[12][0-9][0-9]|300)$"
+            },
             "IDENTITY_SYNC_QUEUE_TIMEOUT_SECONDS": {
               "type": "string",
               "pattern": "^[0-9]+$"

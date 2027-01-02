@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 import httpx
 
 from app.core.config import Settings
+from app.core.dependency_log import LDAP, OIDC, report_failure
 from app.core.errors import AppError
 
 
@@ -43,6 +44,7 @@ def resolve_endpoint(settings: Settings, url: str, *, schemes: tuple[str, ...] =
     try:
         addresses = {ip_address(row[4][0]) for row in socket.getaddrinfo(host, port or (636 if parsed.scheme == "ldaps" else 389 if parsed.scheme == "ldap" else 443), type=socket.SOCK_STREAM)}
     except (OSError, ValueError) as exc:
+        report_failure(LDAP if parsed.scheme in {"ldap", "ldaps"} else OIDC, "name_lookup", exc)
         raise AppError("identity_provider_unavailable", "Authentication service cannot be resolved", status_code=503) from exc
     if not addresses:
         raise AppError("identity_provider_unavailable", "Authentication service cannot be resolved", status_code=503)

@@ -48,10 +48,14 @@ def _after_soft_rollback(session: Session, previous_transaction) -> None:
 
 def _send() -> None:
     try:
-        from app.worker import dispatch_outbox
-
+        from app.worker import dispatch_outbox, report_broker_failure
+    except Exception as exc:
+        logger.info("outbox_wakeup_not_sent", extra={"error_type": type(exc).__name__})
+        return
+    try:
         dispatch_outbox.apply_async(retry=False, expires=WAKEUP_EXPIRES_SECONDS)
     except Exception as exc:  # the Beat tick still dispatches the event
+        report_broker_failure(exc)
         logger.info("outbox_wakeup_not_sent", extra={"error_type": type(exc).__name__})
 
 

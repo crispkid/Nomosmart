@@ -56,7 +56,7 @@
   "chatEditorArchiveDenied": "Project editors cannot archive the project or retry archive cleanup.",
   "chatNewOwnConversation": "Start my own conversation",
   "chatHistoryLoadMore": "Load more conversations",
-  "graphProjectionNotReady": "The knowledge graph has not finished syncing and cannot be shown yet. The project owner or an administrator can check Service status.",
+  "graphProjectionNotReady": "The knowledge graph cannot be shown right now. Please try again later.",
   "graphVersionTruncatedStatus": "Showing up to {limit} scoped graph nodes. This preview is truncated.",
   "knowledgeDetailPublishedTagsReadonly": "Published tags are read-only. Create a new revision and complete review and publication to change them.",
   "home": "Home",

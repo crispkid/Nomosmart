@@ -10,6 +10,7 @@ import httpx
 
 from app.api.schemas import DataSourceConnectionPayload
 from app.core.config import Settings
+from app.core.dependency_log import AI_MODEL, EXTERNAL_SOURCE, report_failure, report_status
 from app.core.errors import AppError
 from app.domain.model_credentials import resolve_model_credential
 from app.db.models import AIModel, DataConnection
@@ -174,7 +175,7 @@ def _probe_data_source_values(settings: Settings, payload: DataSourceConnectionP
         raise AppError("data_source_credential_required", "Data source credential is required for live testing", status_code=422)
     if payload.service_type == "S3":
         config = _candidate_s3_config(payload, credential)
-        S3ObjectStorage(config).object_status(bucket=payload.bucket or "", key=_object_key(payload.remote_path, payload.file_name))
+        S3ObjectStorage(config, dependency=EXTERNAL_SOURCE).object_status(bucket=payload.bucket or "", key=_object_key(payload.remote_path, payload.file_name))
         return
     raise AppError("unsupported_protocol", "Data source protocol is not supported", status_code=422)
 
@@ -219,9 +220,12 @@ def _probe_http_model(model: AIModel, api_key: str | None, settings: Settings) -
         with httpx.Client(timeout=timeout, verify=provider_tls(verify_tls), follow_redirects=False, trust_env=True) as client:  # CHG-535 RUNTIME535-001
             response = client.get(url, headers=headers)
     except httpx.TimeoutException as exc:
+        report_failure(AI_MODEL, "connection_test", exc)
         raise AppError("model_connection_timeout", "Model provider connection timed out", status_code=503) from exc
     except httpx.HTTPError as exc:
+        report_failure(AI_MODEL, "connection_test", exc)
         raise AppError("model_connection_failed", "Model provider connection failed", status_code=503) from exc
+    report_status(AI_MODEL, "connection_test", response.status_code, normal=frozenset())
     if 300 <= response.status_code < 400:
         raise AppError("model_redirect_not_allowed", "Model provider redirect is not allowed", status_code=422)
     if response.status_code in {401, 403} or (provider == "gemini" and _gemini_api_key_invalid(response)):

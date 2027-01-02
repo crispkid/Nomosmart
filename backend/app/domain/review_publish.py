@@ -14,7 +14,7 @@ from uuid import UUID
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
-from app.core.config import Settings, get_settings, shared_neo4j_driver
+from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.db.models import (
     ActiveVersionManifest,
@@ -36,6 +36,7 @@ from app.db.models import (
     User,
 )
 from app.integrations import opensearch_client
+from app.integrations.neo4j_session import neo4j_session
 from app.domain.vector_checksum import vectors_equal
 from app.domain import index_layout
 from app.domain.embeddings import EmbeddingBatch, load_canonical_embeddings, load_published_embeddings, resolve_index_retrieval_text
@@ -147,7 +148,7 @@ class LiveOpenSearchPublishedAdapter:
         body = json.dumps(payload).encode("utf-8") if payload is not None else b""
         try:
             with opensearch_client.open_request(self.settings, "POST" if payload is not None else "GET",
-                    f"{self.settings.opensearch_url.rstrip('/')}/{index}/{operation}", body, timeout=10) as response:
+                    f"{self.settings.opensearch_url.rstrip('/')}/{index}/{operation}", body) as response:
                 data = response.read(32 * 1024 * 1024 + 1)
             if len(data) > 32 * 1024 * 1024:
                 _invalid_published_evidence()
@@ -224,13 +225,13 @@ class LiveOpenSearchPublishedAdapter:
                     ensure_ascii=False,
                 ),
             ))
-        from app.domain.extraction_pipeline import BULK_TIMEOUT_SECONDS, bulk_batches, validate_bulk_result, with_refresh
+        from app.domain.extraction_pipeline import bulk_batches, validate_bulk_result, with_refresh
         # The bulk write goes in size-bounded batches, each checked.
         # PUBIDX506-001: return once the next refresh makes the chunks searchable (no fixed delay, no forced refresh).
         # CHG-575 PERF575-004: only the last batch waits; its refresh covers the earlier batches too.
         for refresh, body, batch_ids in with_refresh(bulk_batches(entries, list(document_ids))):  # CHG-520 IDX520-001
             payload = self.request("POST", f"{base}/_bulk{refresh}", body,
-                                   content_type="application/x-ndjson", read_json=True, timeout=BULK_TIMEOUT_SECONDS)
+                                   content_type="application/x-ndjson", read_json=True)
             # FIX516-002: a bulk HTTP 200 can still hold failed items; publish only when every chunk was indexed.
             validate_bulk_result(payload, index=index, document_ids=batch_ids,
                                  error_code="opensearch_published_write_failed", message="OpenSearch published operation failed")
@@ -252,7 +253,7 @@ class LiveOpenSearchPublishedAdapter:
         index = ref
         base = self.settings.opensearch_url.rstrip("/")
         try:
-            with opensearch_client.open_request(self.settings, "HEAD", f"{base}/{index}", timeout=10) as response:
+            with opensearch_client.open_request(self.settings, "HEAD", f"{base}/{index}") as response:
                 return response.status < 400
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
@@ -263,7 +264,7 @@ class LiveOpenSearchPublishedAdapter:
 
     def request(self, method: str, url: str, body: bytes = b"", *, content_type: str = "application/json",
                 allow_existing_index: bool = False, allow_missing: bool = False, read_json: bool = False,
-                timeout: float = 10) -> object:
+                timeout: float | None = None) -> object:
         """One published-index request through the shared OpenSearch client, with the published error codes."""
         return opensearch_client.request(self.settings, method, url, body, errors=opensearch_client.PUBLISHED_ERRORS,
                                          content_type=content_type, allow_existing_index=allow_existing_index,
@@ -271,7 +272,7 @@ class LiveOpenSearchPublishedAdapter:
 
     def _request(self, method: str, url: str, body: bytes, *, context: ssl.SSLContext | None = None, content_type: str,
                  allow_existing_index: bool = False, allow_missing: bool = False, read_json: bool = False,
-                 timeout: float = 10) -> object:
+                 timeout: float | None = None) -> object:
         """Former entry point kept for its test callers; `context` is ignored (the shared client owns TLS)."""
         return self.request(method, url, body, content_type=content_type, allow_existing_index=allow_existing_index,
                             allow_missing=allow_missing, read_json=read_json, timeout=timeout)
@@ -286,11 +287,11 @@ class LiveOpenSearchPublishedAdapter:
         # CHG-615 FIXSTG615-001: an index another worker has just created answers 503 until its primary shards are
         # active (the shared published index of a profile is created by its first publish), so wait for them;
         # OpenSearch answers 408 when the wait times out, which fails the write as before.
-        self.request("GET", f"{base}/_cluster/health/{index}?wait_for_status=yellow&timeout=30s", timeout=35)
+        self.request("GET", f"{base}/_cluster/health/{index}?wait_for_status=yellow&timeout={self.settings.dependency_timeout_seconds - 5}s")
         if not verify:
             return
         try:
-            with opensearch_client.open_request(self.settings, "GET", f"{base}/{index}/_mapping", timeout=10) as response:
+            with opensearch_client.open_request(self.settings, "GET", f"{base}/{index}/_mapping") as response:
                 payload = json.loads(response.read().decode("utf-8"))
         except (OSError, json.JSONDecodeError) as exc:
             raise AppError("vector_index_not_ready", "OpenSearch published vector mapping could not be verified", status_code=503) from exc
@@ -326,7 +327,7 @@ class LiveNeo4jGraphSyncAdapter:
 
     def delete_version(self, *, version_id: UUID) -> None:
         # CHG-525 GRAPHPERF525-003: the process-wide driver and its connection pool, not a new driver per call.
-        with shared_neo4j_driver(self.settings).session(database=self.settings.neo4j_database) as session:
+        with neo4j_session(self.settings) as session:
             session.execute_write(_delete_version_graph, version_id)
             remaining = session.execute_read(_count_version_graph, version_id)
             if remaining:
